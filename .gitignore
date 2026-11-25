@@ -1,0 +1,20 @@
+# Node / web / serveur
+node_modules/
+dist/
+*.log
+.env
+.env.local
+
+# Android / Gradle
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+run_d8.bat
+debug.keystore
+
+# Divers
+.DS_Store
+*.swp
+coverage/

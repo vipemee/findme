@@ -1,0 +1,25 @@
+{
+  "version": 8,
+  "name": "osm-raster-miroirs",
+  "sources": {
+    "osm": {
+      "type": "raster",
+      "tiles": [
+        "https://tile.openstreetmap.de/{z}/{x}/{y}.png",
+        "https://tileserver.memomaps.de/tilegen/{z}/{x}/{y}.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 19,
+      "attribution": "© OpenStreetMap contributors — miroirs : openstreetmap.de / memomaps.de"
+    }
+  },
+  "layers": [
+    {
+      "id": "osm-layer",
+      "type": "raster",
+      "source": "osm",
+      "minzoom": 0,
+      "maxzoom": 22
+    }
+  ]
+}

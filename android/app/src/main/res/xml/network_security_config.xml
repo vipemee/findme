@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Politique TLS stricte :
+     - aucun trafic en clair (les identifiants ne transitent jamais en HTTP)
+     - seules les autorités de certification du système sont approuvées
+       (pas de CA utilisateur, pas de CA auto-signée) -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

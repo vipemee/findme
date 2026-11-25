@@ -1,0 +1,20 @@
+{
+  "name": "@findme/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Web app FindMe (V2) — « find my phone » : consulte la dernière position chiffrée d'un appareil depuis un navigateur.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vite": "^5.4.10"
+  }
+}

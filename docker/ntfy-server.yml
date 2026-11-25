@@ -1,0 +1,10 @@
+# Config ntfy minimale pour FindMe (UnifiedPush).
+# Les topics sont créés à la volée par les appareils (POST /api/devices côté serveur FindMe).
+# En production : désactiver l'accès anonyme en lecture si souhaité, et passer en HTTPS.
+
+listen-http: ":80"
+base-url: "http://localhost"   # surchargé par --base-url dans docker-compose
+cache-file: "/var/cache/ntfy/cache.db"
+# Rétention des messages : courte (les push FindMe ne sont que des « sync »)
+auth-file: ""
+attachment-cache-dir: "/var/cache/ntfy/attachments"

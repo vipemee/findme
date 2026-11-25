@@ -1,0 +1,119 @@
+// Modèle de données FindMe.
+// Règle d'or : AUCUNE colonne de coordonnées en clair. Le serveur stocke uniquement
+// des blobs chiffrés (MLS) et des métadonnées (auteur, horodatage, taille).
+// Voir docs/ARCHITECTURE.md §4.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String?   @unique
+  murenaSub    String?   @unique   // sub du compte Murena (Login Flow v2), si auth Murena
+  passwordHash String?              // Argon2id, uniquement si compte local
+  displayName  String
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  devices      Device[]
+  refreshTokens RefreshToken[]
+  memberships  Membership[]
+  invites      Invite[]
+  positionBlobs PositionBlob[]
+}
+
+model Device {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String               // nom de l'appareil (métadonnée)
+  pushTopic  String?              // topic ntfy UnifiedPush
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hash      String   @unique          // SHA-256 du token, jamais le token en clair
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+}
+
+model Group {
+  id            String       @id @default(cuid())
+  name          String
+  createdById   String
+  retentionDays Int          @default(30)   // rétention de l'historique (7/30/90/365/illimité=0), plafond = MAX_RETENTION_DAYS de l'instance
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  memberships   Membership[]
+  invites       Invite[]
+  positionBlobs PositionBlob[]
+  mlsMessages   MlsMessage[]
+}
+
+enum Role {
+  ADMIN
+  MEMBER
+}
+
+model Membership {
+  groupId   String
+  userId    String
+  group     Group   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role    @default(MEMBER)
+  joinedAt  DateTime @default(now())
+  removedAt DateTime?          // exclusion : le rekey MLS (nouvelle époque) se fait côté clients
+
+  @@id([groupId, userId])
+}
+
+model Invite {
+  id         String   @id @default(cuid())
+  groupId    String
+  group      Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  tokenHash  String   @unique          // SHA-256 du token ; le token en clair n'est montr qu'à la création (lien/QR)
+  createdById String
+  createdBy  User     @relation(fields: [createdById], references: [id])
+  expiresAt  DateTime
+  maxUses    Int      @default(1)
+  usedCount  Int      @default(0)
+  createdAt  DateTime @default(now())
+}
+
+/// Blob de position chiffré (MLS). Le serveur ne peut pas le lire.
+model PositionBlob {
+  id         String   @id @default(cuid())
+  groupId    String
+  group      Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  authorId   String
+  author     User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  ciphertext Bytes                 // message MLS chiffré (GeoJSON clair côté client uniquement)
+  size       Int
+  createdAt  DateTime @default(now())
+  expiresAt  DateTime              // createdAt + rétention du groupe ; purge automatique
+
+  @@index([groupId, createdAt])
+}
+
+/// Relais MLS : payload opaque, jamais parsé côté serveur.
+model MlsMessage {
+  id        String   @id @default(cuid())
+  groupId   String
+  group     Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  fromUserId String
+  payload   Bytes                 // Welcome / Commit / Proposal / message app MLS, chiffré
+  kind      String                // "welcome" | "commit" | "proposal" | "app"
+  createdAt DateTime @default(now())
+
+  @@index([groupId, createdAt])
+}

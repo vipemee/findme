@@ -1,0 +1,60 @@
+# Déploiement auto-hébergé de FindMe.
+# En production : placer le service "server" derrière un reverse proxy TLS (Caddy/Traefik/nginx)
+# — FindMe exige HTTPS (le serveur répond 426 en HTTP clair en production).
+#
+#   cd docker && cp .env.example .env && docker compose up -d --build
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: findme
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD requis dans .env}
+      POSTGRES_DB: findme
+    volumes:
+      - findme-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U findme"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ntfy:
+    # Push UnifiedPush sans Google (FCM). Les payloads ne contiennent jamais de coordonnées.
+    image: docker.io/binwieder/ntfy:latest
+    restart: unless-stopped
+    command: serve --base-url "${PUBLIC_BASE_URL:-http://localhost}" --cache-file /var/cache/ntfy/cache.db
+    volumes:
+      - findme-ntfy-cache:/var/cache/ntfy
+      - ./ntfy-server.yml:/etc/ntfy/server.yml:ro
+    # En production, ntfy doit aussi passer derrière le reverse proxy TLS.
+
+  server:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.server
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://findme:${DB_PASSWORD:?DB_PASSWORD requis}@db:5432/findme?schema=public
+      PORT: "3000"
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?générer: openssl rand -hex 32}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?générer: openssl rand -hex 32}
+      JWT_ACCESS_TTL: 15m
+      JWT_REFRESH_TTL: 30d
+      LOCAL_AUTH_ENABLED: "${LOCAL_AUTH_ENABLED:-true}"
+      MURENA_SERVER: "${MURENA_SERVER:-https://murena.io}"
+      MAX_RETENTION_DAYS: "${MAX_RETENTION_DAYS:-90}"
+      NTFY_URL: "http://ntfy:80"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-}"
+      LOG_LEVEL: info
+      NODE_ENV: production
+    ports:
+      - "3000:3000"   # en prod, ne publier que via le reverse proxy (exposer 443)
+
+volumes:
+  findme-db:
+  findme-ntfy-cache:
