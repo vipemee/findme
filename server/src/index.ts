@@ -5,10 +5,13 @@ import pino from "pino";
 import { loadConfig } from "./config.js";
 
 /**
- * Point d'entrée du serveur FindMe.
+ * Point d'entrée du serveur FindMe DÉDIÉ — option V2 (ADR 14) : le MVP utilise Murena Workspace
+ * (WebDAV + liens publics, voir docs/BACKEND-WEBDAV.md) et n'a aucun serveur.
+ * Ce serveur apporte : WebSocket temps réel, push ntfy (UnifiedPush), purge serveur de la
+ * rétention, comptes locaux, CORS pour la web app « find my phone ».
  *
  * Règle d'or : le serveur est ZERO-KNOWLEDGE pour les positions — il ne stocke et ne relaie
- * que des blobs chiffrés (MLS, RFC 9420) et des métadonnées. Voir docs/ARCHITECTURE.md.
+ * que des blobs chiffrés (MLS, RFC 9420) et des métadonnées. Voir docs/ARCHITECTURE.md §9.
  *
  * Modules à implémenter (MVP) :
  *   src/routes/auth.ts      — register/login (Argon2id), échange Murena Login Flow v2 -> JWT, refresh

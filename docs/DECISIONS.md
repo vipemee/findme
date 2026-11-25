@@ -18,6 +18,20 @@ Journal des décisions prises pour FindMe, dans l'ordre. Chaque entrée : décis
 | 12 | 2026-02 | **Cartes : tuiles OSM publiques (miroirs) + cache local + URL de tuiles configurable** ; serveur de tuiles perso en V2 | Pas de Google Maps ; MapLibre (FOSS) ; souveraineté possible via config. |
 | 13 | 2026-02 | **Gouvernance de groupe simple** : admin = créateur, tous les membres se voient, exclusion = rekey MLS automatique ; visibilité sélective en V2 | Simple pour le MVP ; MLS rend la révocation propre et immédiate. |
 
+## Mises à jour post-brainstorm
+
+| # | Date | Décision | Pourquoi |
+|---|------|----------|----------|
+| 14 | 2026-02 | **Backend du MVP = Murena Workspace (Nextcloud)** : stockage/relais via WebDAV + liens publics éditables (OCS `shareType=3`, `permissions=15`). **Aucun serveur dédié pour le MVP** (0 € d'hébergement). Le serveur Node/TS (`server/`, `docker/`) est conservé comme **option V2** (temps réel WebSocket, push ntfy, purge serveur, comptes locaux, CORS pour la web app). | L'hébergement mutualisé OVH premier prix (PHP 8.5 + MySQL, pas de Node, pas de processus persistant/WebSocket/ports) ne convient pas à la stack Node ; un VPS OVH coûterait ~5 €/mois. Murena Workspace est déjà disponible, français/RGPD, et le chiffrement MLS rend le contenu illisible côté serveur. |
+
+**Conséquences de l'ADR 14 sur les ADR précédents (MVP) :**
+- ADR 3 (stack serveur Node/TS) : devient la cible **V2** ; le MVP n'a pas de serveur.
+- ADR 5 (GitHub + instance officielle auto-hébergée) : inchangé pour le code ; l'« instance officielle » n'existe pas en MVP (chacun utilise son compte Murena ou une instance Nextcloud perso).
+- ADR 8 (comptes locaux) : **impossible sans serveur** → reporté V2. MVP : créateur = compte Murena (Login Flow v2), membres = lien public (aucun compte requis).
+- ADR 9 (rétention) : pas de purge serveur → **purge coopérative côté clients** (DELETE WebDAV des `hist/` trop vieux), rétention toujours par groupe, défaut 30 j.
+- ADR 11 (push UnifiedPush/ntfy) : **pas de push en MVP** → polling WebDAV 30–60 s au premier plan, WorkManager ~15 min en arrière-plan, geofencing local. Push en V2 avec le serveur dédié.
+- Web app « find my phone » (ADR 4, V2) : Nextcloud n'envoie pas de CORS sur WebDAV → la web app V2 nécessite le serveur dédié (CORS) ou un proxy perso ; repli MVP = app Android d'un autre membre.
+
 ## Reprises de ShareMyLoc (projet précédent, abandonné)
 
 - Flux **Login Flow v2** Murena en WebView isolée (jar de cookies neuf, navigation HTTPS uniquement,

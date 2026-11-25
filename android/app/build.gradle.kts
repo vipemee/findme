@@ -58,6 +58,7 @@ dependencies {
     // Chiffrement de bout en bout : MLS (RFC 9420) via OpenMLS (bindings Kotlin/UniFFI).
     // TODO(MVP): ajouter la dépendance OpenMLS/UniFFI et MLS-TS n'est PAS embarqué côté Android.
 
-    // Push sans Google : UnifiedPush (distributor au choix de l'utilisateur, ntfy par défaut).
-    // TODO(MVP): ajouter le connecteur UnifiedPush (android-connector).
+    // Push : PAS de push en MVP (backend Murena Workspace, ADR 14) -> polling WebDAV 30-60 s
+    // au premier plan + WorkManager en arrière-plan + geofencing local.
+    // TODO(V2): connecteur UnifiedPush (android-connector) avec le serveur dédié (ntfy).
 }

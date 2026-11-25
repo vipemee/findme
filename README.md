@@ -23,11 +23,14 @@ retrouver un téléphone perdu depuis n'importe quel navigateur.
 
 ## État du projet
 
-- **MVP (en cours)** : app Android — compte (Murena ou local), création de groupe, invitation par
-  lien/QR, partage de position en direct, historique 30 jours par défaut, carte MapLibre/OSM.
-- **V2** : web app « retrouver mon téléphone », visibilité sélective dans le groupe, export GPX,
-  serveur de tuiles auto-hébergé, passkeys (WebAuthn).
-- **V3** : multi-appareils avancé, montres/wear, mode hors-ligne, intégrations (API ouverte).
+- **MVP (en cours)** : app Android, **backend Murena Workspace** (aucun serveur à héberger, ADR 14) —
+  créateur connecté par compte Murena (Login Flow v2), membres invités par lien/QR **sans compte**,
+  groupes chiffrés MLS, partage de position en direct, historique 30 jours par défaut, carte
+  MapLibre/OSM.
+- **V2** : serveur dédié auto-hébergé (code d'amorçage dans `server/` + `docker/`) apportant
+  WebSocket temps réel, push UnifiedPush/ntfy, purge serveur, comptes locaux, CORS — et donc la
+  **web app « retrouver mon téléphone »**, la visibilité sélective, l'export GPX, les passkeys.
+- **V3** : multi-appareils avancé, montres/wear, mode hors-ligne, intégrations.
 
 ## Architecture
 
@@ -35,31 +38,35 @@ Monorepo :
 
 ```
 FindMe/
-├── server/    Backend Node.js + TypeScript + PostgreSQL (API REST + WebSocket, relais MLS zero-knowledge)
-├── android/   Client Android en Kotlin natif (org.findme.app)
-├── web/       Web app TypeScript (V2)
-├── docker/    Déploiement auto-hébergé (Docker Compose : PostgreSQL + ntfy + serveur)
-└── docs/      Architecture et décisions (ADR)
+├── android/   Client Android en Kotlin natif (org.findme.app) — cœur du MVP
+├── docs/      Architecture, backend WebDAV Murena, décisions (ADR)
+├── server/    Serveur dédié Node+TS+PostgreSQL (relais zero-knowledge) — option V2
+├── web/       Web app TypeScript « find my phone » — V2 (nécessite le serveur dédié, CORS)
+└── docker/    Déploiement du serveur dédié (Docker Compose : PostgreSQL + ntfy + serveur) — V2
 ```
 
-Voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) pour le détail (flux chiffrés MLS, modèle de données,
-API, stratégie batterie Android) et [docs/DECISIONS.md](docs/DECISIONS.md) pour les décisions prises.
+**MVP : aucun serveur à héberger.** Le stockage/relais est assuré par Murena Workspace (Nextcloud)
+via WebDAV et liens publics éditables ; tout le contenu est chiffré de bout en bout (MLS), Murena ne
+voit que des blobs chiffrés. Voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) et
+[docs/BACKEND-WEBDAV.md](docs/BACKEND-WEBDAV.md), et [docs/DECISIONS.md](docs/DECISIONS.md) pour les
+décisions prises (ADR 14 : backend Murena pour le MVP).
 
-## Auto-hébergement (quickstart)
+## Utilisation (MVP)
 
-```bash
-cd docker
-cp .env.example .env   # éditer les secrets
- docker compose up -d --build
-```
-
-Le serveur écoute sur le port 3000 (HTTP). En production, placez-le derrière un reverse proxy TLS
-(Caddy, Traefik, nginx) — FindMe **exige HTTPS**.
+1. Le créateur du groupe se connecte avec son **compte Murena** dans l'app Android (Login Flow v2 :
+   aucun mot de passe saisi dans l'app) et crée le groupe → l'app crée le dossier WebDAV et le
+   partage public éditable.
+2. Les membres reçoivent un **lien/QR d'invitation** (`findme://join#...`) et rejoignent **sans
+   compte**.
+3. Chacun partage sa position en continu (chiffrée MLS) ; historique 30 j par défaut ; carte
+   MapLibre/OSM.
 
 ## Développement
 
-- Serveur : `cd server && npm install && npx prisma migrate dev && npm run dev`
-- Android : ouvrir `android/` dans Android Studio (minSdk 24, targetSdk 34).
+- Android (MVP) : ouvrir `android/` dans Android Studio (minSdk 24, targetSdk 34).
+- Serveur dédié (V2) : `cd server && npm install && npx prisma migrate dev && npm run dev` ;
+  déploiement : `cd docker && cp .env.example .env && docker compose up -d --build` (derrière un
+  reverse proxy TLS en production — FindMe exige HTTPS).
 - Web (V2) : `cd web && npm install && npm run dev`
 
 ## Licence
