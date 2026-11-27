@@ -17,4 +17,49 @@
         <item>365</item>
         <item>0</item>
     </integer-array>
+
+    <!-- Carte (écran d'accueil de l'app) -->
+    <string name="menu_paste_invite">Coller le lien d\'invitation</string>
+    <string name="menu_settings">Paramètres</string>
+    <string name="menu_manage_group">Gérer le groupe</string>
+    <string name="sharing_on">Partage actif</string>
+    <string name="sharing_off">Partage inactif</string>
+    <string name="sharing_toggle_start">Démarrer le partage de position</string>
+    <string name="sharing_toggle_stop">Arrêter le partage de position</string>
+    <string name="no_group_title">Aucun groupe configuré</string>
+    <string name="no_group_hint">Connectez-vous à Murena ou rejoignez un groupe avec un lien d\'invitation.</string>
+    <string name="no_positions">Aucune position pour le moment</string>
+    <string name="positions_count">%1$d position(s)</string>
+    <string name="syncing">Synchronisation…</string>
+    <string name="clipboard_empty">Aucun lien d\'invitation dans le presse-papiers</string>
+    <string name="clipboard_invalid">Le presse-papiers ne contient pas un lien findme://join#…</string>
+    <string name="clipboard_joined">Groupe rejoint depuis le presse-papiers</string>
+
+    <!-- Paramètres -->
+    <string name="settings_title">Paramètres</string>
+    <string name="section_general">Général</string>
+    <string name="history_depth">Historique des positions conservé</string>
+    <string name="history_depth_summary">Les positions plus anciennes sont supprimées du serveur (WebDAV).</string>
+    <string name="logout">Effacer la session locale</string>
+    <string name="logout_done">Session locale effacée (mot de passe d\'application oublié).</string>
+    <string name="section_admin">Administration du groupe</string>
+    <string name="admin_only">Réservé à l\'administrateur du groupe</string>
+    <string name="copy_invite">Copier le lien d\'invitation</string>
+    <string name="invite_copied">Lien d\'invitation copié</string>
+    <string name="process_join_requests">Traiter les demandes d\'adhésion</string>
+    <string name="join_requests_done">%1$d demande(s) d\'adhésion traitée(s).</string>
+    <string name="exclude_member">Exclure le membre</string>
+    <string name="member_id_hint">memberId à exclure</string>
+    <string name="member_excluded">Membre %1$s… exclu (nouvelle époque MLS, fichiers supprimés).</string>
+    <string name="members_title">Membres du groupe</string>
+
+    <!-- Écran de configuration (connexion / création / rejointe) -->
+    <string name="setup_tagline">Partage de position de groupe, chiffré de bout en bout (MLS).</string>
+    <string name="connect_murena">Se reconnecter à Murena</string>
+    <string name="join_section">Rejoindre un groupe (aucun compte requis)</string>
+    <string name="invite_hint">Lien findme://join#…</string>
+    <string name="join_button">Rejoindre avec ce lien</string>
+    <string name="group_section">Créer un groupe</string>
+    <string name="group_name_hint">Nom du groupe</string>
+    <string name="create_group">Créer le groupe</string>
 </resources>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/action_paste_invite"
+        android:icon="@drawable/ic_paste"
+        android:title="@string/menu_paste_invite"
+        app:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/action_manage_group"
+        android:title="@string/menu_manage_group"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_settings"
+        android:icon="@drawable/ic_settings"
+        android:title="@string/menu_settings"
+        app:showAsAction="ifRoom" />
+</menu>

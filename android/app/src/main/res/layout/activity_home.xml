@@ -20,7 +20,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Partage de position de groupe, chiffré de bout en bout (MLS). Backend : Murena Workspace (WebDAV + lien public)."
+            android:text="@string/setup_tagline"
             android:textSize="13sp" />
 
         <EditText
@@ -56,7 +56,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Rejoindre un groupe (aucun compte requis)"
+            android:text="@string/join_section"
             android:textSize="16sp"
             android:textStyle="bold" />
 
@@ -65,7 +65,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:hint="Lien findme://join#…"
+            android:hint="@string/invite_hint"
             android:inputType="textUri" />
 
         <Button
@@ -73,7 +73,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Rejoindre avec ce lien" />
+            android:text="@string/join_button" />
 
         <View
             android:layout_width="match_parent"
@@ -84,7 +84,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Groupe"
+            android:text="@string/group_section"
             android:textSize="16sp"
             android:textStyle="bold" />
 
@@ -93,109 +93,15 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:hint="Nom du groupe"
+            android:hint="@string/group_name_hint"
             android:inputType="text"
             android:autofillHints="name" />
-
-        <Spinner
-            android:id="@+id/spinnerRetention"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp" />
 
         <Button
             android:id="@+id/btnCreateGroup"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Créer le groupe" />
-
-        <TextView
-            android:id="@+id/tvInvite"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:textIsSelectable="true"
-            android:textSize="12sp"
-            android:typeface="monospace" />
-
-        <Button
-            android:id="@+id/btnCopyInvite"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Copier le lien d'invitation" />
-
-        <Button
-            android:id="@+id/btnScanKeyPackages"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Traiter les demandes d'adhésion (admin)" />
-
-        <TextView
-            android:id="@+id/tvMembers"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:textIsSelectable="true"
-            android:textSize="12sp"
-            android:typeface="monospace" />
-
-        <EditText
-            android:id="@+id/etMemberId"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:hint="memberId à exclure (admin)"
-            android:inputType="text" />
-
-        <Button
-            android:id="@+id/btnRemoveMember"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Exclure le membre (rekey MLS + suppression)" />
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginVertical="16dp"
-            android:background="?android:attr/listDivider" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Partage en direct"
-            android:textSize="16sp"
-            android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/btnStartSharing"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Démarrer le partage" />
-
-        <Button
-            android:id="@+id/btnStopSharing"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Arrêter le partage" />
-
-        <Button
-            android:id="@+id/btnShowMap"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Voir la carte" />
-
-        <Button
-            android:id="@+id/btnLogout"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="Effacer la session locale" />
+            android:text="@string/create_group" />
     </LinearLayout>
 </ScrollView>

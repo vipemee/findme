@@ -62,6 +62,11 @@ object SecureStore {
     // après restauration (même raison) -> copie locale chiffrée par EncryptedSharedPreferences.
     private const val KEY_GROUP_CONFIG = "group_config_json"
 
+    // Profondeur d'historique préférée de l'utilisateur (jours, 0 = illimité) : réglage
+    // utilisateur dans les paramètres, utilisé comme défaut à la création d'un groupe et
+    // appliqué à la session de groupe active (purge de hist/).
+    private const val KEY_USER_RETENTION_DAYS = "user_retention_days"
+
     @Throws(Exception::class)
     private fun prefs(context: Context): SharedPreferences {
         val masterKey = MasterKey.Builder(context.applicationContext)
@@ -262,6 +267,23 @@ object SecureStore {
             prefs(context).getString(KEY_GROUP_CONFIG, null)
         } catch (e: Exception) {
             null
+        }
+    }
+
+    /** Profondeur d'historique préférée de l'utilisateur (jours, 0 = illimité). Défaut : 30 j. */
+    fun saveUserRetentionDays(context: Context, days: Int) {
+        try {
+            prefs(context).edit().putInt(KEY_USER_RETENTION_DAYS, days).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec stockage rétention utilisateur", e)
+        }
+    }
+
+    fun loadUserRetentionDays(context: Context): Int {
+        return try {
+            prefs(context).getInt(KEY_USER_RETENTION_DAYS, 30)
+        } catch (e: Exception) {
+            30
         }
     }
 

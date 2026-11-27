@@ -21,15 +21,20 @@
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config">
 
-        <!-- Étape 1 (MVP) : auth Murena (Login Flow v2) + création de groupe. -->
+        <!-- Écran d'accueil de l'app : la carte des positions du groupe (MapLibre). -->
         <activity
-            android:name=".ui.HomeActivity"
-            android:exported="true"
-            android:launchMode="singleTask">
+            android:name=".ui.MapActivity"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+        <!-- Écran de configuration : auth Murena (Login Flow v2) + création/rejointe de groupe. -->
+        <activity
+            android:name=".ui.HomeActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
             <!-- Lien d'invitation findme://join#... (ouvert depuis un navigateur / QR). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -42,8 +47,9 @@
             android:name=".auth.LoginFlowActivity"
             android:exported="false" />
         <activity
-            android:name=".ui.MapActivity"
-            android:exported="false" />
+            android:name=".ui.SettingsActivity"
+            android:exported="false"
+            android:parentActivityName=".ui.MapActivity" />
 
         <!-- Partage continu : service foreground location (boucle adaptative ADR 10). -->
         <service
