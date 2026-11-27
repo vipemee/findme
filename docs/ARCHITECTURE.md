@@ -33,7 +33,7 @@ ni n'est stockée côté serveur.
 
 Chaque groupe FindMe = un **groupe MLS**, comme décidé (ADR 6).
 
-- Le créateur du groupe crée le groupe MLS localement (OpenMLS côté Android, bindings Kotlin/UniFFI).
+- Le créateur du groupe crée le groupe MLS localement (mls-kmp côté Android, pur Kotlin — ADR 15).
 - Les messages MLS (KeyPackage, Welcome, Commit, Proposal) sont relayés **sous forme de fichiers
   chiffrés/opaques** dans le dossier WebDAV partagé (voir BACKEND-WEBDAV.md §3) — Murena ne peut pas
   les lire.
@@ -75,11 +75,11 @@ du compte Murena.
   `FOREGROUND_SERVICE_LOCATION`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`.
 - **Batterie (ADR 10)** : intervalle **adaptatif automatique** (arrêt 5–15 min, marche 1–2 min,
   véhicule 15–30 s), filtre de distance, geofencing pour les alertes de zone, détection de mouvement
-  par accéléromètre, envois batchés via WorkManager, seule la dernière position de chaque fenêtre est
+  par accéléromètre, envois batchés via alarme AlarmManager, seule la dernière position de chaque fenêtre est
   écrite. Aucun wakelock.
 - **Réception sans push (ADR 11 adapté)** : pas de FCM, pas de ntfy sans serveur dédié → **polling**
   WebDAV (PROPFIND Depth:1 + GET des fichiers nouveaux via ETags) toutes les 30–60 s au premier
-  plan, et en arrière-plan via WorkManager périodique (fréquence limitée par Doze, ~15 min min) +
+  plan, et en arrière-plan via alarme AlarmManager setAndAllowWhileIdle (fréquence limitée par Doze, ~15 min min) +
   geofencing local. Le « find my phone » en direct dépend donc d'un autre membre ayant l'app ouverte,
   ou de la V2.
 - **Carte** : MapLibre Native + `assets/osm-style.json` (miroirs OSM, URL configurable, cache local),

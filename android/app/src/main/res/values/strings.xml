@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FindMe</string>
+
+    <!-- Rétention de l'historique par groupe (ADR 9) : défaut 30 jours, 0 = illimité. -->
+    <string-array name="retention_labels">
+        <item>7 jours</item>
+        <item>30 jours (défaut)</item>
+        <item>90 jours</item>
+        <item>1 an</item>
+        <item>Illimité</item>
+    </string-array>
+    <integer-array name="retention_values">
+        <item>7</item>
+        <item>30</item>
+        <item>90</item>
+        <item>365</item>
+        <item>0</item>
+    </integer-array>
+</resources>

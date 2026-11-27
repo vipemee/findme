@@ -21,11 +21,52 @@
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config">
 
-        <!-- TODO(MVP): MainActivity (auth Murena Login Flow v2 ou compte local, groupes). -->
-        <!-- TODO(MVP): LocationForegroundService (foregroundServiceType="location"). -->
-        <!-- TODO(MVP): CarteActivity (MapLibre + osm-style.json). -->
-        <!-- TODO(MVP): UnifiedPush receiver (distributor ntfy). -->
-        <!-- TODO(MVP): BootReceiver (redémarrage du service foreground). -->
+        <!-- Étape 1 (MVP) : auth Murena (Login Flow v2) + création de groupe. -->
+        <activity
+            android:name=".ui.HomeActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Lien d'invitation findme://join#... (ouvert depuis un navigateur / QR). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="findme" android:host="join" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".auth.LoginFlowActivity"
+            android:exported="false" />
+        <activity
+            android:name=".ui.MapActivity"
+            android:exported="false" />
+
+        <!-- Partage continu : service foreground location (boucle adaptative ADR 10). -->
+        <service
+            android:name=".location.LocationForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
+        <!-- Au boot : reprogramme l'alarme de synchro (le service foreground est repris
+             par HomeActivity à la prochaine ouverture de l'app, Android 12+ interdit de
+             lancer un service foreground depuis BOOT_COMPLETED). -->
+        <receiver
+            android:name=".location.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+        <!-- Récepteur de l'alarme périodique de synchro arrière-plan (AlarmManager, ~15 min). -->
+        <receiver
+            android:name=".sync.SyncReceiver"
+            android:exported="false" />
+
+        <!-- TODO(MVP): UnifiedPush receiver (distributor ntfy) — V2 serveur dédié uniquement. -->
     </application>
 
 </manifest>

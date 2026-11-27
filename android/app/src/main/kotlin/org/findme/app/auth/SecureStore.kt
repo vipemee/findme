@@ -1,0 +1,276 @@
+package org.findme.app.auth
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Base64
+import android.util.Log
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import org.json.JSONObject
+import org.findme.app.mls.DavMode
+import org.findme.app.mls.GroupRole
+import org.findme.app.mls.GroupSession
+import java.security.SecureRandom
+
+/**
+ * Stockage au repos des secrets FindMe : mot de passe d'application Murena, session de groupe
+ * active et état MLS sérialisé.
+ *
+ * EncryptedSharedPreferences : la clé maître AES-256-GCM est stockée dans l'Android Keystore
+ * (backed par le matériel quand l'appareil le permet), et les préférences sont chiffrées
+ * (AES256-SIV pour les clés, AES256-GCM pour les valeurs). Aucun secret n'est donc jamais
+ * écrit en clair dans /data/data. Repris de ShareMyLoc (SecureStore).
+ */
+object SecureStore {
+
+    private const val TAG = "SecureStore"
+    private const val PREFS_FILE = "findme_secure_prefs"
+
+    // Compte Murena (Login Flow v2)
+    private const val KEY_SERVER = "server"
+    private const val KEY_LOGIN = "login_name"
+    private const val KEY_APP_PASSWORD = "app_password"
+
+    // Session de groupe active
+    private const val KEY_GROUP_SERVER = "group_server"
+    private const val KEY_GROUP_ID = "group_id"
+    private const val KEY_GROUP_NAME = "group_name"
+    private const val KEY_MEMBER_ID = "member_id"
+    private const val KEY_ROLE = "role"
+    private const val KEY_DAV_MODE = "dav_mode"
+    private const val KEY_WEBDAV_BASE = "webdav_base"
+    private const val KEY_PUBLIC_TOKEN = "public_token"
+    private const val KEY_PUBLIC_PASSWORD = "public_password"
+    private const val KEY_RETENTION_DAYS = "retention_days"
+    private const val KEY_INVITE_LINK = "invite_link"
+
+    // État MLS sérialisé (base64), lui-même stocké chiffré par EncryptedSharedPreferences
+    private const val KEY_MLS_STATE = "mls_state_b64"
+
+    // ETags des derniers fichiers synchronisés (JSON href -> etag), pour ne re-télécharger
+    // que les fichiers nouveaux/modifiés lors du polling PROPFIND
+    private const val KEY_SYNC_ETAGS = "sync_etags_json"
+
+    // Le partage en direct était-il actif à la fermeture de l'app (redémarrage à la réouverture)
+    private const val KEY_SHARING_ACTIVE = "sharing_active"
+
+    // Dernière position publiée (GeoJSON en clair) : mls-kmp ne permet pas de déchiffrer ses
+    // propres messages après une restauration d'état (sentKeys transient) -> cache local.
+    private const val KEY_OWN_LAST_POSITION = "own_last_position_json"
+
+    // Config du groupe actif en clair (JSON) : config.bin chiffré MLS peut devenir illisible
+    // après restauration (même raison) -> copie locale chiffrée par EncryptedSharedPreferences.
+    private const val KEY_GROUP_CONFIG = "group_config_json"
+
+    @Throws(Exception::class)
+    private fun prefs(context: Context): SharedPreferences {
+        val masterKey = MasterKey.Builder(context.applicationContext)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        return EncryptedSharedPreferences.create(
+            context.applicationContext,
+            PREFS_FILE,
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+        )
+    }
+
+    fun saveAccount(context: Context, creds: MurenaClient.AppCredentials) {
+        try {
+            prefs(context).edit()
+                .putString(KEY_SERVER, creds.server)
+                .putString(KEY_LOGIN, creds.loginName)
+                .putString(KEY_APP_PASSWORD, creds.appPassword)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec du stockage chiffré des identifiants", e)
+        }
+    }
+
+    fun loadAccount(context: Context): MurenaClient.AppCredentials? {
+        try {
+            val p = prefs(context)
+            val server = p.getString(KEY_SERVER, null)
+            val login = p.getString(KEY_LOGIN, null)
+            val appPassword = p.getString(KEY_APP_PASSWORD, null)
+            if (server != null && login != null && appPassword != null) {
+                return MurenaClient.AppCredentials(server, login, appPassword)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec de la lecture chiffrée des identifiants", e)
+        }
+        return null
+    }
+
+    fun saveGroupSession(context: Context, s: GroupSession) {
+        try {
+            prefs(context).edit()
+                .putString(KEY_GROUP_SERVER, s.server)
+                .putString(KEY_GROUP_ID, s.groupId)
+                .putString(KEY_GROUP_NAME, s.groupName)
+                .putString(KEY_MEMBER_ID, s.memberId)
+                .putString(KEY_ROLE, s.role.name)
+                .putString(KEY_DAV_MODE, s.davMode.name)
+                .putString(KEY_WEBDAV_BASE, s.webdavBase)
+                .putString(KEY_PUBLIC_TOKEN, s.publicToken)
+                .putString(KEY_PUBLIC_PASSWORD, s.publicPassword)
+                .putInt(KEY_RETENTION_DAYS, s.retentionDays)
+                .putString(KEY_INVITE_LINK, s.inviteLink)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec du stockage chiffré de la session de groupe", e)
+        }
+    }
+
+    fun loadGroupSession(context: Context): GroupSession? {
+        try {
+            val p = prefs(context)
+            val server = p.getString(KEY_GROUP_SERVER, null)
+            val groupId = p.getString(KEY_GROUP_ID, null)
+            val memberId = p.getString(KEY_MEMBER_ID, null)
+            if (server == null || groupId == null || memberId == null) {
+                return null
+            }
+            return GroupSession(
+                server = server,
+                groupId = groupId,
+                groupName = p.getString(KEY_GROUP_NAME, "") ?: "",
+                memberId = memberId,
+                role = GroupRole.valueOf(p.getString(KEY_ROLE, GroupRole.MEMBER.name)!!),
+                davMode = DavMode.valueOf(p.getString(KEY_DAV_MODE, DavMode.ACCOUNT.name)!!),
+                webdavBase = p.getString(KEY_WEBDAV_BASE, "") ?: "",
+                publicToken = p.getString(KEY_PUBLIC_TOKEN, null),
+                publicPassword = p.getString(KEY_PUBLIC_PASSWORD, null),
+                retentionDays = p.getInt(KEY_RETENTION_DAYS, 30),
+                inviteLink = p.getString(KEY_INVITE_LINK, "") ?: "",
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec de la lecture chiffrée de la session de groupe", e)
+            return null
+        }
+    }
+
+    /** État MLS sérialisé par MlsEngine.exportState(), encodé base64. */
+    fun saveMlsState(context: Context, state: ByteArray) {
+        try {
+            prefs(context).edit()
+                .putString(KEY_MLS_STATE, Base64.encodeToString(state, Base64.NO_WRAP))
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec du stockage chiffré de l'état MLS", e)
+        }
+    }
+
+    fun loadMlsState(context: Context): ByteArray? {
+        try {
+            val b64 = prefs(context).getString(KEY_MLS_STATE, null) ?: return null
+            return Base64.decode(b64, Base64.NO_WRAP)
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec de la lecture chiffrée de l'état MLS", e)
+            return null
+        }
+    }
+
+    /**
+     * Identifiant de membre aléatoire (hex 128 bits) : nom de fichier `keypackages/<memberId>.bin`,
+     * `pos/<memberId>.bin`, etc. Le nom ne révèle rien sur l'identité du membre.
+     */
+    @Synchronized
+    fun getOrCreateMemberId(context: Context): String {
+        try {
+            val p = prefs(context)
+            p.getString(KEY_MEMBER_ID, null)?.let { return it }
+            val id = ByteArray(16)
+            SecureRandom().nextBytes(id)
+            val hex = id.joinToString("") { "%02x".format(it) }
+            p.edit().putString(KEY_MEMBER_ID, hex).apply()
+            return hex
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec génération memberId", e)
+            throw IllegalStateException("Stockage sécurisé indisponible", e)
+        }
+    }
+
+    fun saveSyncEtags(context: Context, etags: Map<String, String>) {
+        try {
+            prefs(context).edit()
+                .putString(KEY_SYNC_ETAGS, JSONObject(etags).toString())
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec du stockage des ETags de synchro", e)
+        }
+    }
+
+    fun loadSyncEtags(context: Context): MutableMap<String, String> {
+        try {
+            val s = prefs(context).getString(KEY_SYNC_ETAGS, null) ?: return mutableMapOf()
+            val o = JSONObject(s)
+            val m = mutableMapOf<String, String>()
+            for (k in o.keys()) {
+                m[k] = o.getString(k)
+            }
+            return m
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec de la lecture des ETags de synchro", e)
+            return mutableMapOf()
+        }
+    }
+
+    fun saveSharingActive(context: Context, active: Boolean) {
+        try {
+            prefs(context).edit().putBoolean(KEY_SHARING_ACTIVE, active).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec du stockage du flag de partage", e)
+        }
+    }
+
+    fun loadSharingActive(context: Context): Boolean {
+        return try {
+            prefs(context).getBoolean(KEY_SHARING_ACTIVE, false)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun saveOwnLastPosition(context: Context, geojson: String) {
+        try {
+            prefs(context).edit().putString(KEY_OWN_LAST_POSITION, geojson).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec cache position locale", e)
+        }
+    }
+
+    fun loadOwnLastPosition(context: Context): String? {
+        return try {
+            prefs(context).getString(KEY_OWN_LAST_POSITION, null)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun saveGroupConfig(context: Context, configJson: String) {
+        try {
+            prefs(context).edit().putString(KEY_GROUP_CONFIG, configJson).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec cache config groupe", e)
+        }
+    }
+
+    fun loadGroupConfig(context: Context): String? {
+        return try {
+            prefs(context).getString(KEY_GROUP_CONFIG, null)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** Efface tous les secrets locaux (déconnexion). */
+    fun clearAll(context: Context) {
+        try {
+            prefs(context).edit().clear().apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec de l'effacement des secrets", e)
+        }
+    }
+}

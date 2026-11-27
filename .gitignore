@@ -18,3 +18,6 @@ debug.keystore
 .DS_Store
 *.swp
 coverage/
+
+# Build manuel hors-ligne (APK debug) : dist Gradle locale + logs
+android/.apkbuild/

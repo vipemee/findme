@@ -5,11 +5,11 @@ plugins {
 
 android {
     namespace = "org.findme.app"
-    compileSdk = 34
+    compileSdk = 37 // requis par mls-android (ADR 15) ; targetSdk reste 34
 
     defaultConfig {
         applicationId = "org.findme.app"
-        minSdk = 24
+        minSdk = 26 // requis par mls-android (MLS, ADR 15)
         targetSdk = 34
         versionCode = 1
         versionName = "0.1.0"
@@ -28,6 +28,9 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
+        // mls-kmp 1.3.0 est compilé avec Kotlin 2.4 (metadata > 2.0) : on ignore le check de
+        // version des métadonnées (les classes restent compatibles à l'usage).
+        freeCompilerArgs += "-Xskip-metadata-version-check"
     }
     buildFeatures {
         viewBinding = true
@@ -51,14 +54,18 @@ dependencies {
     // Carte FOSS : MapLibre Native + tuiles OSM (assets/osm-style.json, URL configurable, cache local).
     implementation("org.maplibre.gl:android-sdk:11.13.5")
 
-    // Coroutines + WorkManager (envoi batché des positions, contrainte réseau).
+    // Coroutines (service foreground + synchro arrière-plan via AlarmManager, framework).
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
-    // Chiffrement de bout en bout : MLS (RFC 9420) via OpenMLS (bindings Kotlin/UniFFI).
-    // TODO(MVP): ajouter la dépendance OpenMLS/UniFFI et MLS-TS n'est PAS embarqué côté Android.
+    // Chiffrement de bout en bout : MLS (RFC 9420) via mls-kmp (vitorpamplona.mls:mls),
+    // implémentation 100 % Kotlin (stdlib + crypto-kmp), interop testée avec OpenMLS et ts-mls.
+    // Moteur branché dans MlsEngines.engine (voir mls/MlsKmpEngine.kt).
+    implementation("com.vitorpamplona.mls:mls:1.3.0")
 
     // Push : PAS de push en MVP (backend Murena Workspace, ADR 14) -> polling WebDAV 30-60 s
-    // au premier plan + WorkManager en arrière-plan + geofencing local.
+    // au premier plan + alarme AlarmManager ~15 min en arrière-plan (setAndAllowWhileIdle).
     // TODO(V2): connecteur UnifiedPush (android-connector) avec le serveur dédié (ntfy).
+
+    // Tests unitaires JVM (round-trip MLS de MlsKmpEngine).
+    testImplementation("junit:junit:4.13.2")
 }

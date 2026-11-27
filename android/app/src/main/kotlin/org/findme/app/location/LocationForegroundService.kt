@@ -1,0 +1,164 @@
+package org.findme.app.location
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
+import org.findme.app.auth.SecureStore
+import org.findme.app.mls.MlsEngines
+import org.findme.app.sync.GroupSync
+import org.findme.app.util.LogFile
+import org.findme.app.webdav.WebDavClient
+
+/**
+ * Service foreground de partage continu (foregroundServiceType="location", notification
+ * persistante obligatoire). Boucle adaptative (ADR 10) : à chaque cycle, position courante
+ * (LocationProvider) → GeoJSON RFC 7946 → chiffrement MLS → PUT pos/ + hist/, puis synchro
+ * entrante (positions des autres membres + messages MLS relayés) et purge coopérative de
+ * l'historique. Intervalle : 15–30 s en véhicule, 1–2 min à pied, 5–15 min à l'arrêt.
+ * Aucun wakelock. En arrière-plan, WorkManager prendra le relais (étape suivante).
+ */
+class LocationForegroundService : Service() {
+
+    companion object {
+        private const val TAG = "LocationService"
+        private const val CHANNEL_ID = "findme_sharing"
+        private const val NOTIF_ID = 1
+        const val ACTION_START = "org.findme.app.action.START"
+        const val ACTION_STOP = "org.findme.app.action.STOP"
+
+        @Volatile
+        var running = false
+            private set
+
+        /** Dernières positions connues (GeoJSON chiffré/déchiffré), pour la carte. */
+        @Volatile
+        var lastPointsJson: String = "[]"
+
+        fun start(context: Context) {
+            val i = Intent(context, LocationForegroundService::class.java).setAction(ACTION_START)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(i)
+            } else {
+                context.startService(i)
+            }
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, LocationForegroundService::class.java))
+        }
+    }
+
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private var detector: MovementDetector? = null
+    private var lastSpeed: Float? = null
+    private var loopStarted = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        LogFile.init(this)
+        createNotificationChannel()
+        detector = MovementDetector(this)
+        detector?.start()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            shutdown()
+            return START_NOT_STICKY
+        }
+        startForeground(NOTIF_ID, buildNotification())
+        running = true
+        if (!loopStarted) {
+            loopStarted = true
+            scope.launch { loop() }
+        }
+        return START_STICKY
+    }
+
+    private suspend fun loop() {
+        val engine = try {
+            MlsEngines.get()
+        } catch (e: Exception) {
+            LogFile.log(TAG, "moteur MLS indisponible, arrêt: ${e.message}")
+            shutdown()
+            return
+        }
+        // La session est relue à CHAQUE cycle : si l'utilisateur recrée/rejoint un autre groupe
+        // pendant que le service tourne, on reswitch de groupe au lieu de publier dans l'ancien.
+        var currentGroupId: String? = null
+        var sync: GroupSync? = null
+        while (coroutineContext.isActive) {
+            val session = SecureStore.loadGroupSession(this)
+            if (session == null) {
+                LogFile.log(TAG, "aucune session de groupe — arrêt du service")
+                shutdown()
+                return
+            }
+            if (sync == null || session.groupId != currentGroupId) {
+                currentGroupId = session.groupId
+                sync = GroupSync.forSession(WebDavClient(), engine, session, SecureStore.loadAccount(this))
+                LogFile.log(TAG, "session active: groupe ${session.groupId.take(8)}… (${session.role})")
+            }
+            try {
+                val loc = LocationProvider.getFreshLocation(this)
+                lastSpeed = if (loc.hasSpeed()) loc.speed else null
+                sync.publishPosition(this, LocationProvider.buildGeoJson(loc))
+                val points = sync.syncPositions(this)
+                lastPointsJson = points.toString()
+                sync.purgeRetention()
+                LogFile.log(TAG, "cycle OK (${points.length()} position(s) connue(s), intervalle adaptatif)")
+            } catch (e: Exception) {
+                LogFile.log(TAG, "cycle erreur: ${e.message}")
+            }
+            delay(AdaptiveInterval.next(detector?.moving ?: true, lastSpeed))
+        }
+    }
+
+    private fun shutdown() {
+        running = false
+        loopStarted = false
+        scope.cancel()
+        detector?.stop()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        shutdown()
+        super.onDestroy()
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Partage de position", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("FindMe — partage de position actif")
+            .setContentText("Votre position chiffrée (MLS) est partagée avec votre groupe.")
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setOngoing(true)
+            .build()
+    }
+}

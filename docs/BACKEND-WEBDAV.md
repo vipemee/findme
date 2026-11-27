@@ -62,7 +62,7 @@ FindMe/<groupId>/
 1. `PROPFIND Depth:1` sur le dossier (et sous-dossiers) → liste + ETags + dates.
 2. `GET` uniquement les fichiers nouveaux/modifiés.
 3. Déchiffrement MLS côté client, affichage carte (MapLibre).
-4. Fréquence : 30–60 s au premier plan ; WorkManager périodique en arrière-plan (~15 min min sous
+4. Fréquence : 30–60 s au premier plan ; alarme AlarmManager setAndAllowWhileIdle en arrière-plan (~15 min min sous
    Doze) ; geofencing local pour les alertes de zone sans polling.
 
 ### Exclure un membre (admin)
