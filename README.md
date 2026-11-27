@@ -51,6 +51,55 @@ voit que des blobs chiffrés. Voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 
 [docs/BACKEND-WEBDAV.md](docs/BACKEND-WEBDAV.md), et [docs/DECISIONS.md](docs/DECISIONS.md) pour les
 décisions prises (ADR 14 : backend Murena pour le MVP).
 
+## 📦 Version bêta (Android) — installable dès maintenant via Obtainium
+
+Une **version bêta** de l'app Android est disponible en téléchargement direct. Elle est
+publiée sous forme de **pré-release** sur la page
+[Releases](https://github.com/vipemee/findme/releases) de ce dépôt (ex. : `v0.1.0-beta1`).
+
+⚠️ C'est une **bêta** : installez-la de préférence sur un appareil de test, et attendez la
+version stable avant un usage critique.
+
+### Installation pas à pas (méthode recommandée : Obtainium)
+
+**Obtainium** est une petite application open source qui surveille les nouvelles versions
+publiées ici et vous les propose en un appui.
+
+1. **Installer Obtainium** sur le téléphone Android :
+   - soit depuis **F-Droid** (rechercher « Obtainium »), F-Droid étant un catalogue
+     d'applications open source (lui-même à installer depuis [f-droid.org](https://f-droid.org)) ;
+   - soit en téléchargeant l'APK d'Obtainium sur la page
+     [github.com/ImranR98/Obtainium/releases](https://github.com/ImranR98/Obtainium/releases)
+     (prendre le dernier fichier `.apk`), puis en l'ouvrant depuis le gestionnaire de
+     fichiers du téléphone.
+2. **Autoriser l'installation** : Android demande la permission « Installer des
+   applications inconnues » pour l'application utilisée (F-Droid, le navigateur ou le
+   gestionnaire de fichiers). Ouvrez les **Paramètres → Applications → Accès spécial
+   aux apps → Installer des apps inconnues**, puis autorisez la source concernée.
+3. **Ouvrir Obtainium** → appuyer sur **« Ajouter une app »** (bouton `+`) → choisir la
+   source **« GitHub »** → entrer **`vipemee/findme`** → valider.
+4. Obtainium détecte automatiquement les releases du projet → sélectionner la
+   **pré-release** la plus récente (ex. `v0.1.0-beta1`) qui contient un fichier
+   `findme-...apk` → appuyer sur **Installer**.
+5. Une fois l'installation terminée, ouvrir **FindMe** depuis le lanceur d'applications.
+6. **Mises à jour** : Obtainium vérifie régulièrement les nouvelles pré-releases ;
+   une notification apparaît quand une nouvelle bêta est disponible → **Mettre à jour**.
+
+### Alternative sans Obtainium (téléchargement manuel)
+
+1. Sur le téléphone, ouvrir dans le navigateur :
+   [github.com/vipemee/findme/releases](https://github.com/vipemee/findme/releases)
+2. Développer la pré-release voulue (ex. `v0.1.0-beta1`) et taper sur le fichier
+   **`findme-0.1.0-beta1.apk`** pour le télécharger.
+3. Ouvrir le fichier téléchargé (notification ou gestionnaire de fichiers) → autoriser
+   l'installation depuis le navigateur si demandé → **Installer**.
+4. Pour une bêta suivante : retélécharger le nouvel APK et l'installer par-dessus
+   (la signature étant identique, la mise à jour est conservée ; sinon Android refusera
+   et il faudra désinstaller l'ancienne version d'abord).
+
+> Le processus de publication des bêtas (build, tag, pré-release, APK) est documenté dans
+> [docs/RELEASE-BETA.md](docs/RELEASE-BETA.md).
+
 ## Utilisation (MVP)
 
 1. Le créateur du groupe se connecte avec son **compte Murena** dans l'app Android (Login Flow v2 :
