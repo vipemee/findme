@@ -61,8 +61,19 @@ object MlsEngines {
     @Volatile
     var engine: MlsEngine? = null
 
+    /**
+     * Moteur MLS du mode solo (groupe à un seul membre, dossier FindMe/solo/ du compte
+     * Murena) — indépendant du moteur de groupe partagé, restauré depuis son propre état.
+     */
+    @Volatile
+    var soloEngine: MlsEngine? = null
+
     fun get(): MlsEngine = engine ?: throw MlsEngineUnavailableException(
         "Moteur MLS non branché (FindMeApp ne l'a pas initialisé). " +
             "Aucun blob n'est écrit en clair sans moteur MLS."
+    )
+
+    fun getSolo(): MlsEngine = soloEngine ?: throw MlsEngineUnavailableException(
+        "Moteur MLS solo non branché (FindMeApp ne l'a pas initialisé)."
     )
 }

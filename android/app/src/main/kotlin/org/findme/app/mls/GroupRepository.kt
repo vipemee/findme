@@ -212,6 +212,59 @@ class GroupRepository(
     }
 
     /**
+     * Reprend une demande d'adhésion en attente (KeyPackage déjà publiée, JoinPendingException
+     * levé) : scrute mls/ à la recherche du Welcome de l'admin. Renvoie la session complète si
+     * le Welcome a été trouvé et traité, null sinon (toujours en attente).
+     *
+     * Le bundle de jointure (clés privées du KeyPackage) doit être présent dans le moteur :
+     * l'appelant restaure d'abord celui persisté via SecureStore (MlsKmpEngine.importPendingBundle).
+     */
+    @Throws(Exception::class)
+    fun tryCompletePendingJoin(
+        invite: InviteLink.Invite,
+        memberId: String,
+    ): GroupSession? {
+
+        val creds = DavCredentials.PublicLink(invite.token, invite.password)
+        val root = dav.publicBase(invite.server).trimEnd('/')
+
+        val messages = dav.list("$root/mls", creds).filter { it.href.endsWith(".bin") }
+        for (m in messages) {
+            try {
+                val welcome = dav.get(m.href, creds)
+                engine.joinGroup(welcome)
+                LogFile.log(TAG, "Welcome reçu via mls/, groupe rejoint (epoch ${engine.epoch})")
+                // Notre KeyPackage n'a plus lieu d'être : on la supprime (droit 15 du lien public)
+                // pour que l'admin ne la re-traite pas comme une nouvelle demande.
+                try {
+                    dav.delete("$root/keypackages/$memberId.bin", creds)
+                } catch (e: Exception) {
+                    LogFile.log(TAG, "suppression de notre KeyPackage ignorée: ${e.message}")
+                }
+                val configBlob = dav.get("$root/config.bin", creds)
+                val config = GroupConfig.fromJson(String(engine.decryptApplicationMessage(configBlob), Charsets.UTF_8))
+                return GroupSession(
+                    server = invite.server,
+                    groupId = invite.groupId,
+                    groupName = config.name,
+                    memberId = memberId,
+                    role = GroupRole.MEMBER,
+                    davMode = DavMode.PUBLIC_LINK,
+                    webdavBase = root,
+                    publicToken = invite.token,
+                    publicPassword = invite.password,
+                    retentionDays = config.retentionDays,
+                    inviteLink = InviteLink.build(invite.server, invite.token, invite.groupId, invite.password),
+                )
+            } catch (e: Exception) {
+                // Commit/Proposal ou Welcome destiné à un autre membre : on ignore.
+                LogFile.log(TAG, "message mls/ ignoré (${m.href.substringAfterLast('/')}): ${e.message}")
+            }
+        }
+        return null
+    }
+
+    /**
      * Admin : traite les demandes d'adhésion — pour chaque KeyPackage publiée dans
      * keypackages/ (sauf la sienne), émet Welcome + Commit MLS relayés dans mls/.
      * Renvoie le nombre d'invitations traitées.

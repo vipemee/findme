@@ -62,4 +62,17 @@
     <string name="group_section">Créer un groupe</string>
     <string name="group_name_hint">Nom du groupe</string>
     <string name="create_group">Créer le groupe</string>
+    <string name="signup_murena">Créer un compte Murena</string>
+
+    <!-- Mode solo (ADR 15) et premier démarrage -->
+    <string name="welcome_title">Bienvenue dans FindMe</string>
+    <string name="welcome_message">Connectez-vous à votre compte Murena pour enregistrer votre trace personnelle, ou rejoignez un groupe avec un lien d\'invitation.</string>
+    <string name="welcome_login">Se connecter à Murena</string>
+    <string name="welcome_join">Rejoindre un groupe</string>
+    <string name="welcome_later">Plus tard</string>
+    <string name="solo_scope">mode solo</string>
+    <string name="not_connected_scope">non connecté</string>
+    <string name="menu_trace">Ma trace</string>
+    <string name="menu_login">Connexion Murena…</string>
+    <string name="trace_points">%1$d point(s) sur votre trace</string>
 </resources>

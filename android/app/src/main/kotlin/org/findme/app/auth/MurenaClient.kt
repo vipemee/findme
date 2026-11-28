@@ -89,6 +89,13 @@ object MurenaClient {
     }
 
     /**
+     * Page de création de compte de l'instance (Murena Workspace expose /signup/ à la racine
+     * du serveur). Ouverte dans la WebView isolée de [LoginFlowActivity] : aucun mot de passe
+     * ne transite par l'app.
+     */
+    fun signupUrl(serverUrl: String): String = "${normalizeServerUrl(serverUrl)}/signup/"
+
+    /**
      * Étape 1 du Login Flow v2 : POST {server}/index.php/login/v2
      * Renvoie l'URL à ouvrir dans la WebView et le couple (token, endpoint) pour le polling.
      */

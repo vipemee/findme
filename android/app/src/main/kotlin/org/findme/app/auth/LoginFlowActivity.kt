@@ -47,12 +47,17 @@ class LoginFlowActivity : AppCompatActivity() {
         const val EXTRA_POLL_ENDPOINT = "poll_endpoint"
         const val EXTRA_POLL_TOKEN = "poll_token"
 
+        /** Mode création de compte : la WebView charge d'abord la page /signup/ du serveur. */
+        const val EXTRA_SIGNUP_MODE = "signup_mode"
+
         private const val TAG = "LoginFlowActivity"
         private const val POLL_INTERVAL_MS = 5000L
         private const val POLL_MAX_ATTEMPTS = 36 // ~3 minutes
     }
 
     private var serverHost: String = ""
+    private var serverUrl: String = ""
+    private var signupMode: Boolean = false
     private var pollEndpoint: String? = null
     private var pollToken: String? = null
     private var webView: WebView? = null
@@ -66,6 +71,7 @@ class LoginFlowActivity : AppCompatActivity() {
         LogFile.init(this)
 
         val server = intent.getStringExtra(EXTRA_SERVER) ?: ""
+        serverUrl = server
         serverHost = try {
             URL(server).host
         } catch (e: Exception) {
@@ -74,13 +80,18 @@ class LoginFlowActivity : AppCompatActivity() {
         val loginUrl = intent.getStringExtra(EXTRA_LOGIN_URL) ?: ""
         pollEndpoint = intent.getStringExtra(EXTRA_POLL_ENDPOINT)
         pollToken = intent.getStringExtra(EXTRA_POLL_TOKEN)
+        signupMode = intent.getBooleanExtra(EXTRA_SIGNUP_MODE, false)
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val pad = (16 * resources.displayMetrics.density).toInt()
         root.setPadding(pad, pad, pad, pad)
 
         val title = TextView(this).apply {
-            text = "Validez la connexion sur $server"
+            text = if (signupMode) {
+                "Créez votre compte sur $server, puis revenez ici"
+            } else {
+                "Validez la connexion sur $server"
+            }
             textSize = 16f
             setPadding(0, 0, 0, pad / 2)
         }
@@ -95,21 +106,30 @@ class LoginFlowActivity : AppCompatActivity() {
                 finish()
             }
         }
-        val btnExternal = Button(this).apply {
-            text = "Ouvrir dans le navigateur"
-            setOnClickListener {
-                try {
-                    val i = Intent(Intent.ACTION_VIEW, Uri.parse(loginUrl))
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(i)
-                    tvStatus.text = "Si le navigateur affiche « state token does not match », revenez ici et utilisez la WebView (session neuve)."
-                } catch (e: ActivityNotFoundException) {
-                    Toast.makeText(this@LoginFlowActivity, "Aucun navigateur disponible", Toast.LENGTH_SHORT).show()
+        buttons.addView(btnCancel)
+        if (signupMode) {
+            val btnContinue = Button(this).apply {
+                text = "Compte créé → connexion"
+                setOnClickListener { startLoginFlowFromSignup() }
+            }
+            buttons.addView(btnContinue)
+        }
+        if (!signupMode) {
+            val btnExternal = Button(this).apply {
+                text = "Ouvrir dans le navigateur"
+                setOnClickListener {
+                    try {
+                        val i = Intent(Intent.ACTION_VIEW, Uri.parse(loginUrl))
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(i)
+                        tvStatus.text = "Si le navigateur affiche « state token does not match », revenez ici et utilisez la WebView (session neuve)."
+                    } catch (e: ActivityNotFoundException) {
+                        Toast.makeText(this@LoginFlowActivity, "Aucun navigateur disponible", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
+            buttons.addView(btnExternal)
         }
-        buttons.addView(btnCancel)
-        buttons.addView(btnExternal)
         root.addView(buttons)
 
         val wv = WebView(this)
@@ -148,15 +168,41 @@ class LoginFlowActivity : AppCompatActivity() {
         root.addView(wv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         tvStatus = TextView(this).apply {
-            text = "Connectez-vous à votre compte Murena, puis approuvez l'accès…"
+            text = if (signupMode) {
+                "Créez votre compte (offre Murena Workspace), puis cliquez sur « Compte créé → connexion »."
+            } else {
+                "Connectez-vous à votre compte Murena, puis approuvez l'accès…"
+            }
             setPadding(0, pad / 2, 0, 0)
         }
         root.addView(tvStatus)
 
         setContentView(root)
 
-        wv.loadUrl(loginUrl)
-        startPolling()
+        wv.loadUrl(if (signupMode) MurenaClient.signupUrl(serverUrl) else loginUrl)
+        if (!signupMode) startPolling()
+    }
+
+    /** Mode création de compte : lance le Login Flow v2 après la création du compte. */
+    private fun startLoginFlowFromSignup() {
+        tvStatus.text = "Préparation de la connexion sécurisée…"
+        scope.launch {
+            try {
+                val init = MurenaClient.startLoginFlow(MurenaClient.normalizeServerUrl(serverUrl))
+                pollEndpoint = init.pollEndpoint
+                pollToken = init.pollToken
+                withContext(Dispatchers.Main) {
+                    tvStatus.text = "Connectez-vous à votre compte Murena, puis approuvez l'accès…"
+                    webView?.loadUrl(init.loginUrl)
+                    startPolling()
+                }
+            } catch (e: Exception) {
+                LogFile.log(TAG, "signup -> login flow erreur: ${e.message}")
+                withContext(Dispatchers.Main) {
+                    tvStatus.text = "Erreur : ${e.message}"
+                }
+            }
+        }
     }
 
     private fun startPolling() {

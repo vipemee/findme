@@ -11,8 +11,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.findme.app.auth.SecureStore
+import org.findme.app.mls.GroupRepository
+import org.findme.app.mls.InviteLink
 import org.findme.app.mls.MlsEngines
+import org.findme.app.mls.MlsKmpEngine
 import org.findme.app.util.LogFile
+import org.findme.app.webdav.DavCredentials
 import org.findme.app.webdav.WebDavClient
 import java.util.concurrent.TimeUnit
 
@@ -31,12 +35,56 @@ class SyncReceiver : BroadcastReceiver() {
         LogFile.init(context)
         CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
             val appContext = context.applicationContext
-            val session = SecureStore.loadGroupSession(appContext) ?: return@launch
             val engine = try {
                 MlsEngines.get()
             } catch (e: Exception) {
                 // Moteur MLS pas encore branché : on logue et on laisse le prochain cycle retenter.
                 LogFile.log(TAG, "SyncReceiver: moteur MLS indisponible (${e.message})")
+                SyncScheduler.enqueue(appContext)
+                return@launch
+            }
+            val session = SecureStore.loadGroupSession(appContext)
+            if (session == null) {
+                // Pas encore membre du groupe : une demande d'adhésion peut avoir été validée
+                // par l'admin entre-temps — on tente de traiter le Welcome relayé dans mls/.
+                try {
+                    val pending = SecureStore.loadPendingJoin(appContext)
+                    val invite = pending?.let { InviteLink.parse(it.inviteLink) }
+                    if (pending != null && invite != null) {
+                        (engine as? MlsKmpEngine)?.importPendingBundle(pending.bundle)
+                        val joined = GroupRepository(WebDavClient(), engine)
+                            .tryCompletePendingJoin(invite, SecureStore.getOrCreateMemberId(appContext))
+                        if (joined != null) {
+                            SecureStore.saveGroupSession(appContext, joined)
+                            SecureStore.saveMlsState(appContext, engine.exportState())
+                            SecureStore.clearPendingJoin(appContext)
+                            LogFile.log(TAG, "adhésion validée en arrière-plan, groupe ${joined.groupId} rejoint")
+                        }
+                    }
+                } catch (e: Exception) {
+                    LogFile.log(TAG, "SyncReceiver jointure en attente erreur: ${e.message}")
+                }
+                // Toujours pas de groupe : si un compte Murena est configuré, on fait la purge
+                // coopérative de la trace solo (le réveil 15 min ne déclenche aucune lecture GPS).
+                if (SecureStore.loadGroupSession(appContext) == null) {
+                    try {
+                        val account = SecureStore.loadAccount(appContext)
+                        if (account != null) {
+                            val base = WebDavClient().findAccountBase(
+                                account.server,
+                                DavCredentials.Account(account.loginName, account.appPassword),
+                            )
+                            val solo = SoloSync.prepare(
+                                appContext, WebDavClient(), account, base,
+                                SecureStore.getOrCreateMemberId(appContext),
+                            )
+                            solo.purgeRetention(SecureStore.loadUserRetentionDays(appContext))
+                        }
+                    } catch (e: Exception) {
+                        LogFile.log(TAG, "SyncReceiver solo erreur: ${e.message}")
+                    }
+                }
+                SyncScheduler.enqueue(appContext)
                 return@launch
             }
             try {

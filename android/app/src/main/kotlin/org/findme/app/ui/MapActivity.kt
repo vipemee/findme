@@ -33,15 +33,19 @@ import org.findme.app.mls.MlsEngineUnavailableException
 import org.findme.app.mls.MlsEngines
 import org.findme.app.mls.GroupRepository
 import org.findme.app.sync.GroupSync
+import org.findme.app.sync.SoloSync
 import org.findme.app.sync.SyncScheduler
 import org.findme.app.util.LogFile
 import org.findme.app.webdav.WebDavClient
 import org.json.JSONArray
+import org.json.JSONObject
 import org.maplibre.android.MapLibre
 import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
 import org.maplibre.android.annotations.Polygon
 import org.maplibre.android.annotations.PolygonOptions
+import org.maplibre.android.annotations.Polyline
+import org.maplibre.android.annotations.PolylineOptions
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
@@ -63,6 +67,9 @@ class MapActivity : AppCompatActivity() {
     companion object {
         private const val TAG = "MapActivity"
         private const val POLL_MS = 45_000L
+
+        /** Passé par HomeActivity après une connexion Murena : démarre l'enregistrement solo. */
+        const val EXTRA_AUTO_START_SOLO = "auto_start_solo"
     }
 
     private lateinit var binding: ActivityMapBinding
@@ -84,12 +91,12 @@ class MapActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         LogFile.init(this)
 
-        // Pas de groupe configuré -> écran de configuration (connexion / création / rejointe).
-        if (SecureStore.loadGroupSession(this) == null) {
-            startActivity(Intent(this, HomeActivity::class.java))
-            finish()
-            return
-        }
+        // Premier démarrage (ni compte Murena ni groupe) : la carte s'ouvre quand même (ADR 15)
+        // avec la position courante de l'appareil, et une invitation à se connecter ou à
+        // rejoindre un groupe est affichée.
+        val freshInstall = SecureStore.loadGroupSession(this) == null &&
+            SecureStore.loadAccount(this) == null &&
+            SecureStore.loadPendingJoin(this) == null
 
         // Init du SDK natif AVANT l'inflation du layout (le MapView XML exige MapLibre initialisé).
         MapLibre.getInstance(this)
@@ -111,6 +118,19 @@ class MapActivity : AppCompatActivity() {
         binding.fabShare.setOnClickListener { toggleSharing() }
         updateShareUi()
 
+        if (freshInstall) {
+            showWelcomeDialog()
+            showOwnPositionLocally()
+        }
+        // Connexion Murena fraîche sans groupe : démarre l'enregistrement de la trace solo.
+        if (intent.getBooleanExtra(EXTRA_AUTO_START_SOLO, false) &&
+            SecureStore.loadAccount(this) != null &&
+            SecureStore.loadGroupSession(this) == null &&
+            !SecureStore.loadSharingActive(this)
+        ) {
+            toggleSharing()
+        }
+
         // Alarme périodique de synchro en arrière-plan + reprise du service foreground
         // si le partage était actif à la fermeture de l'app.
         SyncScheduler.enqueue(this)
@@ -119,10 +139,58 @@ class MapActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Premier démarrage : invite à se connecter à Murena (mode solo + admin de groupe) ou à
+     * rejoindre un groupe avec un lien d'invitation.
+     */
+    private fun showWelcomeDialog() {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.welcome_title)
+            .setMessage(R.string.welcome_message)
+            .setPositiveButton(R.string.welcome_login) { _, _ ->
+                startActivity(Intent(this, HomeActivity::class.java))
+            }
+            .setNegativeButton(R.string.welcome_join) { _, _ ->
+                startActivity(Intent(this, HomeActivity::class.java))
+            }
+            .setNeutralButton(R.string.welcome_later, null)
+            .show()
+    }
+
+    /**
+     * Premier démarrage sans compte : affiche la position courante de l'appareil sur la carte
+     * (en local uniquement, rien n'est enregistré tant qu'aucun compte Murena n'est connecté).
+     */
+    private fun showOwnPositionLocally() {
+        val perms = mutableListOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        reqPermissions.launch(perms.toTypedArray())
+        uiScope.launch(Dispatchers.IO) {
+            try {
+                val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity)
+                val feature = org.findme.app.location.LocationProvider.buildGeoJson(loc)
+                withContext(Dispatchers.Main) {
+                    drawPoints(JSONArray().put(JSONObject(feature)))
+                }
+            } catch (e: Exception) {
+                LogFile.log(TAG, "position locale: ${e.message}")
+            }
+        }
+    }
+
     // --- Menu : coller un lien d'invitation, gérer le groupe, paramètres ---
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.menu_map, menu)
+        // Mode solo disponible dès qu'un compte Murena est connecté ; la connexion est
+        // proposée sinon.
+        menu.findItem(R.id.action_trace)?.isVisible = SecureStore.loadAccount(this) != null
+        menu.findItem(R.id.action_login)?.isVisible = SecureStore.loadAccount(this) == null
         return true
     }
 
@@ -130,6 +198,14 @@ class MapActivity : AppCompatActivity() {
         return when (item.itemId) {
             R.id.action_paste_invite -> {
                 pasteInviteFromClipboard()
+                true
+            }
+            R.id.action_trace -> {
+                toggleTrace()
+                true
+            }
+            R.id.action_login -> {
+                startActivity(Intent(this, HomeActivity::class.java))
                 true
             }
             R.id.action_manage_group -> {
@@ -202,11 +278,15 @@ class MapActivity : AppCompatActivity() {
 
     private fun updateShareUi() {
         val active = SecureStore.loadSharingActive(this)
-        val groupName = SecureStore.loadGroupSession(this)?.groupName ?: ""
+        val scope = when {
+            SecureStore.loadGroupSession(this) != null -> SecureStore.loadGroupSession(this)!!.groupName
+            SecureStore.loadAccount(this) != null -> getString(R.string.solo_scope)
+            else -> getString(R.string.not_connected_scope)
+        }
         binding.tvStatusChip.text = if (active) {
-            getString(R.string.sharing_on) + " · " + groupName
+            getString(R.string.sharing_on) + " · " + scope
         } else {
-            getString(R.string.sharing_off) + " · " + groupName
+            getString(R.string.sharing_off) + " · " + scope
         }
         binding.tvStatusChip.setBackgroundColor(
             ContextCompat.getColor(this, if (active) R.color.sharing_on_color else R.color.sharing_off_color)
@@ -223,6 +303,12 @@ class MapActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         binding.mapView.onResume()
+        // Jointure en attente de validation par l'admin : HomeActivity la reprend et ouvrira
+        // la carte dès que le Welcome arrivera.
+        if (SecureStore.loadGroupSession(this) == null && SecureStore.loadPendingJoin(this) != null) {
+            startActivity(Intent(this, HomeActivity::class.java))
+        }
+        invalidateOptionsMenu()
         updateShareUi()
         refreshPositions()
         pollJob = uiScope.launch(Dispatchers.IO) {
@@ -256,10 +342,73 @@ class MapActivity : AppCompatActivity() {
     }
 
     private suspend fun syncOnce(): JSONArray {
-        val session = SecureStore.loadGroupSession(this@MapActivity) ?: return JSONArray()
-        val engine = MlsEngines.get()
-        val sync = GroupSync.forSession(dav, engine, session, SecureStore.loadAccount(this@MapActivity))
-        return sync.syncPositions(this@MapActivity, all = true) // carte = toutes les positions
+        val session = SecureStore.loadGroupSession(this@MapActivity)
+        if (session != null) {
+            val engine = MlsEngines.get()
+            val sync = GroupSync.forSession(dav, engine, session, SecureStore.loadAccount(this@MapActivity))
+            return sync.syncPositions(this@MapActivity, all = true) // carte = toutes les positions
+        }
+        // Mode solo : notre propre position enregistrée sur le compte Murena.
+        val account = SecureStore.loadAccount(this@MapActivity) ?: return JSONArray()
+        val base = dav.findAccountBase(
+            account.server,
+            org.findme.app.webdav.DavCredentials.Account(account.loginName, account.appPassword),
+        )
+        val solo = SoloSync.prepare(this@MapActivity, dav, account, base, SecureStore.getOrCreateMemberId(this@MapActivity))
+        val current = solo.readCurrentPosition(this@MapActivity) ?: return JSONArray()
+        return JSONArray().put(current)
+    }
+
+    // --- Trace personnelle (mode solo, ADR 15) ---
+
+    private var traceMode = false
+    private var traceLine: Polyline? = null
+
+    /** Bascule entre la vue « positions » et la vue « ma trace » (historique solo en polyline). */
+    private fun toggleTrace() {
+        val account = SecureStore.loadAccount(this) ?: return
+        traceMode = !traceMode
+        if (!traceMode) {
+            traceLine?.let { map?.removePolyline(it) }
+            traceLine = null
+            refreshPositions()
+            return
+        }
+        uiScope.launch(Dispatchers.IO) {
+            try {
+                val base = dav.findAccountBase(
+                    account.server,
+                    org.findme.app.webdav.DavCredentials.Account(account.loginName, account.appPassword),
+                )
+                val solo = SoloSync.prepare(this@MapActivity, dav, account, base, SecureStore.getOrCreateMemberId(this@MapActivity))
+                val trace = solo.readTrace(this@MapActivity, SecureStore.loadUserRetentionDays(this@MapActivity))
+                withContext(Dispatchers.Main) {
+                    drawPoints(trace)
+                    drawTraceLine(trace)
+                    Toast.makeText(this@MapActivity, getString(R.string.trace_points, trace.length()), Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                LogFile.log(TAG, "trace erreur: ${e.message}")
+                withContext(Dispatchers.Main) {
+                    traceMode = false
+                    Toast.makeText(this@MapActivity, "Erreur trace : ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    /** Dessine la trace solo sous forme de polyline (en plus des marqueurs dessinés par drawPoints). */
+    private fun drawTraceLine(points: JSONArray) {
+        val m = map ?: return
+        traceLine?.let { m.removePolyline(it) }
+        val latLngs = mutableListOf<LatLng>()
+        for (i in 0 until points.length()) {
+            val c = points.getJSONObject(i).getJSONObject("geometry").getJSONArray("coordinates")
+            latLngs.add(LatLng(c.getDouble(1), c.getDouble(0)))
+        }
+        if (latLngs.size >= 2) {
+            traceLine = m.addPolyline(PolylineOptions().addAll(latLngs).color(0xFF33AAFF.toInt()).width(6f))
+        }
     }
 
     private fun drawPoints(points: JSONArray) {

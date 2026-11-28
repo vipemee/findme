@@ -4,6 +4,7 @@ import android.app.Application
 import org.findme.app.auth.SecureStore
 import org.findme.app.mls.MlsEngines
 import org.findme.app.mls.MlsKmpEngine
+import org.findme.app.sync.SyncScheduler
 import org.findme.app.util.LogFile
 
 /**
@@ -38,5 +39,19 @@ class FindMeApp : Application() {
             }
         }
         MlsEngines.engine = engine
+        // Moteur MLS du mode solo (ADR 15) : restauration de l'état persisté, s'il existe.
+        val solo = MlsKmpEngine()
+        SecureStore.loadSoloMlsState(this)?.let { state ->
+            try {
+                solo.importState(state)
+                LogFile.log("FindMeApp", "état MLS solo restauré (groupe ${solo.groupId?.take(8)}…)")
+            } catch (e: Exception) {
+                LogFile.log("FindMeApp", "restauration état MLS solo impossible: ${e.message}")
+            }
+        }
+        MlsEngines.soloEngine = solo
+        // Alarme de synchro dès le démarrage : indispensable aussi quand aucune session de
+        // groupe n'est active (jointure en attente de validation par l'admin).
+        SyncScheduler.enqueue(this)
     }
 }

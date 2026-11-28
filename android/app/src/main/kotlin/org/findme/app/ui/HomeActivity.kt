@@ -21,8 +21,10 @@ import org.findme.app.mls.GroupRepository
 import org.findme.app.mls.GroupRole
 import org.findme.app.mls.InviteLink
 import org.findme.app.mls.JoinPendingException
+import org.findme.app.mls.MlsEngine
 import org.findme.app.mls.MlsEngineUnavailableException
 import org.findme.app.mls.MlsEngines
+import org.findme.app.mls.MlsKmpEngine
 import org.findme.app.util.LogFile
 import org.findme.app.webdav.DavCredentials
 import org.findme.app.webdav.WebDavClient
@@ -56,6 +58,7 @@ class HomeActivity : AppCompatActivity() {
     private val loginLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             binding.btnConnect.isEnabled = true
+            binding.btnSignup.isEnabled = SecureStore.loadAccount(this) == null
             if (result.resultCode == RESULT_OK) {
                 val creds = SecureStore.loadAccount(this)
                 if (creds != null) {
@@ -79,6 +82,8 @@ class HomeActivity : AppCompatActivity() {
         binding.btnCreateGroup.isEnabled = false
 
         binding.btnConnect.setOnClickListener { startLogin() }
+        binding.btnSignup.setOnClickListener { startSignup() }
+        binding.btnSignup.isEnabled = SecureStore.loadAccount(this) == null
         binding.btnCreateGroup.setOnClickListener { createGroup() }
         binding.btnJoin.setOnClickListener { joinGroup(binding.etInvite.text.toString().trim()) }
 
@@ -103,8 +108,59 @@ class HomeActivity : AppCompatActivity() {
         handleInviteIntent(intent)
     }
 
-    private fun openMap() {
-        startActivity(Intent(this, MapActivity::class.java))
+    override fun onResume() {
+        super.onResume()
+        // Une demande d'adhésion peut avoir été validée par l'admin pendant que l'app était
+        // fermée : on scrute mls/ à chaque reprise de l'écran d'accueil.
+        checkPendingJoin()
+    }
+
+    private var pendingJoinCheckRunning = false
+
+    /**
+     * Si une jointure est en attente (KeyPackage publiée, Welcome pas encore arrivé) et qu'aucune
+     * session n'est active, tente de traiter le Welcome relayé dans mls/ : en cas de succès,
+     * la session est persistée et la carte s'ouvre.
+     */
+    private fun checkPendingJoin() {
+        if (pendingJoinCheckRunning) return
+        if (SecureStore.loadGroupSession(this) != null) return
+        val pending = SecureStore.loadPendingJoin(this) ?: return
+        val invite = InviteLink.parse(pending.inviteLink) ?: return
+        pendingJoinCheckRunning = true
+        binding.tvStatus.text = "Vérification de la validation de l'admin…"
+        uiScope.launch(Dispatchers.IO) {
+            try {
+                val engine = MlsEngines.get()
+                (engine as? MlsKmpEngine)?.importPendingBundle(pending.bundle)
+                val memberId = SecureStore.getOrCreateMemberId(this@HomeActivity)
+                val session = GroupRepository(dav, engine).tryCompletePendingJoin(invite, memberId)
+                if (session != null) {
+                    SecureStore.saveGroupSession(this@HomeActivity, session)
+                    SecureStore.saveMlsState(this@HomeActivity, engine.exportState())
+                    SecureStore.clearPendingJoin(this@HomeActivity)
+                    LogFile.log(TAG, "adhésion validée, groupe ${session.groupId} rejoint, session persistée")
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(this@HomeActivity, "Groupe « ${session.groupName} » rejoint", Toast.LENGTH_SHORT).show()
+                        openMap()
+                    }
+                } else {
+                    withContext(Dispatchers.Main) {
+                        binding.tvStatus.text = "Toujours en attente de validation par l'admin."
+                    }
+                }
+            } catch (e: Exception) {
+                LogFile.log(TAG, "checkPendingJoin erreur: ${e.message}")
+            } finally {
+                pendingJoinCheckRunning = false
+            }
+        }
+    }
+
+    private fun openMap(autoStartSolo: Boolean = false) {
+        startActivity(Intent(this, MapActivity::class.java).apply {
+            putExtra(MapActivity.EXTRA_AUTO_START_SOLO, autoStartSolo)
+        })
         finish()
     }
 
@@ -156,6 +212,28 @@ class HomeActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Création de compte Murena (ADR 15) : la page /signup/ du serveur s'ouvre dans la WebView
+     * isolée de LoginFlowActivity ; une fois le compte créé, le Login Flow v2 reprend dans la
+     * même WebView pour obtenir le mot de passe d'application.
+     */
+    private fun startSignup() {
+        val server = try {
+            MurenaClient.normalizeServerUrl(binding.etServer.text.toString())
+        } catch (e: Exception) {
+            Toast.makeText(this, e.message, Toast.LENGTH_LONG).show()
+            return
+        }
+        binding.etServer.setText(server)
+        binding.btnSignup.isEnabled = false
+        binding.tvStatus.text = "Création de compte sur $server…"
+        val intent = Intent(this, LoginFlowActivity::class.java).apply {
+            putExtra(LoginFlowActivity.EXTRA_SERVER, server)
+            putExtra(LoginFlowActivity.EXTRA_SIGNUP_MODE, true)
+        }
+        loginLauncher.launch(intent)
+    }
+
     /** Vérifie les identifiants d'application par un PROPFIND WebDAV. */
     private fun verifySession(creds: MurenaClient.AppCredentials) {
         uiScope.launch(Dispatchers.IO) {
@@ -174,6 +252,11 @@ class HomeActivity : AppCompatActivity() {
                     binding.etGroupName.isEnabled = true
                     binding.btnCreateGroup.isEnabled = true
                     Toast.makeText(this@HomeActivity, "Connexion réussie", Toast.LENGTH_SHORT).show()
+                    // Sans groupe, un compte Murena active le mode solo (ADR 15) : on ouvre la
+                    // carte et on démarre l'enregistrement de la trace personnelle.
+                    if (SecureStore.loadGroupSession(this@HomeActivity) == null) {
+                        openMap(autoStartSolo = true)
+                    }
                 }
             } catch (e: Exception) {
                 LogFile.log(TAG, "verify erreur: ${e.message}")
@@ -275,8 +358,9 @@ class HomeActivity : AppCompatActivity() {
         binding.btnJoin.isEnabled = false
         binding.tvStatus.text = "Rejointe via le lien public…"
         uiScope.launch(Dispatchers.IO) {
+            var engine: MlsEngine? = null
             try {
-                val engine = MlsEngines.get()
+                engine = MlsEngines.get()
                 val memberId = SecureStore.getOrCreateMemberId(this@HomeActivity)
                 val session = GroupRepository(dav, engine).joinGroup(invite, memberId)
                 SecureStore.saveGroupSession(this@HomeActivity, session)
@@ -292,6 +376,13 @@ class HomeActivity : AppCompatActivity() {
                     binding.tvStatus.text = "Moteur MLS indisponible : ${e.message}"
                 }
             } catch (e: JoinPendingException) {
+                // KeyPackage publiée mais pas de Welcome pour l'instant : on persiste la demande
+                // (lien + bundle de jointure MLS) pour la reprendre à la prochaine ouverture de
+                // l'app ou au prochain cycle de synchro arrière-plan.
+                ((engine as? MlsKmpEngine)?.exportPendingBundle())?.let { bundle ->
+                    SecureStore.savePendingJoin(this@HomeActivity, link, bundle)
+                    LogFile.log(TAG, "jointure en attente persistée (reprise auto au prochain cycle)")
+                }
                 withContext(Dispatchers.Main) {
                     binding.tvStatus.text = e.message
                     Toast.makeText(this@HomeActivity, "En attente de validation par l'admin", Toast.LENGTH_LONG).show()

@@ -47,6 +47,10 @@ object SecureStore {
     // État MLS sérialisé (base64), lui-même stocké chiffré par EncryptedSharedPreferences
     private const val KEY_MLS_STATE = "mls_state_b64"
 
+    // État MLS du mode solo (groupe MLS à un seul membre, dossier FindMe/solo/ du compte) :
+    // stocké séparément de l'état du groupe partagé pour pouvoir les restaurer tous les deux.
+    private const val KEY_SOLO_MLS_STATE = "solo_mls_state_b64"
+
     // ETags des derniers fichiers synchronisés (JSON href -> etag), pour ne re-télécharger
     // que les fichiers nouveaux/modifiés lors du polling PROPFIND
     private const val KEY_SYNC_ETAGS = "sync_etags_json"
@@ -177,6 +181,27 @@ object SecureStore {
         }
     }
 
+    /** État MLS du mode solo (groupe à un seul membre), encodé base64. */
+    fun saveSoloMlsState(context: Context, state: ByteArray) {
+        try {
+            prefs(context).edit()
+                .putString(KEY_SOLO_MLS_STATE, Base64.encodeToString(state, Base64.NO_WRAP))
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec du stockage chiffré de l'état MLS solo", e)
+        }
+    }
+
+    fun loadSoloMlsState(context: Context): ByteArray? {
+        try {
+            val b64 = prefs(context).getString(KEY_SOLO_MLS_STATE, null) ?: return null
+            return Base64.decode(b64, Base64.NO_WRAP)
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec de la lecture chiffrée de l'état MLS solo", e)
+            return null
+        }
+    }
+
     /**
      * Identifiant de membre aléatoire (hex 128 bits) : nom de fichier `keypackages/<memberId>.bin`,
      * `pos/<memberId>.bin`, etc. Le nom ne révèle rien sur l'identité du membre.
@@ -284,6 +309,50 @@ object SecureStore {
             prefs(context).getInt(KEY_USER_RETENTION_DAYS, 30)
         } catch (e: Exception) {
             30
+        }
+    }
+
+    // Demande d'adhésion en attente de validation par l'admin : lien d'invitation utilisé +
+    // bundle de jointure MLS sérialisé (clés privées du KeyPackage publié, à restaurer dans
+    // le moteur avant de pouvoir traiter le Welcome relayé dans mls/).
+    private const val KEY_PENDING_INVITE = "pending_invite_link"
+    private const val KEY_PENDING_BUNDLE = "pending_bundle_b64"
+
+    /** Demande d'adhésion en attente : lien findme://join#... + bundle MLS de la KeyPackage publiée. */
+    data class PendingJoin(val inviteLink: String, val bundle: ByteArray)
+
+    fun savePendingJoin(context: Context, inviteLink: String, bundle: ByteArray) {
+        try {
+            prefs(context).edit()
+                .putString(KEY_PENDING_INVITE, inviteLink)
+                .putString(KEY_PENDING_BUNDLE, Base64.encodeToString(bundle, Base64.NO_WRAP))
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec du stockage de la jointure en attente", e)
+        }
+    }
+
+    fun loadPendingJoin(context: Context): PendingJoin? {
+        try {
+            val p = prefs(context)
+            val link = p.getString(KEY_PENDING_INVITE, null) ?: return null
+            val bundle = p.getString(KEY_PENDING_BUNDLE, null)?.let { Base64.decode(it, Base64.NO_WRAP) }
+                ?: return null
+            return PendingJoin(link, bundle)
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec de la lecture de la jointure en attente", e)
+            return null
+        }
+    }
+
+    fun clearPendingJoin(context: Context) {
+        try {
+            prefs(context).edit()
+                .remove(KEY_PENDING_INVITE)
+                .remove(KEY_PENDING_BUNDLE)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec de l'effacement de la jointure en attente", e)
         }
     }
 

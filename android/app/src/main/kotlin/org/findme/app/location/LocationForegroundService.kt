@@ -20,7 +20,9 @@ import kotlin.coroutines.coroutineContext
 import org.findme.app.auth.SecureStore
 import org.findme.app.mls.MlsEngines
 import org.findme.app.sync.GroupSync
+import org.findme.app.sync.SoloSync
 import org.findme.app.util.LogFile
+import org.findme.app.webdav.DavCredentials
 import org.findme.app.webdav.WebDavClient
 
 /**
@@ -101,28 +103,44 @@ class LocationForegroundService : Service() {
         }
         // La session est relue à CHAQUE cycle : si l'utilisateur recrée/rejoint un autre groupe
         // pendant que le service tourne, on reswitch de groupe au lieu de publier dans l'ancien.
+        // Sans session de groupe mais avec un compte Murena : mode solo (ADR 15), la trace
+        // personnelle est enregistrée dans FindMe/solo/ du compte.
         var currentGroupId: String? = null
         var sync: GroupSync? = null
+        var solo: SoloSync? = null
         while (coroutineContext.isActive) {
             val session = SecureStore.loadGroupSession(this)
-            if (session == null) {
-                LogFile.log(TAG, "aucune session de groupe — arrêt du service")
+            val account = SecureStore.loadAccount(this)
+            if (session == null && account == null) {
+                LogFile.log(TAG, "ni groupe ni compte Murena — arrêt du service")
                 shutdown()
                 return
-            }
-            if (sync == null || session.groupId != currentGroupId) {
-                currentGroupId = session.groupId
-                sync = GroupSync.forSession(WebDavClient(), engine, session, SecureStore.loadAccount(this))
-                LogFile.log(TAG, "session active: groupe ${session.groupId.take(8)}… (${session.role})")
             }
             try {
                 val loc = LocationProvider.getFreshLocation(this)
                 lastSpeed = if (loc.hasSpeed()) loc.speed else null
-                sync.publishPosition(this, LocationProvider.buildGeoJson(loc))
-                val points = sync.syncPositions(this)
-                lastPointsJson = points.toString()
-                sync.purgeRetention()
-                LogFile.log(TAG, "cycle OK (${points.length()} position(s) connue(s), intervalle adaptatif)")
+                val geojson = LocationProvider.buildGeoJson(loc)
+                if (session != null) {
+                    if (sync == null || session.groupId != currentGroupId) {
+                        currentGroupId = session.groupId
+                        sync = GroupSync.forSession(WebDavClient(), engine, session, account)
+                        LogFile.log(TAG, "session active: groupe ${session.groupId.take(8)}… (${session.role})")
+                    }
+                    sync!!.publishPosition(this, geojson)
+                    val points = sync!!.syncPositions(this)
+                    lastPointsJson = points.toString()
+                    sync!!.purgeRetention()
+                    LogFile.log(TAG, "cycle OK (groupe, ${points.length()} position(s) connue(s))")
+                } else {
+                    // Mode solo : compte Murena sans groupe.
+                    if (solo == null) {
+                        val base = WebDavClient().findAccountBase(account!!.server, DavCredentials.Account(account.loginName, account.appPassword))
+                        solo = SoloSync.prepare(this, WebDavClient(), account, base, SecureStore.getOrCreateMemberId(this))
+                    }
+                    solo!!.publishPosition(this, geojson)
+                    solo!!.purgeRetention(SecureStore.loadUserRetentionDays(this))
+                    LogFile.log(TAG, "cycle OK (solo, trace enregistrée sur Murena)")
+                }
             } catch (e: Exception) {
                 LogFile.log(TAG, "cycle erreur: ${e.message}")
             }
@@ -155,8 +173,8 @@ class LocationForegroundService : Service() {
 
     private fun buildNotification(): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("FindMe — partage de position actif")
-            .setContentText("Votre position chiffrée (MLS) est partagée avec votre groupe.")
+            .setContentTitle("FindMe — enregistrement de position actif")
+            .setContentText("Votre position chiffrée (MLS) est enregistrée sur Murena et/ou partagée avec votre groupe.")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setOngoing(true)
             .build()
