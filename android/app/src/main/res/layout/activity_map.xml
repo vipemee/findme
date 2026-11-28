@@ -9,19 +9,42 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <TextView
-        android:id="@+id/tvStatusChip"
+    <!-- 3 indicateurs d'état en haut : localisation disponible, compte Murena, groupe partagé -->
+    <LinearLayout
+        android:id="@+id/llStatusIcons"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|center_horizontal"
         android:layout_marginTop="12dp"
         android:background="@drawable/status_chip_background"
-        android:paddingHorizontal="16dp"
-        android:paddingVertical="8dp"
-        android:text="@string/sharing_off"
-        android:textColor="@android:color/white"
-        android:textSize="13sp"
-        android:textStyle="bold" />
+        android:orientation="horizontal"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="6dp">
+        <ImageView
+            android:id="@+id/ivLoc"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_marginHorizontal="6dp"
+            android:padding="3dp"
+            android:contentDescription="@string/status_loc"
+            android:src="@drawable/ic_my_location" />
+        <ImageView
+            android:id="@+id/ivAccount"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_marginHorizontal="6dp"
+            android:padding="3dp"
+            android:contentDescription="@string/status_account"
+            android:src="@drawable/ic_person" />
+        <ImageView
+            android:id="@+id/ivGroup"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_marginHorizontal="6dp"
+            android:padding="3dp"
+            android:contentDescription="@string/status_group"
+            android:src="@drawable/ic_group" />
+    </LinearLayout>
 
     <com.google.android.material.floatingactionbutton.FloatingActionButton
         android:id="@+id/fabShare"
@@ -52,6 +75,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="88dp"
         android:orientation="vertical"
         android:background="#CCFFFFFF"
         android:padding="10dp"

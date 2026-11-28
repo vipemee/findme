@@ -86,6 +86,12 @@
     <string name="menu_refresh">Rafraîchir les positions</string>
     <string name="trace_points">%1$d point(s) sur votre trace</string>
     <string name="positions_pending">%1$d en attente (hors-ligne)</string>
-    <string name="focus_my_position">Centrer sur ma position</string>
+    <string name="focus_my_position">Centrer sur ma position / voir ma trace</string>
     <string name="trace_time_at">%1$s</string>
+    <string name="status_loc">Localisation disponible</string>
+    <string name="status_loc_off">Localisation indisponible (permission ou GPS éteint) — toucher pour vérifier</string>
+    <string name="status_account">Compte Murena connecté</string>
+    <string name="status_account_off">Non connecté à Murena</string>
+    <string name="status_group">Position partagée avec un groupe</string>
+    <string name="status_group_off">Aucun groupe partagé</string>
 </resources>

@@ -45,6 +45,8 @@ import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
 import org.maplibre.android.annotations.Polygon
 import org.maplibre.android.annotations.PolygonOptions
+import org.maplibre.android.annotations.Polyline
+import org.maplibre.android.annotations.PolylineOptions
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
@@ -79,6 +81,7 @@ class MapActivity : AppCompatActivity() {
     private var map: MapLibreMap? = null
     private val markers = mutableListOf<Marker>()
     private val polygons = mutableListOf<Polygon>()
+    private val lines = mutableListOf<Polyline>()
     /** Suivi auto de la position : désactivé dès que l'utilisateur déplace/zoome la carte. */
     private var userMovedCamera = false
 
@@ -125,7 +128,8 @@ class MapActivity : AppCompatActivity() {
         }
 
         binding.fabShare.setOnClickListener { toggleSharing() }
-        binding.fabFocus.setOnClickListener { focusOnMyPosition() }
+        // Le bouton focus bascule entre la position live et « Ma trace » ; son icône reflète le mode.
+        binding.fabFocus.setOnClickListener { toggleTrace() }
         updateShareUi()
 
         if (freshInstall) {
@@ -207,9 +211,10 @@ class MapActivity : AppCompatActivity() {
         }
     }
 
-    /** Bouton focus : centre la carte sur la position courante (dernière connue d'abord, puis fix frais). */
+    /** Bouton focus en mode live : centre la carte sur la position courante et réactive le suivi. */
     private fun focusOnMyPosition() {
         drawLastKnownOwnPosition()
+        userMovedCamera = false
         uiScope.launch(Dispatchers.IO) {
             try {
                 val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity, timeoutS = 6)
@@ -217,8 +222,6 @@ class MapActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) {
                     val c = JSONObject(feature).getJSONObject("geometry").getJSONArray("coordinates")
                     lastOwnLatLng = LatLng(c.getDouble(1), c.getDouble(0))
-                    // Le bouton focus réactive le suivi auto et centre immédiatement.
-                    userMovedCamera = false
                     map?.moveCamera(CameraUpdateFactory.newLatLngZoom(lastOwnLatLng!!, 16.0))
                     if (!traceMode) drawPoints(JSONArray().put(JSONObject(feature)))
                 }
@@ -232,9 +235,7 @@ class MapActivity : AppCompatActivity() {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.menu_map, menu)
-        // Mode solo disponible dès qu'un compte Murena est connecté ; la connexion est
-        // proposée sinon.
-        menu.findItem(R.id.action_trace)?.isVisible = SecureStore.loadAccount(this) != null
+        // La connexion Murena est proposée depuis le menu si aucun compte n'est enregistré.
         menu.findItem(R.id.action_login)?.isVisible = SecureStore.loadAccount(this) == null
         return true
     }
@@ -247,10 +248,6 @@ class MapActivity : AppCompatActivity() {
             }
             R.id.action_paste_invite -> {
                 pasteInviteFromClipboard()
-                true
-            }
-            R.id.action_trace -> {
-                toggleTrace()
                 true
             }
             R.id.action_login -> {
@@ -327,26 +324,54 @@ class MapActivity : AppCompatActivity() {
 
     private fun updateShareUi() {
         val active = SecureStore.loadSharingActive(this)
-        val scope = when {
-            SecureStore.loadGroupSession(this) != null -> SecureStore.loadGroupSession(this)!!.groupName
-            SecureStore.loadAccount(this) != null -> getString(R.string.solo_scope)
-            else -> getString(R.string.not_connected_scope)
-        }
-        val pending = PositionOutbox.pendingCount(this)
-        val pendingSuffix = if (pending > 0) " · " + getString(R.string.positions_pending, pending) else ""
-        binding.tvStatusChip.text = if (active) {
-            getString(R.string.sharing_on) + " · " + scope + pendingSuffix
-        } else {
-            getString(R.string.sharing_off) + " · " + scope + pendingSuffix
-        }
-        binding.tvStatusChip.setBackgroundColor(
-            ContextCompat.getColor(this, if (active) R.color.sharing_on_color else R.color.sharing_off_color)
-        )
         binding.fabShare.setImageResource(R.drawable.ic_my_location)
         binding.fabShare.backgroundTintList =
             ContextCompat.getColorStateList(this, if (active) R.color.sharing_on_color else R.color.sharing_off_color)
         binding.fabShare.contentDescription =
             getString(if (active) R.string.sharing_toggle_stop else R.string.sharing_toggle_start)
+        updateStatusIcons()
+    }
+
+    /**
+     * 3 petits indicateurs en haut de la carte : localisation disponible (permission +
+     * provider allumé — toucher pour re-vérifier), compte Murena connecté, position partagée
+     * avec au moins un groupe. Vert = OK, gris = non.
+     */
+    private fun updateStatusIcons() {
+        // Icônes blanches sur pastille verte (OK) ou rouge (KO) : contraste fort sur la carte.
+        fun setStatus(iv: android.widget.ImageView, ok: Boolean, descOk: Int, descKo: Int) {
+            iv.setColorFilter(android.graphics.Color.WHITE)
+            iv.background = ContextCompat.getDrawable(this, if (ok) R.drawable.status_dot_ok else R.drawable.status_dot_ko)
+            iv.contentDescription = getString(if (ok) descOk else descKo)
+        }
+
+        val locOk = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED && run {
+            val lm = getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
+            lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
+                lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+        }
+        setStatus(binding.ivLoc, locOk, R.string.status_loc, R.string.status_loc_off)
+        binding.ivLoc.setImageResource(R.drawable.ic_my_location)
+        binding.ivLoc.setOnClickListener {
+            if (!locOk) {
+                reqPermissions.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                    )
+                )
+            }
+            updateStatusIcons()
+        }
+
+        val accountOk = SecureStore.loadAccount(this) != null
+        setStatus(binding.ivAccount, accountOk, R.string.status_account, R.string.status_account_off)
+        binding.ivAccount.setImageResource(R.drawable.ic_person)
+
+        val groupOk = SecureStore.loadGroupSession(this) != null
+        setStatus(binding.ivGroup, groupOk, R.string.status_group, R.string.status_group_off)
+        binding.ivGroup.setImageResource(R.drawable.ic_group)
     }
 
     // --- Synchro des positions et affichage ---
@@ -465,14 +490,19 @@ class MapActivity : AppCompatActivity() {
     private var tracePoints: JSONArray = JSONArray()
     private var highlightMarker: Marker? = null
 
-    /** Bascule entre la vue « positions » et la vue « ma trace » (heatmap + timeline). */
+    /** Bascule entre la vue « positions live » et la vue « ma trace » (heatmap + timeline). */
     private fun toggleTrace() {
         val account = SecureStore.loadAccount(this) ?: return
         traceMode = !traceMode
+        // L'icône du bouton focus reflète le mode courant.
+        binding.fabFocus.setImageResource(if (traceMode) R.drawable.ic_trace else R.drawable.ic_focus)
+        binding.fabFocus.contentDescription = getString(if (traceMode) R.string.menu_trace else R.string.focus_my_position)
         if (!traceMode) {
             binding.llTracePanel.visibility = android.view.View.GONE
             highlightMarker?.let { map?.removeMarker(it) }
             highlightMarker = null
+            userMovedCamera = false
+            focusOnMyPosition()
             refreshPositions()
             return
         }
@@ -503,47 +533,118 @@ class MapActivity : AppCompatActivity() {
     }
 
     /**
-     * Heatmap de la trace : les points sont agrégés en cellules (~1 km) et chaque cellule est
-     * dessinée comme un cercle dont le rayon et l'opacité croissent avec le nombre de points.
+     * Trace en ligne + heatmap : les positions temporelles sont reliées par des segments ;
+     * les positions statiques sont filtrées (on ne garde que le premier et le dernier point
+     * de chaque pile de points adjacents situés dans le cercle de précision, pour ne pas
+     * fausser la carte de chaleur aux arrêts). Chaque segment est colorié selon la densité
+     * de segments superposés (cellules ~500 m), normalisée par le max, sur une échelle
+     * viridis (sûre pour les daltoniens).
      */
     private fun drawHeatmap(points: JSONArray) {
         val m = map ?: return
         for (marker in markers) m.removeMarker(marker)
         for (polygon in polygons) m.removePolygon(polygon)
+        for (line in lines) m.removePolyline(line)
         markers.clear()
         polygons.clear()
+        lines.clear()
         highlightMarker?.let { m.removeMarker(it) }
         highlightMarker = null
 
         if (points.length() == 0) return
-        val cell = 0.01 // ~1 km
-        val counts = HashMap<String, Pair<LatLng, Int>>()
+
+        // Points triés par timestamp : (position, accuracy_m).
+        val pts = mutableListOf<Pair<LatLng, Double>>()
         for (i in 0 until points.length()) {
-            val c = points.getJSONObject(i).getJSONObject("geometry").getJSONArray("coordinates")
-            val lat = c.getDouble(1)
-            val lon = c.getDouble(0)
-            val key = "${(lat / cell).toInt()}_${(lon / cell).toInt()}"
-            val cur = counts[key]
-            counts[key] = Pair(LatLng(lat, lon), (cur?.second ?: 0) + 1)
+            val f = points.getJSONObject(i)
+            val c = f.getJSONObject("geometry").getJSONArray("coordinates")
+            val acc = f.optJSONObject("properties")?.optDouble("accuracy_m", Double.NaN)
+                ?.takeIf { !it.isNaN() } ?: 50.0
+            pts.add(Pair(LatLng(c.getDouble(1), c.getDouble(0)), acc))
         }
-        val max = counts.values.maxOf { it.second }
-        for ((center, count) in counts.values) {
-            val ratio = count.toDouble() / max
-            val radiusM = 150.0 + 850.0 * ratio // 150 m à 1 km
-            val alpha = (40 + 160 * ratio).toInt().coerceAtMost(220)
-            polygons.add(
-                m.addPolygon(
-                    PolygonOptions()
-                        .addAll(circlePoints(center, radiusM))
-                        .fillColor((alpha shl 24) or 0x00E5FF)
-                        .strokeColor(((alpha / 2) shl 24) or 0x00B0FF)
+
+        // Filtre statique : pile de points adjacents dans le cercle de précision -> premier + dernier.
+        val filtered = mutableListOf<Pair<LatLng, Double>>()
+        var first = pts[0]
+        var last = pts[0]
+        for (i in 1 until pts.size) {
+            val p = pts[i]
+            val acc = maxOf(first.second, p.second, 20.0)
+            if (distanceM(first.first, p.first) <= acc) {
+                last = p
+            } else {
+                filtered.add(first)
+                if (last !== first) filtered.add(last)
+                first = p
+                last = p
+            }
+        }
+        filtered.add(first)
+        if (last !== first) filtered.add(last)
+
+        // Densité de segments par cellule (~500 m).
+        val cell = 0.005
+        val cellCount = HashMap<String, Int>()
+        val segCells = mutableListOf<List<String>>()
+        for (i in 0 until filtered.size - 1) {
+            val cells = rasterizeSegment(filtered[i].first, filtered[i + 1].first, cell)
+            segCells.add(cells)
+            for (c in cells) cellCount[c] = (cellCount[c] ?: 0) + 1
+        }
+        val maxCount = cellCount.values.maxOrNull()?.coerceAtLeast(1) ?: 1
+
+        // Dessin des segments en semi-transparent : teinte fixe bleue, alpha = densité du
+        // segment / max global — presque opaque au max, la carte reste visible dessous.
+        for (i in 0 until segCells.size) {
+            val segMax = segCells[i].maxOfOrNull { cellCount[it] ?: 0 } ?: 0
+            val t = segMax.toDouble() / maxCount
+            val alpha = (50 + 205 * t).toInt().coerceIn(50, 255) // 50 semi-transparent -> 255 opaque
+            lines.add(
+                m.addPolyline(
+                    PolylineOptions()
+                        .add(filtered[i].first, filtered[i + 1].first)
+                        .color((alpha shl 24) or 0x2962FF)
+                        .width(7f)
                 )
             )
         }
-        // Centre la carte sur la trace.
-        val first = counts.values.first().first
-        m.moveCamera(CameraUpdateFactory.newLatLngZoom(first, 13.0))
+
+        // Zoom pour voir TOUTE la trace d'un coup.
+        val b = org.maplibre.android.geometry.LatLngBounds.Builder()
+        for (p in filtered) b.include(p.first)
+        try {
+            m.moveCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 60))
+        } catch (e: Exception) {
+            m.moveCamera(CameraUpdateFactory.newLatLngZoom(filtered[0].first, 13.0))
+        }
     }
+
+    /** Distance haversine en mètres. */
+    private fun distanceM(a: LatLng, b: LatLng): Double {
+        val r = 6371000.0
+        val dLat = Math.toRadians(b.latitude - a.latitude)
+        val dLon = Math.toRadians(b.longitude - a.longitude)
+        val h = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(Math.toRadians(a.latitude)) * Math.cos(Math.toRadians(b.latitude)) *
+            Math.sin(dLon / 2) * Math.sin(dLon / 2)
+        return 2 * r * Math.asin(Math.sqrt(h))
+    }
+
+    /** Cellules (~cell degrés) traversées par le segment [a]-[b]. */
+    private fun rasterizeSegment(a: LatLng, b: LatLng, cell: Double): List<String> {
+        val out = LinkedHashSet<String>()
+        val d = distanceM(a, b)
+        val steps = maxOf(1, (d / (cell * 111000.0) * 2).toInt())
+        for (s in 0..steps) {
+            val t = s.toDouble() / steps
+            val lat = a.latitude + (b.latitude - a.latitude) * t
+            val lon = a.longitude + (b.longitude - a.longitude) * t
+            out.add("${(lat / cell).toInt()}_${(lon / cell).toInt()}")
+        }
+        return out.toList()
+    }
+
+
 
     /** Frise temporelle : un SeekBar balaie la trace ; la position la plus proche est surlignée. */
     private fun setupTraceTimeline(points: JSONArray) {
@@ -572,7 +673,7 @@ class MapActivity : AppCompatActivity() {
         val f = tracePoints.getJSONObject(index)
         val c = f.getJSONObject("geometry").getJSONArray("coordinates")
         val ll = LatLng(c.getDouble(1), c.getDouble(0))
-        val ts = f.optJSONObject("properties")?.optString("timestamp", "?") ?: "?"
+        val ts = formatLocalTs(f.optJSONObject("properties")?.optString("timestamp", "?") ?: "?")
         highlightMarker?.let { m.removeMarker(it) }
         highlightMarker = m.addMarker(
             MarkerOptions()
@@ -582,12 +683,31 @@ class MapActivity : AppCompatActivity() {
         binding.tvTraceTime.text = getString(R.string.trace_time_at, ts)
     }
 
+    /**
+     * Affichage local : les horodatages sont stockés en UTC (ISO-8601 'Z') et affichés
+     * selon le fuseau horaire de l'appareil (delta local).
+     */
+    private fun formatLocalTs(isoUtc: String): String {
+        return try {
+            val parser = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+                .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+            val date = parser.parse(isoUtc) ?: return isoUtc
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+                .apply { timeZone = java.util.TimeZone.getDefault() }
+                .format(date)
+        } catch (e: Exception) {
+            isoUtc
+        }
+    }
+
     private fun drawPoints(points: JSONArray) {
         val m = map ?: return
         for (marker in markers) m.removeMarker(marker)
         for (polygon in polygons) m.removePolygon(polygon)
+        for (line in lines) m.removePolyline(line)
         markers.clear()
         polygons.clear()
+        lines.clear()
 
         val all = mutableListOf<LatLng>()
         try {
@@ -598,7 +718,7 @@ class MapActivity : AppCompatActivity() {
                 all.add(ll)
 
                 val p = f.optJSONObject("properties")
-                val title = p?.optString("timestamp", "?") ?: "?"
+                val title = formatLocalTs(p?.optString("timestamp", "?") ?: "?")
                 val snippet = StringBuilder()
                 if (p != null) {
                     val acc = p.optDouble("accuracy_m", Double.NaN)
@@ -641,10 +761,6 @@ class MapActivity : AppCompatActivity() {
         }
         if (all.isEmpty()) {
             Toast.makeText(this, R.string.no_positions, Toast.LENGTH_SHORT).show()
-        } else {
-            binding.tvStatusChip.text =
-                binding.tvStatusChip.text.toString().substringBefore(" · ") + " · " +
-                    getString(R.string.positions_count, all.size)
         }
     }
 

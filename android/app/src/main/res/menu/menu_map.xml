@@ -12,10 +12,6 @@
         android:title="@string/menu_paste_invite"
         app:showAsAction="ifRoom" />
     <item
-        android:id="@+id/action_trace"
-        android:title="@string/menu_trace"
-        app:showAsAction="never" />
-    <item
         android:id="@+id/action_login"
         android:title="@string/menu_login"
         app:showAsAction="never" />
