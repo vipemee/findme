@@ -78,6 +78,7 @@ class SyncReceiver : BroadcastReceiver() {
                                 appContext, WebDavClient(), account, base,
                                 SecureStore.getOrCreateMemberId(appContext),
                             )
+                            PositionOutbox.flush(appContext) { pending -> solo.publishPosition(appContext, pending) }
                             solo.purgeRetention(SecureStore.loadUserRetentionDays(appContext))
                         }
                     } catch (e: Exception) {
@@ -89,6 +90,9 @@ class SyncReceiver : BroadcastReceiver() {
             }
             try {
                 val sync = GroupSync.forSession(WebDavClient(), engine, session, SecureStore.loadAccount(appContext))
+                // File d'attente hors-ligne : réexpédie les positions en attente dès que le
+                // réseau est de retour, même si l'app est fermée.
+                PositionOutbox.flush(appContext) { pending -> sync.publishPosition(appContext, pending) }
                 val points = sync.syncPositions(appContext)
                 sync.purgeRetention()
                 LogFile.log(TAG, "SyncReceiver OK (${points.length()} position(s))")

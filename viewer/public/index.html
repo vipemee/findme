@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FindMe Viewer — trace locale</title>
+  <link rel="stylesheet" href="/vendor/leaflet.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <aside id="sidebar">
+    <h1>FindMe Viewer</h1>
+    <p class="root" id="rootPath">chargement…</p>
+
+    <details open>
+      <summary>Déverrouillage (chiffré MLS)</summary>
+      <p class="hint">La clé scellée (<code>keystore.sealed</code>) est déchiffrée dans votre navigateur
+      avec votre phrase de passe — elle ne quitte jamais cette page.</p>
+      <input type="password" id="passphrase" placeholder="Phrase de passe" autocomplete="off">
+      <button id="unlockBtn">Déverrouiller</button>
+      <span id="unlockStatus" class="status"></span>
+    </details>
+
+    <details>
+      <summary>Import GeoJSON en clair</summary>
+      <p class="hint">Alternative : charger un fichier <code>.geojson</code> exporté en clair.</p>
+      <input type="file" id="geojsonFile" accept=".geojson,.json,application/geo+json,application/json">
+    </details>
+
+    <h2>Dossiers</h2>
+    <div id="tree" class="tree">chargement…</div>
+    <p class="hint">Actualisation auto toutes les 30 s. <button id="refreshBtn" class="mini">Rafraîchir</button></p>
+  </aside>
+  <main id="map"></main>
+  <script src="/vendor/leaflet.js"></script>
+  <script src="/bundle.js"></script>
+</body>
+</html>

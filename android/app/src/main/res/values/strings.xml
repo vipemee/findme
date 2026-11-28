@@ -52,6 +52,15 @@
     <string name="member_id_hint">memberId à exclure</string>
     <string name="member_excluded">Membre %1$s… exclu (nouvelle époque MLS, fichiers supprimés).</string>
     <string name="members_title">Membres du groupe</string>
+    <string name="section_sealed_key">Clé de déchiffrement (webapp PC)</string>
+    <string name="sealed_key_summary">Publie keystore.sealed dans FindMe/solo/ : la webapp locale sur PC pourra alors déchiffrer votre trace avec votre phrase de passe. Ne saisissez jamais votre mot de passe Murena ici.</string>
+    <string name="export_sealed_key">Exporter la clé scellée…</string>
+    <string name="sealed_key_passphrase">Phrase de passe (à retenir — elle ne sera pas stockée)</string>
+    <string name="sealed_key_passphrase_confirm">Confirmer la phrase de passe</string>
+    <string name="sealed_key_mismatch">Les phrases de passe ne correspondent pas</string>
+    <string name="sealed_key_too_short">Phrase de passe trop courte (8 caractères min.)</string>
+    <string name="sealed_key_done">Clé scellée publiée (FindMe/solo/keystore.sealed). Sur le PC : ouvrir la webapp, saisir cette phrase de passe, « Déverrouiller ».</string>
+    <string name="sealed_key_remember">Mémoriser sur cet appareil (chiffré) pour les mises à jour auto de la webapp</string>
 
     <!-- Écran de configuration (connexion / création / rejointe) -->
     <string name="setup_tagline">Partage de position de groupe, chiffré de bout en bout (MLS).</string>
@@ -74,5 +83,9 @@
     <string name="not_connected_scope">non connecté</string>
     <string name="menu_trace">Ma trace</string>
     <string name="menu_login">Connexion Murena…</string>
+    <string name="menu_refresh">Rafraîchir les positions</string>
     <string name="trace_points">%1$d point(s) sur votre trace</string>
+    <string name="positions_pending">%1$d en attente (hors-ligne)</string>
+    <string name="focus_my_position">Centrer sur ma position</string>
+    <string name="trace_time_at">%1$s</string>
 </resources>

@@ -11,8 +11,8 @@ android {
         applicationId = "org.findme.app"
         minSdk = 26 // requis par mls-android (MLS, ADR 15)
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.1.0-beta3"
+        versionCode = 4
+        versionName = "0.1.0-beta4"
     }
 
     buildTypes {
@@ -56,6 +56,12 @@ dependencies {
 
     // Coroutines (service foreground + synchro arrière-plan via AlarmManager, framework).
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // Localisation fusionnée : FusedLocationProviderClient, présent nativement sur Android
+    // stock (GMS) et réimplémenté par microG sur /e/OS (UnifiedNlp : fusion GPS + Wi-Fi/cellule
+    // via le backend configuré). À l'exécution, LocationProvider détecte sa disponibilité et
+    // retombe sur le LocationManager brut sinon (voir location/LocationProvider.kt).
+    implementation("com.google.android.gms:play-services-location:21.3.0")
 
     // Chiffrement de bout en bout : MLS (RFC 9420) via mls-kmp (vitorpamplona.mls:mls),
     // implémentation 100 % Kotlin (stdlib + crypto-kmp), interop testée avec OpenMLS et ts-mls.

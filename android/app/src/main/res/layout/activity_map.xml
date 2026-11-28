@@ -33,4 +33,39 @@
         android:src="@drawable/ic_my_location"
         app:backgroundTint="@color/sharing_off_color"
         app:tint="@android:color/white" />
+
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/fabFocus"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_margin="24dp"
+        android:contentDescription="@string/focus_my_position"
+        android:src="@drawable/ic_focus"
+        app:backgroundTint="@android:color/white"
+        app:tint="@color/ic_launcher_background"
+        app:fabSize="mini" />
+
+    <!-- Panneau trace : heatmap + frise temporelle (visible uniquement en mode « Ma trace ») -->
+    <LinearLayout
+        android:id="@+id/llTracePanel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:orientation="vertical"
+        android:background="#CCFFFFFF"
+        android:padding="10dp"
+        android:visibility="gone">
+        <TextView
+            android:id="@+id/tvTraceTime"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:textColor="#FF1A1A1A" />
+        <SeekBar
+            android:id="@+id/seekTrace"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+    </LinearLayout>
 </FrameLayout>

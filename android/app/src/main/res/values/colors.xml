@@ -2,4 +2,5 @@
 <resources>
     <color name="sharing_on_color">#FF2E7D32</color>
     <color name="sharing_off_color">#FF607D8B</color>
+    <color name="ic_launcher_background">#FF2962FF</color>
 </resources>

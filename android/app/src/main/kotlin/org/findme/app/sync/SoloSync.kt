@@ -130,9 +130,10 @@ class SoloSync private constructor(
     @Throws(Exception::class)
     fun publishPosition(context: Context, geojson: String) {
 
-        // Cache local de notre propre position en clair : après une restauration d'état MLS,
+        // Cache local de notre propre trace en clair : après une restauration d'état MLS,
         // on ne peut plus déchiffrer nos propres blobs (sentKeys transient côté lib).
         SecureStore.saveOwnLastPosition(context, geojson)
+        SecureStore.saveOwnTracePoint(context, geojson, SecureStore.loadUserRetentionDays(context))
         val blob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
 
         dav.put("$root/pos.bin", blob, creds)
@@ -147,6 +148,14 @@ class SoloSync private constructor(
         }
         points.put(Base64.encodeToString(blob, Base64.NO_WRAP))
         dav.put(histUrl, JSONObject().put("v", 1).put("points", points).toString().toByteArray(Charsets.UTF_8), creds)
+
+        // Re-scelle la trace pour la webapp PC si la phrase est mémorisée sur cet appareil
+        // (sinon keystore.sealed n'est mis à jour que via Paramètres → export manuel).
+        runCatching {
+            val pass = SecureStore.loadSealedKeyPassphrase(context)
+            if (!pass.isNullOrEmpty()) publishSealedTrace(context, pass)
+        }.onFailure { LogFile.log(TAG, "re-scellage trace: ${it.message}") }
+
         LogFile.log(TAG, "position solo publiée (pos.bin + hist/${dayStamp()}.bin)")
     }
 
@@ -161,20 +170,44 @@ class SoloSync private constructor(
     }
 
     /**
-     * Trace complète : tous les points de hist/ (jours ≤ maxDays, 0 = illimité) + pos.bin,
-     * triés par timestamp, sous forme de JSONArray GeoJSON (Feature/Point).
+     * Trace complète : points de hist/ (jours ≤ maxDays, 0 = illimité) déchiffrés côté serveur
+     * + pos.bin + **cache local en clair** (nos propres blobs deviennent illisibles après une
+     * restauration d'état MLS — sentKeys transient — donc la trace locale est la source fiable
+     * pour les points publiés par cet appareil). Fusion par timestamp, triée, en JSONArray GeoJSON.
      */
     @Throws(Exception::class)
     fun readTrace(context: Context, maxDays: Int = 0): JSONArray {
 
-        val out = JSONArray()
         val cutoff = if (maxDays > 0) {
             System.currentTimeMillis() - maxDays * 24L * 60 * 60 * 1000
         } else {
             0L
         }
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+        val byTs = sortedMapOf<String, JSONObject>()
 
+        fun add(feature: JSONObject) {
+            val ts = feature.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+            if (ts.isNotEmpty()) byTs[ts] = feature
+        }
+
+        // 1. Cache local en clair (toujours lisible).
+        val local = SecureStore.loadOwnTrace(context)
+        for (i in 0 until local.length()) {
+            val f = local.optJSONObject(i) ?: continue
+            val ts = f.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+            val t = try {
+                SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+                    .apply { timeZone = TimeZone.getTimeZone("UTC") }
+                    .parse(ts)?.time
+            } catch (_: Exception) {
+                null
+            }
+            if (t != null && cutoff > 0 && t < cutoff) continue
+            add(f)
+        }
+
+        // 2. Points serveur déchiffrables (publiés avant la restauration d'état, ou autre appareil).
         for (e in dav.list("$root/hist", creds)) {
             if (e.isCollection || !e.href.endsWith(".bin")) continue
             val day = e.href.substringAfterLast('/').removeSuffix(".bin")
@@ -190,22 +223,53 @@ class SoloSync private constructor(
                 for (i in 0 until points.length()) {
                     try {
                         val blob = Base64.decode(points.getString(i), Base64.NO_WRAP)
-                        out.put(JSONObject(String(engine.decryptApplicationMessage(blob), Charsets.UTF_8)))
+                        add(JSONObject(String(engine.decryptApplicationMessage(blob), Charsets.UTF_8)))
                     } catch (ex: Exception) {
-                        LogFile.log(TAG, "point hist/$day ignoré: ${ex.message}")
+                        // Point publié par nous après une restauration d'état : déjà dans le
+                        // cache local, on l'ignore ici.
+                        LogFile.log(TAG, "point hist/$day non déchiffrable (cache local utilisé): ${ex.message}")
                     }
                 }
             } catch (ex: Exception) {
                 LogFile.log(TAG, "hist/$day illisible: ${ex.message}")
             }
         }
-        readCurrentPosition(context)?.let { out.put(it) }
+        readCurrentPosition(context)?.let { add(it) }
 
-        // Tri par timestamp (properties.timestamp ISO-8601 triable en chaîne).
-        val list = mutableListOf<JSONObject>()
-        for (i in 0 until out.length()) list.add(out.getJSONObject(i))
-        list.sortBy { it.optJSONObject("properties")?.optString("timestamp", "") ?: "" }
-        return JSONArray(list)
+        return JSONArray(byTs.values.toList())
+    }
+
+    /**
+     * Publie la trace personnelle scellée (`keystore.sealed`) : la trace en clair (GeoJSON,
+     * cache local — source fiable car nos propres blobs MLS redeviennent illisibles après
+     * restauration d'état) chiffrée avec la phrase de passe de l'utilisateur
+     * (voir [org.findme.app.mls.SealedKey]). La webapp locale (PC) la déchiffre dans le
+     * navigateur avec la même phrase — modèle Nextcloud E2E : le serveur ne voit que du
+     * chiffré. Enveloppe JSON : { v, kind: "findme-trace", exportedAt, features: [...] }.
+     */
+    @Throws(Exception::class)
+    fun publishSealedTrace(context: Context, passphrase: String) {
+        val byTs = sortedMapOf<String, JSONObject>()
+        val trace = SecureStore.loadOwnTrace(context)
+        for (i in 0 until trace.length()) {
+            val f = trace.optJSONObject(i) ?: continue
+            val ts = f.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+            if (ts.isNotEmpty()) byTs[ts] = f
+        }
+        SecureStore.loadOwnLastPosition(context)?.let {
+            runCatching { JSONObject(it) }.getOrNull()?.let { f ->
+                val ts = f.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+                if (ts.isNotEmpty()) byTs[ts] = f
+            }
+        }
+        val envelope = JSONObject()
+            .put("v", 1)
+            .put("kind", "findme-trace")
+            .put("exportedAt", GroupRepository.isoNow())
+            .put("features", JSONArray(byTs.values.toList()))
+        val sealed = org.findme.app.mls.SealedKey.seal(envelope.toString().toByteArray(Charsets.UTF_8), passphrase)
+        dav.put("$root/keystore.sealed", sealed, creds)
+        LogFile.log(TAG, "keystore.sealed publié (${sealed.size} octets, ${byTs.size} points)")
     }
 
     /** Purge coopérative de l'historique solo (ADR 9) : supprime les hist/ trop vieux. */

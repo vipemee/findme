@@ -1,0 +1,20 @@
+{
+  "name": "findme-viewer",
+  "version": "0.1.0",
+  "description": "Visionneuse locale (open source) de la trace et position courante FindMe depuis le miroir local du dossier Murena Workspace.",
+  "main": "index.js",
+  "scripts": {
+    "start": "node server.js",
+    "build": "esbuild src/main.js --bundle --outfile=public/bundle.js --format=iife"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "AGPL-3.0-only",
+  "dependencies": {
+    "leaflet": "^1.9.4"
+  },
+  "devDependencies": {
+    "esbuild": "^0.17.19"
+  },
+  "private": true
+}

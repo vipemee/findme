@@ -33,6 +33,7 @@ import org.findme.app.mls.MlsEngineUnavailableException
 import org.findme.app.mls.MlsEngines
 import org.findme.app.mls.GroupRepository
 import org.findme.app.sync.GroupSync
+import org.findme.app.sync.PositionOutbox
 import org.findme.app.sync.SoloSync
 import org.findme.app.sync.SyncScheduler
 import org.findme.app.util.LogFile
@@ -44,8 +45,6 @@ import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
 import org.maplibre.android.annotations.Polygon
 import org.maplibre.android.annotations.PolygonOptions
-import org.maplibre.android.annotations.Polyline
-import org.maplibre.android.annotations.PolylineOptions
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
@@ -80,7 +79,11 @@ class MapActivity : AppCompatActivity() {
     private var map: MapLibreMap? = null
     private val markers = mutableListOf<Marker>()
     private val polygons = mutableListOf<Polygon>()
-    private var cameraMoved = false
+    /** Suivi auto de la position : désactivé dès que l'utilisateur déplace/zoome la carte. */
+    private var userMovedCamera = false
+
+    /** Dernière position propre publiée (ancre du suivi auto). */
+    private var lastOwnLatLng: LatLng? = null
 
     override fun onDestroy() {
         uiScope.cancel()
@@ -106,6 +109,12 @@ class MapActivity : AppCompatActivity() {
         binding.mapView.onCreate(savedInstanceState)
         binding.mapView.getMapAsync { m ->
             map = m
+            // Un déplacement manuel (doigt) ou un zoom manuel coupe le suivi auto.
+            m.addOnCameraMoveStartedListener { reason ->
+                if (reason == org.maplibre.android.maps.MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                    userMovedCamera = true
+                }
+            }
             val styleJson = try {
                 loadAsset("osm-style.json")
             } catch (e: Exception) {
@@ -116,6 +125,7 @@ class MapActivity : AppCompatActivity() {
         }
 
         binding.fabShare.setOnClickListener { toggleSharing() }
+        binding.fabFocus.setOnClickListener { focusOnMyPosition() }
         updateShareUi()
 
         if (freshInstall) {
@@ -160,6 +170,7 @@ class MapActivity : AppCompatActivity() {
     /**
      * Premier démarrage sans compte : affiche la position courante de l'appareil sur la carte
      * (en local uniquement, rien n'est enregistré tant qu'aucun compte Murena n'est connecté).
+     * Dernière position connue affichée immédiatement, puis fix frais en arrière-plan.
      */
     private fun showOwnPositionLocally() {
         val perms = mutableListOf(
@@ -170,15 +181,49 @@ class MapActivity : AppCompatActivity() {
             perms.add(Manifest.permission.POST_NOTIFICATIONS)
         }
         reqPermissions.launch(perms.toTypedArray())
+        drawLastKnownOwnPosition()
         uiScope.launch(Dispatchers.IO) {
             try {
-                val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity)
+                val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity, timeoutS = 6)
                 val feature = org.findme.app.location.LocationProvider.buildGeoJson(loc)
                 withContext(Dispatchers.Main) {
                     drawPoints(JSONArray().put(JSONObject(feature)))
                 }
             } catch (e: Exception) {
                 LogFile.log(TAG, "position locale: ${e.message}")
+            }
+        }
+    }
+
+    /** Affiche immédiatement la dernière position connue (sans attendre le GPS). */
+    private fun drawLastKnownOwnPosition() {
+        val loc = org.findme.app.location.LocationProvider.lastKnown(this) ?: return
+        val feature = org.findme.app.location.LocationProvider.buildGeoJson(loc)
+        drawPoints(JSONArray().put(JSONObject(feature)))
+        val c = JSONObject(feature).getJSONObject("geometry").getJSONArray("coordinates")
+        lastOwnLatLng = LatLng(c.getDouble(1), c.getDouble(0))
+        if (!userMovedCamera) {
+            map?.moveCamera(CameraUpdateFactory.newLatLngZoom(lastOwnLatLng!!, 15.0))
+        }
+    }
+
+    /** Bouton focus : centre la carte sur la position courante (dernière connue d'abord, puis fix frais). */
+    private fun focusOnMyPosition() {
+        drawLastKnownOwnPosition()
+        uiScope.launch(Dispatchers.IO) {
+            try {
+                val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity, timeoutS = 6)
+                val feature = org.findme.app.location.LocationProvider.buildGeoJson(loc)
+                withContext(Dispatchers.Main) {
+                    val c = JSONObject(feature).getJSONObject("geometry").getJSONArray("coordinates")
+                    lastOwnLatLng = LatLng(c.getDouble(1), c.getDouble(0))
+                    // Le bouton focus réactive le suivi auto et centre immédiatement.
+                    userMovedCamera = false
+                    map?.moveCamera(CameraUpdateFactory.newLatLngZoom(lastOwnLatLng!!, 16.0))
+                    if (!traceMode) drawPoints(JSONArray().put(JSONObject(feature)))
+                }
+            } catch (e: Exception) {
+                LogFile.log(TAG, "focus: ${e.message}")
             }
         }
     }
@@ -196,6 +241,10 @@ class MapActivity : AppCompatActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
+            R.id.action_refresh -> {
+                refreshPositions()
+                true
+            }
             R.id.action_paste_invite -> {
                 pasteInviteFromClipboard()
                 true
@@ -283,10 +332,12 @@ class MapActivity : AppCompatActivity() {
             SecureStore.loadAccount(this) != null -> getString(R.string.solo_scope)
             else -> getString(R.string.not_connected_scope)
         }
+        val pending = PositionOutbox.pendingCount(this)
+        val pendingSuffix = if (pending > 0) " · " + getString(R.string.positions_pending, pending) else ""
         binding.tvStatusChip.text = if (active) {
-            getString(R.string.sharing_on) + " · " + scope
+            getString(R.string.sharing_on) + " · " + scope + pendingSuffix
         } else {
-            getString(R.string.sharing_off) + " · " + scope
+            getString(R.string.sharing_off) + " · " + scope + pendingSuffix
         }
         binding.tvStatusChip.setBackgroundColor(
             ContextCompat.getColor(this, if (active) R.color.sharing_on_color else R.color.sharing_off_color)
@@ -329,10 +380,49 @@ class MapActivity : AppCompatActivity() {
         binding.mapView.onPause()
     }
 
-    /** Synchronise toutes les positions du groupe (all = true) et redessine la carte. */
+    /**
+     * Rafraîchissement manuel (bouton toolbar) ou à l'ouverture : publie d'abord la position
+     * courante de l'appareil (mise à jour immédiate sur la carte), puis resynchronise toutes
+     * les positions et redessine.
+     */
     private fun refreshPositions() {
         uiScope.launch(Dispatchers.IO) {
             try {
+                // 1. Position courante publiée tout de suite (hors-ligne : file d'attente).
+                // maxLastKnownAgeMs = 0 : rafraîchissement manuel = fix neuf demandé au GPS.
+                try {
+                    val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity, maxLastKnownAgeMs = 0L)
+                    val geojson = org.findme.app.location.LocationProvider.buildGeoJson(loc)
+                    val cc = JSONObject(geojson).getJSONObject("geometry").getJSONArray("coordinates")
+                    lastOwnLatLng = LatLng(cc.getDouble(1), cc.getDouble(0))
+                    val session = SecureStore.loadGroupSession(this@MapActivity)
+                    val account = SecureStore.loadAccount(this@MapActivity)
+                    // Dossier privé du compte : toute position y est enregistrée (trace).
+                    if (account != null) {
+                        val base = dav.findAccountBase(
+                            account.server,
+                            org.findme.app.webdav.DavCredentials.Account(account.loginName, account.appPassword),
+                        )
+                        val solo = SoloSync.prepare(this@MapActivity, dav, account, base, SecureStore.getOrCreateMemberId(this@MapActivity))
+                        try {
+                            solo.publishPosition(this@MapActivity, geojson)
+                        } catch (e: Exception) {
+                            PositionOutbox.enqueue(this@MapActivity, geojson)
+                        }
+                    }
+                    // Dossier partagé du groupe : dernière position uniquement.
+                    if (session != null) {
+                        val sync = GroupSync.forSession(dav, MlsEngines.get(), session, account)
+                        try {
+                            sync.publishPosition(this@MapActivity, geojson)
+                        } catch (e: Exception) {
+                            PositionOutbox.enqueue(this@MapActivity, geojson)
+                        }
+                    }
+                } catch (e: Exception) {
+                    LogFile.log(TAG, "refresh: position courante indisponible: ${e.message}")
+                }
+                // 2. Resynchro complète + redessin.
                 val points = syncOnce()
                 withContext(Dispatchers.Main) { drawPoints(points) }
             } catch (e: Exception) {
@@ -346,6 +436,11 @@ class MapActivity : AppCompatActivity() {
         if (session != null) {
             val engine = MlsEngines.get()
             val sync = GroupSync.forSession(dav, engine, session, SecureStore.loadAccount(this@MapActivity))
+            try {
+                PositionOutbox.flush(this@MapActivity) { pending -> sync.publishPosition(this@MapActivity, pending) }
+            } catch (e: Exception) {
+                LogFile.log(TAG, "flush outbox: ${e.message}")
+            }
             return sync.syncPositions(this@MapActivity, all = true) // carte = toutes les positions
         }
         // Mode solo : notre propre position enregistrée sur le compte Murena.
@@ -355,22 +450,29 @@ class MapActivity : AppCompatActivity() {
             org.findme.app.webdav.DavCredentials.Account(account.loginName, account.appPassword),
         )
         val solo = SoloSync.prepare(this@MapActivity, dav, account, base, SecureStore.getOrCreateMemberId(this@MapActivity))
+        try {
+            PositionOutbox.flush(this@MapActivity) { pending -> solo.publishPosition(this@MapActivity, pending) }
+        } catch (e: Exception) {
+            LogFile.log(TAG, "flush outbox solo: ${e.message}")
+        }
         val current = solo.readCurrentPosition(this@MapActivity) ?: return JSONArray()
         return JSONArray().put(current)
     }
 
-    // --- Trace personnelle (mode solo, ADR 15) ---
+    // --- Trace personnelle (dossier privé du compte) : heatmap + frise temporelle ---
 
     private var traceMode = false
-    private var traceLine: Polyline? = null
+    private var tracePoints: JSONArray = JSONArray()
+    private var highlightMarker: Marker? = null
 
-    /** Bascule entre la vue « positions » et la vue « ma trace » (historique solo en polyline). */
+    /** Bascule entre la vue « positions » et la vue « ma trace » (heatmap + timeline). */
     private fun toggleTrace() {
         val account = SecureStore.loadAccount(this) ?: return
         traceMode = !traceMode
         if (!traceMode) {
-            traceLine?.let { map?.removePolyline(it) }
-            traceLine = null
+            binding.llTracePanel.visibility = android.view.View.GONE
+            highlightMarker?.let { map?.removeMarker(it) }
+            highlightMarker = null
             refreshPositions()
             return
         }
@@ -381,10 +483,13 @@ class MapActivity : AppCompatActivity() {
                     org.findme.app.webdav.DavCredentials.Account(account.loginName, account.appPassword),
                 )
                 val solo = SoloSync.prepare(this@MapActivity, dav, account, base, SecureStore.getOrCreateMemberId(this@MapActivity))
+                // Trace unique du compte (dossier privé FindMe/solo/ + cache local systématique) :
+                // identique en mode solo et en mode groupe (ADR 15 révisé).
                 val trace = solo.readTrace(this@MapActivity, SecureStore.loadUserRetentionDays(this@MapActivity))
                 withContext(Dispatchers.Main) {
-                    drawPoints(trace)
-                    drawTraceLine(trace)
+                    tracePoints = trace
+                    drawHeatmap(trace)
+                    setupTraceTimeline(trace)
                     Toast.makeText(this@MapActivity, getString(R.string.trace_points, trace.length()), Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
@@ -397,18 +502,84 @@ class MapActivity : AppCompatActivity() {
         }
     }
 
-    /** Dessine la trace solo sous forme de polyline (en plus des marqueurs dessinés par drawPoints). */
-    private fun drawTraceLine(points: JSONArray) {
+    /**
+     * Heatmap de la trace : les points sont agrégés en cellules (~1 km) et chaque cellule est
+     * dessinée comme un cercle dont le rayon et l'opacité croissent avec le nombre de points.
+     */
+    private fun drawHeatmap(points: JSONArray) {
         val m = map ?: return
-        traceLine?.let { m.removePolyline(it) }
-        val latLngs = mutableListOf<LatLng>()
+        for (marker in markers) m.removeMarker(marker)
+        for (polygon in polygons) m.removePolygon(polygon)
+        markers.clear()
+        polygons.clear()
+        highlightMarker?.let { m.removeMarker(it) }
+        highlightMarker = null
+
+        if (points.length() == 0) return
+        val cell = 0.01 // ~1 km
+        val counts = HashMap<String, Pair<LatLng, Int>>()
         for (i in 0 until points.length()) {
             val c = points.getJSONObject(i).getJSONObject("geometry").getJSONArray("coordinates")
-            latLngs.add(LatLng(c.getDouble(1), c.getDouble(0)))
+            val lat = c.getDouble(1)
+            val lon = c.getDouble(0)
+            val key = "${(lat / cell).toInt()}_${(lon / cell).toInt()}"
+            val cur = counts[key]
+            counts[key] = Pair(LatLng(lat, lon), (cur?.second ?: 0) + 1)
         }
-        if (latLngs.size >= 2) {
-            traceLine = m.addPolyline(PolylineOptions().addAll(latLngs).color(0xFF33AAFF.toInt()).width(6f))
+        val max = counts.values.maxOf { it.second }
+        for ((center, count) in counts.values) {
+            val ratio = count.toDouble() / max
+            val radiusM = 150.0 + 850.0 * ratio // 150 m à 1 km
+            val alpha = (40 + 160 * ratio).toInt().coerceAtMost(220)
+            polygons.add(
+                m.addPolygon(
+                    PolygonOptions()
+                        .addAll(circlePoints(center, radiusM))
+                        .fillColor((alpha shl 24) or 0x00E5FF)
+                        .strokeColor(((alpha / 2) shl 24) or 0x00B0FF)
+                )
+            )
         }
+        // Centre la carte sur la trace.
+        val first = counts.values.first().first
+        m.moveCamera(CameraUpdateFactory.newLatLngZoom(first, 13.0))
+    }
+
+    /** Frise temporelle : un SeekBar balaie la trace ; la position la plus proche est surlignée. */
+    private fun setupTraceTimeline(points: JSONArray) {
+        if (points.length() == 0) {
+            binding.llTracePanel.visibility = android.view.View.GONE
+            return
+        }
+        binding.llTracePanel.visibility = android.view.View.VISIBLE
+        binding.seekTrace.max = points.length() - 1
+        binding.seekTrace.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser && progress != seekBar?.progress) return
+                highlightTracePoint(progress)
+            }
+            override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
+        })
+        binding.seekTrace.progress = points.length() - 1
+        highlightTracePoint(points.length() - 1)
+    }
+
+    /** Surligne le point de la trace à l'index donné et affiche son horodatage. */
+    private fun highlightTracePoint(index: Int) {
+        if (index < 0 || index >= tracePoints.length()) return
+        val m = map ?: return
+        val f = tracePoints.getJSONObject(index)
+        val c = f.getJSONObject("geometry").getJSONArray("coordinates")
+        val ll = LatLng(c.getDouble(1), c.getDouble(0))
+        val ts = f.optJSONObject("properties")?.optString("timestamp", "?") ?: "?"
+        highlightMarker?.let { m.removeMarker(it) }
+        highlightMarker = m.addMarker(
+            MarkerOptions()
+                .position(ll)
+                .title(getString(R.string.trace_time_at, ts))
+        )
+        binding.tvTraceTime.text = getString(R.string.trace_time_at, ts)
     }
 
     private fun drawPoints(points: JSONArray) {
@@ -440,10 +611,11 @@ class MapActivity : AppCompatActivity() {
                 }
                 markers.add(m.addMarker(MarkerOptions().position(ll).title(title).snippet(snippet.toString())))
 
-                // Cercle de certitude (accuracy en mètres), lisible seulement ≤ 1 km.
+                // Cercle de certitude (accuracy en mètres) : toujours affiché, même pour une
+                // précision médiocre (ex. fix réseau à plusieurs km).
                 if (p != null) {
                     val acc = p.optDouble("accuracy_m", Double.NaN)
-                    if (!acc.isNaN() && acc <= 1000) {
+                    if (!acc.isNaN() && acc > 0) {
                         polygons.add(
                             m.addPolygon(
                                 PolygonOptions()
@@ -459,9 +631,13 @@ class MapActivity : AppCompatActivity() {
             LogFile.log(TAG, "affichage points erreur: ${e.message}")
         }
 
-        if (all.isNotEmpty() && !cameraMoved) {
-            m.moveCamera(CameraUpdateFactory.newLatLngZoom(all[0], 15.0))
-            cameraMoved = true
+        // Suivi auto : à chaque nouvelle position, on recentre — sauf si l'utilisateur a
+        // déplacé/zoomé la carte manuellement (le bouton focus réactive le suivi).
+        if (!traceMode && !userMovedCamera) {
+            val target = lastOwnLatLng ?: all.firstOrNull()
+            if (target != null) {
+                m.moveCamera(CameraUpdateFactory.newLatLngZoom(target, 15.0))
+            }
         }
         if (all.isEmpty()) {
             Toast.makeText(this, R.string.no_positions, Toast.LENGTH_SHORT).show()

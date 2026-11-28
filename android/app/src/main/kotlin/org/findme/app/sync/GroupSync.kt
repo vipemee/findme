@@ -60,34 +60,42 @@ class GroupSync(
         }
     }
 
-    /** Chiffre (MLS) et publie la position courante + l'historique du jour. */
+    /**
+     * Chiffre (MLS) et publie la position courante du membre dans le dossier partagé du groupe.
+     * ADR 15 révisé : le dossier partagé ne reçoit QUE la dernière position (pos/<memberId>.bin,
+     * réécrit à chaque envoi) — l'historique complet reste dans le dossier privé du compte
+     * (voir [SoloSync]) ; [includeHistory] ne sert plus qu'à réparer d'anciens groupes.
+     */
     @Throws(Exception::class)
-    fun publishPosition(context: Context, geojson: String) {
+    fun publishPosition(context: Context, geojson: String, includeHistory: Boolean = false) {
         val root = session.webdavBase
-        // Cache local de notre propre position en clair : après une restauration d'état MLS,
+        // Cache local de notre propre position/trace en clair : après une restauration d'état MLS,
         // on ne peut plus déchiffrer nos propres blobs (sentKeys transient côté lib).
         SecureStore.saveOwnLastPosition(context, geojson)
+        SecureStore.saveOwnTracePoint(context, geojson, SecureStore.loadUserRetentionDays(context))
         val blob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
 
         // Position courante : un fichier par membre, réécrit à chaque envoi.
         dav.put("$root/pos/${session.memberId}.bin", blob, creds)
 
-        // Historique du jour : tableau de blobs MLS (base64), réécrit. L'enveloppe JSON ne
-        // contient que des ciphertexts — aucun contenu en clair côté serveur.
-        val day = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-            .apply { timeZone = TimeZone.getTimeZone("UTC") }
-            .format(Date())
-        val histUrl = "$root/hist/$day/${session.memberId}.bin"
-        dav.mkcol("$root/hist/$day", creds) // 405 = existe déjà ; PUT exige le parent (sinon 409)
-        val points = try {
-            val existing = dav.get(histUrl, creds)
-            JSONObject(String(existing, Charsets.UTF_8)).optJSONArray("points") ?: JSONArray()
-        } catch (e: Exception) {
-            JSONArray() // 404 = première position du jour
+        if (includeHistory) {
+            // Historique du jour : tableau de blobs MLS (base64), réécrit. L'enveloppe JSON ne
+            // contient que des ciphertexts — aucun contenu en clair côté serveur.
+            val day = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                .apply { timeZone = TimeZone.getTimeZone("UTC") }
+                .format(Date())
+            val histUrl = "$root/hist/$day/${session.memberId}.bin"
+            dav.mkcol("$root/hist/$day", creds) // 405 = existe déjà ; PUT exige le parent (sinon 409)
+            val points = try {
+                val existing = dav.get(histUrl, creds)
+                JSONObject(String(existing, Charsets.UTF_8)).optJSONArray("points") ?: JSONArray()
+            } catch (e: Exception) {
+                JSONArray() // 404 = première position du jour
+            }
+            points.put(Base64.encodeToString(blob, Base64.NO_WRAP))
+            dav.put(histUrl, JSONObject().put("v", 1).put("points", points).toString().toByteArray(Charsets.UTF_8), creds)
         }
-        points.put(Base64.encodeToString(blob, Base64.NO_WRAP))
-        dav.put(histUrl, JSONObject().put("v", 1).put("points", points).toString().toByteArray(Charsets.UTF_8), creds)
-        LogFile.log(TAG, "position publiée (pos/ + hist/$day/)")
+        LogFile.log(TAG, "position courante publiée dans pos/ (dossier partagé)")
     }
 
     /** Lit config.bin (chiffrée MLS) : nom, rétention et membres du groupe. */

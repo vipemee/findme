@@ -6,6 +6,7 @@ import android.util.Base64
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import org.json.JSONArray
 import org.json.JSONObject
 import org.findme.app.mls.DavMode
 import org.findme.app.mls.GroupRole
@@ -61,6 +62,22 @@ object SecureStore {
     // Dernière position publiée (GeoJSON en clair) : mls-kmp ne permet pas de déchiffrer ses
     // propres messages après une restauration d'état (sentKeys transient) -> cache local.
     private const val KEY_OWN_LAST_POSITION = "own_last_position_json"
+
+    // Phrase de passe de la clé scellée (keystore.sealed), mémorisée UNIQUEMENT si
+    // l'utilisateur a coché « mémoriser sur cet appareil » : stockée chiffrée at rest
+    // (EncryptedSharedPreferences, master key Android Keystore). Sert aux re-scellés
+    // automatiques de la trace à chaque publication de position (webapp PC à jour).
+    private const val KEY_SEALED_PASSPHRASE = "sealed_key_passphrase"
+
+    // Trace locale en clair (tableau GeoJSON de nos propres points) : même limitation MLS
+    // (nos propres blobs hist/ deviennent illisibles après restauration d'état), la trace solo
+    // est donc aussi maintenue en local, purgée selon la rétention choisie (ADR 9/15).
+    private const val KEY_OWN_TRACE = "own_trace_json"
+
+    // File d'attente hors-ligne des positions publiées (GeoJSON en clair) : si le serveur
+    // WebDAV est indisponible (réseau coupé…), les positions sont stockées localement et
+    // réexpédiées dans l'ordre dès que le réseau revient (ADR 15).
+    private const val KEY_PENDING_POSITIONS = "pending_positions_json"
 
     // Config du groupe actif en clair (JSON) : config.bin chiffré MLS peut devenir illisible
     // après restauration (même raison) -> copie locale chiffrée par EncryptedSharedPreferences.
@@ -276,6 +293,101 @@ object SecureStore {
             prefs(context).getString(KEY_OWN_LAST_POSITION, null)
         } catch (e: Exception) {
             null
+        }
+    }
+
+    /** Ajoute un point (GeoJSON) à la trace locale en clair, en la purgeant selon la rétention. */
+    fun saveOwnTracePoint(context: Context, geojson: String, retentionDays: Int = 0) {
+        try {
+            val p = prefs(context)
+            val arr = try {
+                JSONArray(p.getString(KEY_OWN_TRACE, null) ?: "[]")
+            } catch (e: Exception) {
+                JSONArray()
+            }
+            arr.put(JSONObject(geojson))
+            // Purge locale des points plus vieux que la rétention (0 = illimité).
+            if (retentionDays > 0) {
+                val cutoff = System.currentTimeMillis() - retentionDays * 24L * 60 * 60 * 1000
+                val kept = JSONArray()
+                for (i in 0 until arr.length()) {
+                    val ts = arr.optJSONObject(i)?.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+                    val t = try {
+                        java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+                            .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                            .parse(ts)?.time
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (t == null || t >= cutoff) kept.put(arr.get(i))
+                }
+                p.edit().putString(KEY_OWN_TRACE, kept.toString()).apply()
+            } else {
+                p.edit().putString(KEY_OWN_TRACE, arr.toString()).apply()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec cache trace locale", e)
+        }
+    }
+
+    /** Mémorise (ou oublie) la phrase de passe de la clé scellée, chiffrée at rest. */
+    fun saveSealedKeyPassphrase(context: Context, passphrase: String?) {
+        try {
+            val e = prefs(context).edit()
+            if (passphrase.isNullOrEmpty()) e.remove(KEY_SEALED_PASSPHRASE) else e.putString(KEY_SEALED_PASSPHRASE, passphrase)
+            e.apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec stockage phrase clé scellée", e)
+        }
+    }
+
+    fun loadSealedKeyPassphrase(context: Context): String? =
+        try {
+            prefs(context).getString(KEY_SEALED_PASSPHRASE, null)
+        } catch (e: Exception) {
+            null
+        }
+
+    /** Trace locale en clair (JSONArray GeoJSON de nos propres points publiés). */
+    fun loadOwnTrace(context: Context): JSONArray {
+        return try {
+            JSONArray(prefs(context).getString(KEY_OWN_TRACE, null) ?: "[]")
+        } catch (e: Exception) {
+            JSONArray()
+        }
+    }
+
+    /** Ajoute une position à la file d'attente hors-ligne (la plus récente en dernier). */
+    fun enqueuePendingPosition(context: Context, geojson: String) {
+        try {
+            val p = prefs(context)
+            val arr = try {
+                JSONArray(p.getString(KEY_PENDING_POSITIONS, null) ?: "[]")
+            } catch (e: Exception) {
+                JSONArray()
+            }
+            arr.put(JSONObject(geojson))
+            p.edit().putString(KEY_PENDING_POSITIONS, arr.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec file d'attente positions", e)
+        }
+    }
+
+    /** Positions en attente d'envoi (JSONArray GeoJSON, ordre chronologique). */
+    fun loadPendingPositions(context: Context): JSONArray {
+        return try {
+            JSONArray(prefs(context).getString(KEY_PENDING_POSITIONS, null) ?: "[]")
+        } catch (e: Exception) {
+            JSONArray()
+        }
+    }
+
+    /** Réécrit la file d'attente (après envoi des premiers éléments). */
+    fun savePendingPositions(context: Context, arr: JSONArray) {
+        try {
+            prefs(context).edit().putString(KEY_PENDING_POSITIONS, arr.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Échec sauvegarde file d'attente positions", e)
         }
     }
 

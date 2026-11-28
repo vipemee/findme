@@ -20,6 +20,7 @@ import kotlin.coroutines.coroutineContext
 import org.findme.app.auth.SecureStore
 import org.findme.app.mls.MlsEngines
 import org.findme.app.sync.GroupSync
+import org.findme.app.sync.PositionOutbox
 import org.findme.app.sync.SoloSync
 import org.findme.app.util.LogFile
 import org.findme.app.webdav.DavCredentials
@@ -116,10 +117,25 @@ class LocationForegroundService : Service() {
                 shutdown()
                 return
             }
+            var geojson: String? = null
             try {
                 val loc = LocationProvider.getFreshLocation(this)
                 lastSpeed = if (loc.hasSpeed()) loc.speed else null
-                val geojson = LocationProvider.buildGeoJson(loc)
+                geojson = LocationProvider.buildGeoJson(loc)
+                // ADR 15 révisé : TOUTE position est d'abord enregistrée dans le dossier PRIVÉ
+                // du compte Murena (FindMe/solo/) + le cache local systématique — c'est la trace
+                // personnelle, identique en mode solo et en mode groupe.
+                if (account != null) {
+                    if (solo == null) {
+                        val base = WebDavClient().findAccountBase(account.server, DavCredentials.Account(account.loginName, account.appPassword))
+                        solo = SoloSync.prepare(this, WebDavClient(), account, base, SecureStore.getOrCreateMemberId(this))
+                    }
+                    // Hors-ligne : on réexpédie d'abord la file d'attente dans le dossier privé.
+                    PositionOutbox.flush(this) { pending -> solo!!.publishPosition(this, pending) }
+                    solo!!.publishPosition(this, geojson)
+                    solo!!.purgeRetention(SecureStore.loadUserRetentionDays(this))
+                }
+                // Dossier partagé du groupe : SEULE la dernière position y est publiée.
                 if (session != null) {
                     if (sync == null || session.groupId != currentGroupId) {
                         currentGroupId = session.groupId
@@ -130,19 +146,24 @@ class LocationForegroundService : Service() {
                     val points = sync!!.syncPositions(this)
                     lastPointsJson = points.toString()
                     sync!!.purgeRetention()
-                    LogFile.log(TAG, "cycle OK (groupe, ${points.length()} position(s) connue(s))")
+                    LogFile.log(TAG, "cycle OK (groupe ${session.groupId.take(8)}…, ${points.length()} position(s) connue(s))")
                 } else {
-                    // Mode solo : compte Murena sans groupe.
-                    if (solo == null) {
-                        val base = WebDavClient().findAccountBase(account!!.server, DavCredentials.Account(account.loginName, account.appPassword))
-                        solo = SoloSync.prepare(this, WebDavClient(), account, base, SecureStore.getOrCreateMemberId(this))
-                    }
-                    solo!!.publishPosition(this, geojson)
-                    solo!!.purgeRetention(SecureStore.loadUserRetentionDays(this))
-                    LogFile.log(TAG, "cycle OK (solo, trace enregistrée sur Murena)")
+                    LogFile.log(TAG, "cycle OK (solo, trace dans le dossier privé)")
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "cycle erreur: ${e.message}")
+                // Réseau indisponible (ou serveur down) : la position part en file d'attente
+                // locale et sera réexpédiée dès que Murena sera à nouveau joignable.
+                LogFile.log(TAG, "cycle erreur (position en file d'attente): ${e.message}")
+                val gj = geojson ?: try {
+                    LocationProvider.buildGeoJson(LocationProvider.getFreshLocation(this))
+                } catch (e2: Exception) {
+                    null
+                }
+                if (gj != null) {
+                    PositionOutbox.enqueue(this, gj)
+                } else {
+                    LogFile.log(TAG, "mise en file d'attente impossible: aucune position disponible")
+                }
             }
             delay(AdaptiveInterval.next(detector?.moving ?: true, lastSpeed))
         }

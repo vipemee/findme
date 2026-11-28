@@ -73,7 +73,7 @@ class MovementDetector(
     override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
 
     companion object {
-        private const val STILL_THRESHOLD_MPS2 = 0.6 // m/s² au-delà du bruit du capteur
-        private const val STILL_AFTER_MS = 60_000L   // 1 min sans mouvement = « à l'arrêt »
+        private const val STILL_THRESHOLD_MPS2 = 0.4 // m/s² au-delà du bruit du capteur
+        private const val STILL_AFTER_MS = 90_000L   // 1 min 30 sans mouvement = « à l'arrêt »
     }
 }

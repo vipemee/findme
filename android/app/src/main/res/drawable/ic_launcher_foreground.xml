@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icône FindMe : épingle de carte blanche sur fond bleu, avec une trace en pointillés. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- trace en pointillés menant à l'épingle (points le long de la courbe) -->
+    <path
+        android:pathData="M18,92 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0"
+        android:fillColor="#B3FFFFFF" />
+    <path
+        android:pathData="M27,80 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0"
+        android:fillColor="#B3FFFFFF" />
+    <path
+        android:pathData="M35,76 m-2.5,0 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0"
+        android:fillColor="#B3FFFFFF" />
+    <path
+        android:pathData="M43,67 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0"
+        android:fillColor="#B3FFFFFF" />
+    <!-- épingle -->
+    <path
+        android:pathData="M62,26 c-10.5,0 -19,8.5 -19,19 c0,13.5 19,31 19,31 c0,0 19,-17.5 19,-31 c0,-10.5 -8.5,-19 -19,-19 z"
+        android:fillColor="#FFFFFF" />
+    <!-- point central de l'épingle -->
+    <path
+        android:pathData="M62,36 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0"
+        android:fillColor="#00E5FF" />
+</vector>
