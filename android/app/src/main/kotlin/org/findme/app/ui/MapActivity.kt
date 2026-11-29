@@ -56,8 +56,7 @@ import java.util.Locale
 /**
  * App home screen (launcher): the map of the group's positions.
  *
- * - Header: sharing status chip + menu (paste an invite link from the
- *   clipboard, manage the group, settings).
+ * - Header: sharing status chip + menu (manage the group, account, settings).
  * - Highly visible floating button at the bottom right to start/stop location sharing.
  * - The group's positions (MLS-decrypted) are synced on open and every
  *   45 s while the screen is visible, then redrawn on the map.
@@ -274,7 +273,6 @@ class MapActivity : AppCompatActivity() {
         }
     }
 
-    /** Pastes the clipboard and, if it is a findme://join#… link, joins the group. */
     // --- Location sharing: floating button ---
 
     private val reqPermissions =
@@ -359,8 +357,12 @@ class MapActivity : AppCompatActivity() {
         val locOk = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED && run {
             val lm = getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
-            lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
-                lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lm.isLocationEnabled // master location switch
+            } else {
+                lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
+                    lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+            }
         }
         setStatus(binding.ivLoc, locOk, R.drawable.ic_my_location, R.string.status_loc, R.string.status_loc_off)
         binding.ivLoc.setOnClickListener {
@@ -444,10 +446,19 @@ class MapActivity : AppCompatActivity() {
         // Show the last known position right away: the map zooms immediately
         // without waiting for the fresh GPS fix + the network sync below.
         drawLastKnownOwnPosition()
+        updateStatusIcons() // refresh the top icons immediately (location switch etc.)
         uiScope.launch(Dispatchers.IO) {
             try {
                 // 1. Current position published right away (offline: queue).
                 // maxLastKnownAgeMs = 0: manual refresh = fresh fix requested from GPS.
+                val lm = getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
+                val locationOn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && lm.isLocationEnabled
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !locationOn) {
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(this@MapActivity, R.string.location_off_msg, Toast.LENGTH_LONG).show()
+                        updateStatusIcons()
+                    }
+                }
                 try {
                     val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity, maxLastKnownAgeMs = 0L)
                     val geojson = org.findme.app.location.LocationProvider.buildGeoJson(loc)
@@ -486,7 +497,10 @@ class MapActivity : AppCompatActivity() {
                 }
                 // 2. Full re-sync + redraw.
                 val points = syncOnce()
-                withContext(Dispatchers.Main) { drawPoints(points) }
+                withContext(Dispatchers.Main) {
+                    drawPoints(points)
+                    updateStatusIcons() // re-check the location switch etc.
+                }
             } catch (e: Exception) {
                 LogFile.log(TAG, "refreshPositions: ${e.message}")
             }
@@ -578,9 +592,8 @@ class MapActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 LogFile.log(TAG, "trace error: ${e.message}")
                 withContext(Dispatchers.Main) {
-                    traceMode = false
-                    updateFabUi()
-                    Toast.makeText(this@MapActivity, "Trace error: ${e.message}", Toast.LENGTH_LONG).show()
+                    // Stay in trace mode (local cache is still displayed); just report the error.
+                    Toast.makeText(this@MapActivity, "Trace refresh error: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -881,47 +894,6 @@ class MapActivity : AppCompatActivity() {
         }
         if (all.isEmpty()) {
             Toast.makeText(this, R.string.no_positions, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    // --- Join via an invite link ("paste" menu) ---
-
-    private fun joinGroup(link: String) {
-        val invite = InviteLink.parse(link) ?: return
-        SecureStore.loadGroupSession(this)?.let { current ->
-            if (current.groupId == invite.groupId) {
-                Toast.makeText(this, "You are already a member of this group (${current.role}).", Toast.LENGTH_LONG).show()
-                return
-            }
-        }
-        Toast.makeText(this, R.string.syncing, Toast.LENGTH_SHORT).show()
-        uiScope.launch(Dispatchers.IO) {
-            try {
-                val engine = MlsEngines.get()
-                val memberId = SecureStore.getOrCreateMemberId(this@MapActivity)
-                val session = GroupRepository(dav, engine).joinGroup(invite, memberId)
-                SecureStore.saveGroupSession(this@MapActivity, session)
-                SecureStore.saveMlsState(this@MapActivity, engine.exportState())
-                LogFile.log(TAG, "group ${session.groupId} joined via pasted link, session persisted")
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MapActivity, R.string.clipboard_joined, Toast.LENGTH_LONG).show()
-                    updateShareUi()
-                    refreshPositions()
-                }
-            } catch (e: MlsEngineUnavailableException) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MapActivity, "MLS engine unavailable: ${e.message}", Toast.LENGTH_LONG).show()
-                }
-            } catch (e: JoinPendingException) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MapActivity, e.message, Toast.LENGTH_LONG).show()
-                }
-            } catch (e: Exception) {
-                LogFile.log(TAG, "joinGroup error: ${e.message}")
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MapActivity, "Join error: ${e.message}", Toast.LENGTH_LONG).show()
-                }
-            }
         }
     }
 

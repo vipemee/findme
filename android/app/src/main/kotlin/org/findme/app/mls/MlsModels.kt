@@ -97,34 +97,63 @@ data class GroupSession(
     val publicPassword: String?,
     val retentionDays: Int,
     val inviteLink: String,
-)
+) {
+    fun toJson(): String = org.json.JSONObject().apply {
+        put("server", server); put("groupId", groupId); put("groupName", groupName)
+        put("memberId", memberId); put("role", role.name); put("davMode", davMode.name)
+        put("webdavBase", webdavBase); put("publicToken", publicToken); put("publicPassword", publicPassword)
+        put("retentionDays", retentionDays); put("inviteLink", inviteLink)
+    }.toString()
+
+    companion object {
+        fun fromJson(s: String): GroupSession {
+            val o = org.json.JSONObject(s)
+            return GroupSession(
+                server = o.getString("server"),
+                groupId = o.getString("groupId"),
+                groupName = o.optString("groupName"),
+                memberId = o.getString("memberId"),
+                role = GroupRole.valueOf(o.getString("role")),
+                davMode = DavMode.valueOf(o.getString("davMode")),
+                webdavBase = o.getString("webdavBase"),
+                publicToken = o.optString("publicToken").ifEmpty { null },
+                publicPassword = o.optString("publicPassword").ifEmpty { null },
+                retentionDays = o.optInt("retentionDays", 30),
+                inviteLink = o.optString("inviteLink"),
+            )
+        }
+    }
+}
 
 /**
- * Invite link findme://join#server=...&token=...&group=...(&pw=...) — shown as QR/text
- * by the creator. **The group key is NEVER in it**: MLS membership happens via
- * KeyPackage/Welcome relayed encrypted in the folder (docs/BACKEND-WEBDAV.md §3).
+ * Invite link findme://join#group=... (server=... only when it differs from the member's own
+ * Murena server — normally omitted: the link is then short enough to copy-paste or type,
+ * e.g. findme://join#group=47fc868b0bc1…). The link carries NO credential: the member joins
+ * with their own Murena account, and the group folder is shared to that account (OCS
+ * shareType=0) when the admin adds the member. **The group key is NEVER in the link**: MLS
+ * membership happens via KeyPackage/Welcome relayed encrypted in the folder.
  */
 object InviteLink {
 
     const val SCHEME = "findme"
     const val HOST = "join"
 
-    fun build(server: String, token: String, groupId: String, password: String? = null): String {
+    fun build(groupId: String, server: String? = null, token: String? = null, password: String? = null): String {
         fun enc(s: String) = URLEncoder.encode(s, StandardCharsets.UTF_8.name())
         val frag = buildString {
-            append("server=").append(enc(server))
-            append("&token=").append(enc(token))
-            append("&group=").append(enc(groupId))
+            append("group=").append(enc(groupId))
+            if (!server.isNullOrEmpty()) append("&server=").append(enc(server))
+            if (!token.isNullOrEmpty()) append("&token=").append(enc(token))
             if (!password.isNullOrEmpty()) append("&pw=").append(enc(password))
         }
         return "$SCHEME://$HOST#$frag"
     }
 
     data class Invite(
-        val server: String,
-        val token: String,
         val groupId: String,
-        val password: String?,
+        val server: String? = null,  // null = the member's own signed-in Murena server
+        val token: String? = null,   // legacy public-link invites only; unused by the account-based join
+        val password: String? = null,
     )
 
     /** Parses a findme://join#... link. Returns null if the link is invalid. */
@@ -141,10 +170,8 @@ object InviteLink {
                     null
                 }
             }.toMap()
-            val server = params["server"] ?: return null
-            val token = params["token"] ?: return null
             val group = params["group"] ?: return null
-            Invite(server = server, token = token, groupId = group, password = params["pw"])
+            Invite(groupId = group, server = params["server"], token = params["token"], password = params["pw"])
         } catch (e: Exception) {
             null
         }

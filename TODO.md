@@ -2,9 +2,9 @@ make different icons for different users (propose different icons but by defaut 
 
 see list of people in group and click on one or click on the map
 
-leave group
+make different colors for different groups
+
+most of the group administration actions are linked to a group, so, as an admin, i should first pick a group name, and then see actions to do in this group (add,exclude users, delete group). The "join a group" section in the groups panel, which is only information should be removed.
 
 
-explains what murena account brings (in section murena account): find lost phone, consult on other device, share with others
-
-trace / live position is a toggle : change this : add a trace button and keep existing button for live. Highlight the current mode thanks to this button . In addition to switching to live position, touching this button update trace and focus on current position. Then you can remove the top button that refresh position
+in documentation add explanation on the fact that the app is server free and rely on murena workspace, explain why this choice and what it means for group participation.

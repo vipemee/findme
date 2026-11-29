@@ -71,7 +71,7 @@ class SettingsActivity : AppCompatActivity() {
             labels,
         )
         val current = SecureStore.loadUserRetentionDays(this)
-        binding.spinnerRetention.setSelection(values.indexOf(current).coerceAtLeast(1))
+        binding.spinnerRetention.setSelection(values.indexOf(current).coerceAtLeast(0))
         binding.spinnerRetention.onItemSelectedListener =
             object : android.widget.AdapterView.OnItemSelectedListener {
                 private var first = true
@@ -114,26 +114,6 @@ class SettingsActivity : AppCompatActivity() {
         setupFreqSpinner(binding.spinnerFreqVehicle, ranges.vehicleIdx) { savePresets(it, ranges.walkingIdx, ranges.stoppedIdx) }
         setupFreqSpinner(binding.spinnerFreqWalking, ranges.walkingIdx) { savePresets(ranges.vehicleIdx, it, ranges.stoppedIdx) }
         setupFreqSpinner(binding.spinnerFreqStopped, ranges.stoppedIdx) { savePresets(ranges.vehicleIdx, ranges.walkingIdx, it) }
-
-        // --- Admin ---
-        val session = SecureStore.loadGroupSession(this)
-        val isAdmin = session?.role == GroupRole.ADMIN
-        binding.adminSection.visibility =
-            if (isAdmin && session != null) android.view.View.VISIBLE else android.view.View.GONE
-        if (isAdmin && session != null) {
-            binding.tvInvite.text = session.inviteLink
-            binding.btnCopyInvite.setOnClickListener {
-                val link = session.inviteLink
-                if (link.isNotEmpty()) {
-                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("FindMe link", link))
-                    Toast.makeText(this, R.string.invite_copied, Toast.LENGTH_SHORT).show()
-                }
-            }
-            binding.btnScanKeyPackages.setOnClickListener { scanJoinRequests(session) }
-            binding.btnRemoveMember.setOnClickListener { removeMember(session) }
-            loadMembers(session)
-        }
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
@@ -166,98 +146,4 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     /** Shows the group members — from the local config (fallback: config.bin MLS). */
-    private fun loadMembers(session: org.findme.app.mls.GroupSession) {
-        uiScope.launch(Dispatchers.IO) {
-            try {
-                val local = SecureStore.loadGroupConfig(this@SettingsActivity)
-                val config = if (local != null) {
-                    GroupConfig.fromJson(local)
-                } else {
-                    val engine = MlsEngines.get()
-                    GroupSync.forSession(dav, engine, session, SecureStore.loadAccount(this@SettingsActivity))
-                        .readConfig()
-                }
-                withContext(Dispatchers.Main) {
-                    binding.tvMembers.text = if (config.members.isEmpty()) {
-                        ""
-                    } else {
-                        config.members.joinToString("\n") { "${it.memberId.take(8)}… — ${it.role}" }
-                    }
-                }
-            } catch (e: Exception) {
-                LogFile.log(TAG, "loadMembers: ${e.message}")
-            }
-        }
-    }
-
-    /** Admin: reads the KeyPackages published in keypackages/ and emits Welcome/Commit in mls/. */
-    private fun scanJoinRequests(session: org.findme.app.mls.GroupSession) {
-        val creds = SecureStore.loadAccount(this)
-        if (creds == null) {
-            Toast.makeText(this, "Sign in first (admin account)", Toast.LENGTH_SHORT).show()
-            return
-        }
-        binding.btnScanKeyPackages.isEnabled = false
-        uiScope.launch(Dispatchers.IO) {
-            try {
-                val engine = MlsEngines.get()
-                val n = GroupRepository(dav, engine).processJoinRequests(
-                    session,
-                    DavCredentials.Account(creds.loginName, creds.appPassword),
-                )
-                withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = getString(R.string.join_requests_done, n)
-                    Toast.makeText(this@SettingsActivity, getString(R.string.join_requests_done, n), Toast.LENGTH_SHORT).show()
-                    loadMembers(session)
-                }
-            } catch (e: MlsEngineUnavailableException) {
-                withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = "MLS engine unavailable: ${e.message}"
-                }
-            } catch (e: Exception) {
-                LogFile.log(TAG, "scanJoinRequests error: ${e.message}")
-                withContext(Dispatchers.Main) { binding.tvStatus.text = "Error: ${e.message}" }
-            } finally {
-                withContext(Dispatchers.Main) { binding.btnScanKeyPackages.isEnabled = true }
-            }
-        }
-    }
-
-    /** Admin: excludes a member = removal Commit MLS (new epoch) + DELETE of their files. */
-    private fun removeMember(session: org.findme.app.mls.GroupSession) {
-        val creds = SecureStore.loadAccount(this)
-        if (creds == null) {
-            Toast.makeText(this, R.string.admin_only, Toast.LENGTH_SHORT).show()
-            return
-        }
-        val target = binding.etMemberId.text.toString().trim()
-        if (target.isEmpty()) {
-            Toast.makeText(this, R.string.member_id_hint, Toast.LENGTH_SHORT).show()
-            return
-        }
-        binding.btnRemoveMember.isEnabled = false
-        uiScope.launch(Dispatchers.IO) {
-            try {
-                val engine = MlsEngines.get()
-                GroupRepository(dav, engine).removeMember(
-                    session,
-                    DavCredentials.Account(creds.loginName, creds.appPassword),
-                    target,
-                )
-                withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = getString(R.string.member_excluded, target.take(8))
-                    loadMembers(session)
-                }
-            } catch (e: MlsEngineUnavailableException) {
-                withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = "MLS engine unavailable: ${e.message}"
-                }
-            } catch (e: Exception) {
-                LogFile.log(TAG, "removeMember error: ${e.message}")
-                withContext(Dispatchers.Main) { binding.tvStatus.text = "Exclusion error: ${e.message}" }
-            } finally {
-                withContext(Dispatchers.Main) { binding.btnRemoveMember.isEnabled = true }
-            }
-        }
-    }
 }

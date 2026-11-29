@@ -4,6 +4,7 @@
 
     <!-- Per-group history retention (ADR 9): default 30 days, 0 = unlimited. -->
     <string-array name="retention_labels">
+        <item>1 day</item>
         <item>7 days</item>
         <item>30 days (default)</item>
         <item>90 days</item>
@@ -11,6 +12,7 @@
         <item>Unlimited</item>
     </string-array>
     <integer-array name="retention_values">
+        <item>1</item>
         <item>7</item>
         <item>30</item>
         <item>90</item>
@@ -67,10 +69,25 @@
     <string name="section_admin">Group administration</string>
     <string name="admin_only">Reserved for the group administrator</string>
     <string name="copy_invite">Copy invite link</string>
-    <string name="invite_copied">Invite link copied</string>
+    <string name="share_no_account">No Murena account «%1$s» on this server — the member must have an account there, and you must enter exactly their Murena login (it is what the app hashes to verify them).</string>
     <string name="process_join_requests">Process join requests</string>
+    <string name="add_member_title">Add a member (by Murena login — the joiner is verified by hash)</string>
+    <string name="member_email_hint">Member\'s Murena login (account identifier)</string>
+    <string name="add_member">Add expected member</string>
+    <string name="send_invitation">Add member &amp; send invitation e-mail</string>
+    <string name="expected_emails_title">Expected members:</string>
+    <string name="pending_requests_title">Pending requests:</string>
+    <string name="pending_matched">✓ %1$s (expected)</string>
+    <string name="pending_unknown">\? %1$s… (not an expected e-mail)</string>
+    <string name="join_requires_account">Joining a group requires a Murena account — sign in first (Account menu), then open the invitation link received by e-mail.</string>
     <string name="join_requests_done">%1$d join request(s) processed.</string>
     <string name="exclude_member">Exclude member</string>
+    <string name="delete_group">Delete group</string>
+    <string name="leave_group">Leave group</string>
+    <string name="delete_group_confirm">Delete the group « %1$s » for ALL members? The shared folder is removed from Murena. This cannot be undone.</string>
+    <string name="leave_group_confirm">Leave the group « %1$s »? Your shared position is removed; your private trace is kept.</string>
+    <string name="group_deleted">Group deleted.</string>
+    <string name="group_left">You left the group.</string>
     <string name="member_id_hint">memberId to exclude</string>
     <string name="member_excluded">Member %1$s… excluded (new MLS epoch, files deleted).</string>
     <string name="members_title">Group members</string>
@@ -88,15 +105,35 @@
 
     <!-- Setup screen (sign in / create / join) -->
     <string name="group_title">Group</string>
+    <string name="my_groups_title">My groups</string>
+
+
+    <string name="no_groups_yet">No group yet — create one below, or open the invitation link you received by e-mail.</string>
+    <string name="group_creation_pending">⏳ %1$s — creation in progress…</string>
+    <string name="creating_group_wait">Creating group «%1$s»… you will be notified when it is done.</string>
+    <string name="group_created_ok">Group «%1$s» created.</string>
+    <string name="group_created_failed">Group creation failed: %1$s</string>
+    <string name="waiting_mail_app">Invitation mail app opened — FindMe actions resume when you come back.</string>
     <string name="group_tagline">Create or join a group to share your latest position (end-to-end encrypted, MLS).</string>
     <string name="account_title">Murena account</string>
     <string name="account_tagline">Sign in to enable your private trace (FindMe/solo/) and group administration.</string>
+    <string name="account_benefits_title">What a Murena account brings:</string>
+    <string name="account_benefits">• Find a lost phone: view your latest position from the PC webapp (keystore.sealed, unlocked with your Murena password)\n• Consult your trace on any device: the encrypted history is backed up to your Murena Workspace and readable anywhere with your password\n• Share with others: create a group and share your latest position in near real time with its members (MLS end-to-end encryption)</string>
     <string name="log_in_murena">Log in to Murena</string>
-    <string name="join_section">Join a group (no account required)</string>
-    <string name="invite_hint">Invite link findme://join#…</string>
-    <string name="join_button">Join with this link</string>
+    <string name="admin_of_group">Administration of the group «%1$s»</string>
+
+    <string name="invite_dialog_title">Group invitation</string>
+    <string name="invite_dialog_message">You have been invited to join a FindMe group. Do you want to join it?</string>
+    <string name="accept">Accept</string>
+    <string name="refuse">Refuse</string>
+    <string name="invite_refused">Invitation declined.</string>
+    <string name="email_subject">FindMe — invitation to join the group «%1$s»</string>
+    <string name="email_body">Hello,\n\nYou have been invited to join the FindMe group «%1$s».\n\nOpen this link on your phone (with the FindMe app installed) to accept or decline the invitation:\n\n%2$s\n\nIf the link is not clickable in your mail app, copy it and paste it into your browser\'s address bar — it will open FindMe directly.\n\n— FindMe</string>
+    <string name="email_body_html">&lt;p&gt;Hello,&lt;/p&gt;&lt;p&gt;You have been invited to join the FindMe group «%1$s».&lt;/p&gt;&lt;p&gt;&lt;a href="%3$s"&gt;Accept or decline the invitation (opens FindMe)&lt;/a&gt;&lt;/p&gt;&lt;p&gt;If the link is not clickable, copy it (&lt;code&gt;%2$s&lt;/code&gt;) and paste it into your browser\'s address bar — it will open FindMe directly.&lt;/p&gt;&lt;p&gt;— FindMe&lt;/p&gt;</string>
+    <string name="no_mail_app">No e-mail app installed on this device — copy the invite link instead (tap the group name above).</string>
     <string name="group_section">Create a group</string>
     <string name="group_name_hint">Group name</string>
+    <string name="member_emails_create_hint">Members\' Murena logins to invite (optional, comma separated)</string>
     <string name="create_group">Create group</string>
     <string name="signup_murena">Create a Murena account</string>
 
@@ -115,6 +152,7 @@
     <string name="positions_pending">%1$d pending (offline)</string>
     <string name="focus_my_position">Center on my position / view my trace</string>
     <string name="live_position">Live position (refresh + focus)</string>
+    <string name="location_off_msg">Location is off on this phone — enable it in system settings to get a fresh position.</string>
     <string name="trace_time_at">%1$s</string>
     <string name="status_loc">Location available</string>
     <string name="status_loc_off">Location unavailable (permission or GPS off) — tap to check</string>

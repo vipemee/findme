@@ -95,6 +95,12 @@ class MlsKmpEngine : MlsEngine {
     }
 
     @Synchronized
+    override fun memberIds(): List<String> {
+        val g = group ?: return emptyList()
+        return g.members().mapNotNull { g.memberIdentityHex(it.first) }
+    }
+
+    @Synchronized
     override fun encryptApplicationMessage(plaintext: ByteArray): ByteArray {
         return group!!.encrypt(plaintext)
     }

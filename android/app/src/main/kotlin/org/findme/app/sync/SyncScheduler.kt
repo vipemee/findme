@@ -51,14 +51,27 @@ class SyncReceiver : BroadcastReceiver() {
                     val pending = SecureStore.loadPendingJoin(appContext)
                     val invite = pending?.let { InviteLink.parse(it.inviteLink) }
                     if (pending != null && invite != null) {
-                        (engine as? MlsKmpEngine)?.importPendingBundle(pending.bundle)
-                        val joined = GroupRepository(WebDavClient(), engine)
-                            .tryCompletePendingJoin(invite, SecureStore.getOrCreateMemberId(appContext))
-                        if (joined != null) {
-                            SecureStore.saveGroupSession(appContext, joined)
-                            SecureStore.saveMlsState(appContext, engine.exportState())
-                            SecureStore.clearPendingJoin(appContext)
-                            LogFile.log(TAG, "join approved in the background, group ${joined.groupId} joined")
+                        val accountCreds = SecureStore.loadAccount(appContext)
+                        if (accountCreds != null) {
+                            (engine as? MlsKmpEngine)?.importPendingBundle(pending.bundle)
+                            val dav = WebDavClient()
+                            val account = DavCredentials.Account(accountCreds.loginName, accountCreds.appPassword)
+                            val base = dav.findAccountBase(accountCreds.server, account)
+                            val joined = GroupRepository(dav, engine)
+                                .tryCompletePendingJoin(
+                                    invite,
+                                    SecureStore.getOrCreateMemberId(appContext),
+                                    accountCreds.loginName,
+                                    account,
+                                    accountCreds.server,
+                                    base,
+                                )
+                            if (joined != null) {
+                                SecureStore.saveGroupSession(appContext, joined)
+                                SecureStore.saveMlsState(appContext, engine.exportState())
+                                SecureStore.clearPendingJoin(appContext)
+                                LogFile.log(TAG, "join approved in the background, group ${joined.groupId} joined")
+                            }
                         }
                     }
                 } catch (e: Exception) {

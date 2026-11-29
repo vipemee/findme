@@ -129,6 +129,33 @@ object SecureStore {
         return null
     }
 
+    // Group creation in progress (name shown as "creation in progress" until confirmed/failed).
+    private const val KEY_PENDING_GROUP_CREATION = "pending_group_creation"
+
+    fun savePendingGroupCreation(context: Context, name: String) {
+        try {
+            prefs(context).edit().putString(KEY_PENDING_GROUP_CREATION, name).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store pending group creation", e)
+        }
+    }
+
+    fun loadPendingGroupCreation(context: Context): String? {
+        return try {
+            prefs(context).getString(KEY_PENDING_GROUP_CREATION, null)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun clearPendingGroupCreation(context: Context) {
+        try {
+            prefs(context).edit().remove(KEY_PENDING_GROUP_CREATION).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to clear pending group creation", e)
+        }
+    }
+
     fun saveGroupSession(context: Context, s: GroupSession) {
         try {
             prefs(context).edit()
@@ -494,6 +521,172 @@ object SecureStore {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to read the pending join", e)
             return null
+        }
+    }
+
+    // All groups the user created or joined (multi-group list in the Group panel).
+    private const val KEY_GROUP_SESSIONS = "group_sessions"
+
+    fun loadGroupSessions(context: Context): List<org.findme.app.mls.GroupSession> {
+        return try {
+            val arr = org.json.JSONArray(prefs(context).getString(KEY_GROUP_SESSIONS, null) ?: "[]")
+            (0 until arr.length()).map { org.findme.app.mls.GroupSession.fromJson(arr.getString(it)) }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Adds or replaces a group session in the list (keyed by groupId). */
+    fun addGroupSession(context: Context, s: org.findme.app.mls.GroupSession) {
+        try {
+            val list = loadGroupSessions(context).toMutableList()
+            list.removeAll { it.groupId == s.groupId }
+            list.add(s)
+            prefs(context).edit().putString(
+                KEY_GROUP_SESSIONS,
+                org.json.JSONArray(list.map { org.json.JSONObject(it.toJson()) }).toString(),
+            ).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store group session list", e)
+        }
+    }
+
+    fun removeGroupSession(context: Context, groupId: String) {
+        try {
+            val list = loadGroupSessions(context).filter { it.groupId != groupId }
+            prefs(context).edit().putString(
+                KEY_GROUP_SESSIONS,
+                org.json.JSONArray(list.map { org.json.JSONObject(it.toJson()) }).toString(),
+            ).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to remove group session", e)
+        }
+    }
+
+    // Expected member emails (sha256 hashes) entered by the admin for join verification.
+    private const val KEY_EXPECTED_MEMBER_EMAILS = "expected_member_emails"
+    // emailHash -> OCS share id (to revoke folder access when the member is excluded).
+    private const val KEY_EXPECTED_MEMBER_SHARES = "expected_member_shares"
+    // emailHash -> MLS memberId (recorded when the join is approved).
+    private const val KEY_MEMBER_ID_BY_EMAIL_HASH = "member_id_by_email_hash"
+
+    fun addExpectedMemberEmail(context: Context, email: String) {
+        val h = org.findme.app.mls.GroupRepository.emailHash(email)
+        val set = loadExpectedMemberEmails(context).toMutableSet()
+        set.add(h)
+        try {
+            prefs(context).edit().putString(KEY_EXPECTED_MEMBER_EMAILS, org.json.JSONArray(set).toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store expected email", e)
+        }
+    }
+
+    fun loadExpectedMemberEmails(context: Context): Set<String> {
+        return try {
+            val arr = org.json.JSONArray(prefs(context).getString(KEY_EXPECTED_MEMBER_EMAILS, null) ?: "[]")
+            (0 until arr.length()).map { arr.getString(it) }.toSet()
+        } catch (e: Exception) {
+            emptySet()
+        }
+    }
+
+    fun removeExpectedMemberEmail(context: Context, email: String) {
+        val h = org.findme.app.mls.GroupRepository.emailHash(email)
+        val set = loadExpectedMemberEmails(context).toMutableSet()
+        set.remove(h)
+        try {
+            val p = prefs(context).edit()
+            p.putString(KEY_EXPECTED_MEMBER_EMAILS, org.json.JSONArray(set).toString())
+            val shares = loadExpectedMemberShares(context).toMutableMap(); shares.remove(h)
+            p.putString(KEY_EXPECTED_MEMBER_SHARES, org.json.JSONObject().apply { shares.forEach { (k, v) -> put(k, v.toString()) } }.toString())
+            val ids = loadMemberIdsByEmailHash(context).toMutableMap(); ids.remove(h)
+            p.putString(KEY_MEMBER_ID_BY_EMAIL_HASH, org.json.JSONObject().apply { ids.forEach { (k, v) -> put(k, v) } }.toString())
+            p.apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to remove expected email", e)
+        }
+    }
+
+    /** Removes an expected member by its hash directly (used when excluding a member). */
+    fun removeExpectedMemberEmailHash(context: Context, emailHash: String) {
+        val set = loadExpectedMemberEmails(context).toMutableSet()
+        set.remove(emailHash)
+        try {
+            val p = prefs(context).edit()
+            p.putString(KEY_EXPECTED_MEMBER_EMAILS, org.json.JSONArray(set).toString())
+            val shares = loadExpectedMemberShares(context).toMutableMap(); shares.remove(emailHash)
+            p.putString(KEY_EXPECTED_MEMBER_SHARES, org.json.JSONObject().apply { shares.forEach { (k, v) -> put(k, v.toString()) } }.toString())
+            val ids = loadMemberIdsByEmailHash(context).toMutableMap(); ids.remove(emailHash)
+            p.putString(KEY_MEMBER_ID_BY_EMAIL_HASH, org.json.JSONObject().apply { ids.forEach { (k, v) -> put(k, v) } }.toString())
+            p.apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to remove expected email hash", e)
+        }
+    }
+
+    fun saveExpectedMemberShare(context: Context, email: String, shareId: Long) {
+        val h = org.findme.app.mls.GroupRepository.emailHash(email)
+        try {
+            val map = loadExpectedMemberShares(context).toMutableMap()
+            map[h] = shareId
+            prefs(context).edit()
+                .putString(KEY_EXPECTED_MEMBER_SHARES, org.json.JSONObject().apply { map.forEach { (k, v) -> put(k, v.toString()) } }.toString())
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store member share id", e)
+        }
+    }
+
+    fun loadExpectedMemberShares(context: Context): Map<String, Long> {
+        return try {
+            val o = org.json.JSONObject(prefs(context).getString(KEY_EXPECTED_MEMBER_SHARES, null) ?: "{}")
+            o.keys().asSequence().associateWith { o.getString(it).toLong() }
+        } catch (e: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun saveMemberIdForEmailHash(context: Context, emailHash: String, memberId: String) {
+        try {
+            val map = loadMemberIdsByEmailHash(context).toMutableMap()
+            map[emailHash] = memberId
+            prefs(context).edit().putString(KEY_MEMBER_ID_BY_EMAIL_HASH, org.json.JSONObject().apply { map.forEach { (k, v) -> put(k, v) } }.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store memberId mapping", e)
+        }
+    }
+
+    fun loadMemberIdsByEmailHash(context: Context): Map<String, String> {
+        return try {
+            val o = org.json.JSONObject(prefs(context).getString(KEY_MEMBER_ID_BY_EMAIL_HASH, null) ?: "{}")
+            o.keys().asSequence().associateWith { o.getString(it) }
+        } catch (e: Exception) {
+            emptyMap()
+        }
+    }
+
+    /** Reverse lookup: emailHash of a memberId (null if unknown). */
+    fun findEmailHashForMemberId(context: Context, memberId: String): String? {
+        return loadMemberIdsByEmailHash(context).entries.firstOrNull { it.value == memberId }?.key
+    }
+
+    /** Clears the active group session (leave/delete group). */
+    fun clearGroupSession(context: Context) {
+        try {
+            prefs(context).edit()
+                .remove(KEY_GROUP_SERVER)
+                .remove(KEY_GROUP_ID)
+                .remove(KEY_MEMBER_ID)
+                .remove(KEY_ROLE)
+                .remove(KEY_DAV_MODE)
+                .remove(KEY_WEBDAV_BASE)
+                .remove(KEY_PUBLIC_TOKEN)
+                .remove(KEY_PUBLIC_PASSWORD)
+                .remove(KEY_RETENTION_DAYS)
+                .remove(KEY_INVITE_LINK)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to clear group session", e)
         }
     }
 

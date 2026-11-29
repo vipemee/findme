@@ -29,8 +29,10 @@ import org.findme.app.webdav.WebDavClient
 
 /**
  * Group screen: create a group (Murena account required — sign in from the "Account" menu)
- * or join via a findme://join#... link (no account required). After creation/join, the app
- * opens the map (MapActivity, home screen). Account management lives in AccountActivity.
+ * and invite members by e-mail (the mail composer opens pre-filled with the findme://join#...
+ * link). A findme://join#... link opened on the member's device shows an accept/decline
+ * dialog here. After creation/join, the app opens the map (MapActivity, home screen).
+ * Account management lives in AccountActivity.
  */
 class HomeActivity : AppCompatActivity() {
 
@@ -40,6 +42,18 @@ class HomeActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityHomeBinding
     private val dav = WebDavClient()
+
+    // Result of the mail-app chooser: when the user comes back from the mail app,
+    // a pending navigation to the map is executed (group creation flow).
+    private var openMapAfterMail = false
+    private val mailLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (openMapAfterMail) {
+            openMapAfterMail = false
+            openMap()
+        }
+    }
 
     // UI scope owned by the activity (equivalent of lifecycleScope, without the lifecycle-ktx dependency).
     private val uiScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -56,7 +70,8 @@ class HomeActivity : AppCompatActivity() {
         setContentView(binding.root)
         supportActionBar?.title = getString(R.string.group_title)
 
-        // Group creation needs a Murena account (admin side); join does not.
+        // Group creation needs a Murena account (admin side); join does too now
+        // (the account email names the KeyPackage for verification by the admin).
         // The button stays visible but looks disabled and explains why when tapped.
         val hasAccount = SecureStore.loadAccount(this) != null
         binding.btnCreateGroup.alpha = if (hasAccount) 1f else 0.5f
@@ -65,10 +80,151 @@ class HomeActivity : AppCompatActivity() {
         }
 
         binding.btnCreateGroup.setOnClickListener { createGroup() }
-        binding.btnJoin.setOnClickListener { joinGroup(binding.etInvite.text.toString().trim()) }
+        // Leave group: members only. The admin manages (and deletes) the group from its own page.
+        binding.btnLeaveGroup.setOnClickListener { SecureStore.loadGroupSession(this)?.let { confirmLeaveGroup(it) } }
 
-        // findme://join#... link opened from a browser / QR: pre-filled and starts the join.
+        // A pending creation from a previous run can no longer complete (its coroutine died
+        // with the previous activity instance) — drop it so it doesn't linger in the list.
+        if (SecureStore.loadPendingGroupCreation(this) != null) {
+            LogFile.log(TAG, "dropping stale pending group creation")
+            SecureStore.clearPendingGroupCreation(this)
+        }
+
+        renderGroups()
+
+        // findme://join#... link opened from a browser / e-mail client: accept/decline dialog.
         handleInviteIntent(intent)
+    }
+
+    /**
+     * "My groups" list: groups created (ADMIN) or joined (MEMBER). Clicking a group makes it
+     * the active session; for a group we ADMINISTER, the tap opens its administration page.
+     */
+    private fun renderGroups() {
+        val container = binding.llGroupsList
+        container.removeAllViews()
+        // The active session always appears, even if it predates the list feature.
+        val active0 = SecureStore.loadGroupSession(this)
+        val groups = SecureStore.loadGroupSessions(this).toMutableList()
+        if (active0 != null && groups.none { it.groupId == active0.groupId }) {
+            groups.add(active0)
+            SecureStore.addGroupSession(this, active0)
+        }
+        // A group being created appears as "creation in progress" and is NOT actionable.
+        SecureStore.loadPendingGroupCreation(this)?.let { pendingName ->
+            container.addView(android.widget.TextView(this).apply {
+                text = getString(R.string.group_creation_pending, pendingName)
+                textSize = 15f
+                setPadding(8, 12, 8, 12)
+                setTypeface(null, android.graphics.Typeface.ITALIC)
+            })
+        }
+        if (groups.isEmpty()) {
+            if (SecureStore.loadPendingGroupCreation(this) == null) {
+                container.addView(android.widget.TextView(this).apply {
+                    text = getString(R.string.no_groups_yet)
+                    textSize = 13f
+                })
+            }
+            return
+        }
+        val active = SecureStore.loadGroupSession(this)?.groupId
+        for (g in groups) {
+            container.addView(android.widget.TextView(this).apply {
+                val mark = if (g.groupId == active) "▶ " else ""
+                text = "$mark${g.groupName.ifEmpty { g.groupId.take(8) }} (${g.role})"
+                textSize = 15f
+                setPadding(8, 12, 8, 12)
+                isClickable = true
+                setOnClickListener {
+                    SecureStore.saveGroupSession(this@HomeActivity, g) // make it active
+                    if (g.role == org.findme.app.mls.GroupRole.ADMIN) {
+                        // Admin: open the administration page of the selected group.
+                        startActivity(Intent(this@HomeActivity, GroupAdminActivity::class.java))
+                    } else {
+                        renderGroups()
+                    }
+                }
+            })
+        }
+    }
+
+    /**
+     * Opens the system mail composer pre-filled with the invitation e-mail: recipients,
+     * subject and body containing the findme://join#... link. The link is what opens this
+     * app on the member's device (accept/decline dialog) — a server-generated web link
+     * would not, so the e-mail is sent from the admin's own mail account on this device.
+     */
+    private fun sendInviteEmail(emails: Array<String>, groupName: String, link: String) {
+        if (link.isEmpty()) {
+            Toast.makeText(this, "No invite link for this group (recreate the group).", Toast.LENGTH_LONG).show()
+            return
+        }
+        val text = getString(R.string.email_body, groupName, link)
+        // HTML body too: many mail clients only hyperlink anchors in HTML parts, so the
+        // findme:// link is clickable there; the plain-text part remains as a fallback.
+        val html = getString(R.string.email_body_html, groupName, link, link)
+        val intent = Intent(Intent.ACTION_SENDTO).apply {
+            data = android.net.Uri.parse("mailto:")
+            putExtra(Intent.EXTRA_EMAIL, emails)
+            putExtra(Intent.EXTRA_SUBJECT, getString(R.string.email_subject, groupName))
+            putExtra(Intent.EXTRA_TEXT, text)
+            putExtra("android.intent.extra.HTML", html)
+        }
+        try {
+            mailLauncher.launch(Intent.createChooser(intent, getString(R.string.send_invitation)))
+        } catch (e: Exception) {
+            Toast.makeText(this, R.string.no_mail_app, Toast.LENGTH_LONG).show()
+            if (openMapAfterMail) {
+                openMapAfterMail = false
+                openMap()
+            }
+        }
+    }
+
+    /**
+     * findme://join#... link opened on this device: asks the user to accept or refuse
+     * the invitation before anything is published server-side.
+     */
+    private fun showInviteDialog(link: String) {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.invite_dialog_title)
+            .setMessage(R.string.invite_dialog_message)
+            .setPositiveButton(R.string.accept) { _, _ -> joinGroup(link) }
+            .setNegativeButton(R.string.refuse) { _, _ ->
+                Toast.makeText(this, R.string.invite_refused, Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    /** Member: removes own shared files and clears the local session (private trace kept). */
+    private fun confirmLeaveGroup(session: org.findme.app.mls.GroupSession) {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.leave_group)
+            .setMessage(getString(R.string.leave_group_confirm, session.groupName.ifEmpty { session.groupId.take(8) }))
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val creds = SecureStore.loadAccount(this)
+                uiScope.launch(Dispatchers.IO) {
+                    try {
+                        if (creds != null) {
+                            GroupRepository(dav, MlsEngines.get()).leaveGroup(
+                                session, DavCredentials.Account(creds.loginName, creds.appPassword),
+                            )
+                        }
+                        SecureStore.clearGroupSession(this@HomeActivity)
+                        SecureStore.removeGroupSession(this@HomeActivity, session.groupId)
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(this@HomeActivity, R.string.group_left, Toast.LENGTH_LONG).show()
+                            finish()
+                        }
+                    } catch (e: Exception) {
+                        LogFile.log(TAG, "leaveGroup error: ${e.message}")
+                        withContext(Dispatchers.Main) { binding.tvStatus.text = "Error: ${e.message}" }
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -82,6 +238,11 @@ class HomeActivity : AppCompatActivity() {
         // A join request may have been approved by the admin while the app was
         // closed: scan mls/ on every resume of the home screen.
         checkPendingJoin()
+        renderGroups()
+        // Leave group: members only (the admin manages/deletes the group from its own page).
+        binding.btnLeaveGroup.visibility =
+            if (SecureStore.loadGroupSession(this)?.role == org.findme.app.mls.GroupRole.MEMBER)
+                android.view.View.VISIBLE else android.view.View.GONE
     }
 
     private var pendingJoinCheckRunning = false
@@ -103,9 +264,15 @@ class HomeActivity : AppCompatActivity() {
                 val engine = MlsEngines.get()
                 (engine as? MlsKmpEngine)?.importPendingBundle(pending.bundle)
                 val memberId = SecureStore.getOrCreateMemberId(this@HomeActivity)
-                val session = GroupRepository(dav, engine).tryCompletePendingJoin(invite, memberId)
+                val creds = SecureStore.loadAccount(this@HomeActivity) ?: return@launch
+                val account = DavCredentials.Account(creds.loginName, creds.appPassword)
+                val base = dav.findAccountBase(creds.server, account)
+                val session = GroupRepository(dav, engine).tryCompletePendingJoin(
+                    invite, memberId, creds.loginName, account, creds.server, base,
+                )
                 if (session != null) {
                     SecureStore.saveGroupSession(this@HomeActivity, session)
+                    SecureStore.addGroupSession(this@HomeActivity, session)
                     SecureStore.saveMlsState(this@HomeActivity, engine.exportState())
                     SecureStore.clearPendingJoin(this@HomeActivity)
                     LogFile.log(TAG, "join approved, group ${session.groupId} joined, session persisted")
@@ -120,6 +287,14 @@ class HomeActivity : AppCompatActivity() {
                 }
             } catch (e: Exception) {
                 LogFile.log(TAG, "checkPendingJoin error: ${e.message}")
+                // Group folder deleted by the admin (404): revoke the pending join request.
+                if (e.message?.contains("404") == true) {
+                    SecureStore.clearPendingJoin(this@HomeActivity)
+                    withContext(Dispatchers.Main) {
+                        binding.tvStatus.text = "The group no longer exists (deleted by its admin). Join request revoked."
+                        Toast.makeText(this@HomeActivity, "The group no longer exists (deleted by its admin).", Toast.LENGTH_LONG).show()
+                    }
+                }
             } finally {
                 pendingJoinCheckRunning = false
             }
@@ -133,12 +308,11 @@ class HomeActivity : AppCompatActivity() {
         finish()
     }
 
-    /** findme://join#... link: pre-fills the field and starts the join (no account required). */
+    /** findme://join#... link: shows the accept/refuse invitation dialog (nothing is sent until Accept). */
     private fun handleInviteIntent(intent: Intent?) {
         val data = intent?.data ?: return
         if (data.scheme == InviteLink.SCHEME && data.host == InviteLink.HOST) {
-            binding.etInvite.setText(data.toString())
-            joinGroup(data.toString())
+            showInviteDialog(data.toString())
         }
     }
 
@@ -163,8 +337,16 @@ class HomeActivity : AppCompatActivity() {
             return
         }
         val retentionDays = SecureStore.loadUserRetentionDays(this)
+        // Optional members entered at creation (Murena logins or e-mails, comma separated):
+        // each is resolved to an account uid, shared the folder, and invited by e-mail after creation.
+        val memberEmails = binding.etMemberEmails.text.toString()
+            .split(',', ';', '\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
         binding.btnCreateGroup.isEnabled = false
-        binding.tvStatus.text = "Creating group « $name »…"
+        SecureStore.savePendingGroupCreation(this, name)
+        renderGroups()
+        binding.tvStatus.text = getString(R.string.creating_group_wait, name)
 
         uiScope.launch(Dispatchers.IO) {
             try {
@@ -181,6 +363,7 @@ class HomeActivity : AppCompatActivity() {
                     memberId = memberId,
                 )
                 SecureStore.saveGroupSession(this@HomeActivity, session)
+                    SecureStore.addGroupSession(this@HomeActivity, session)
                 SecureStore.saveMlsState(this@HomeActivity, engine.exportState())
                 // Encrypted local config (config.bin MLS unreadable after a state restore).
                 SecureStore.saveGroupConfig(
@@ -196,20 +379,51 @@ class HomeActivity : AppCompatActivity() {
                         ),
                     ).toJson(),
                 )
-                LogFile.log(TAG, "group ${session.groupId} created, session persisted")
+                val account = DavCredentials.Account(creds.loginName, creds.appPassword)
+                val repo = GroupRepository(dav, engine)
+                for (input in memberEmails) {
+                    try {
+                        val uid = repo.resolveAccountUid(creds.server, account, input)
+                        if (uid == null) {
+                            LogFile.log(TAG, "no Murena account for «$input» — skipped")
+                        } else {
+                            SecureStore.addExpectedMemberEmail(this@HomeActivity, uid)
+                            val share = repo.addMemberByEmail(session, creds.server, account, uid)
+                            if (share.id > 0) SecureStore.saveExpectedMemberShare(this@HomeActivity, uid, share.id)
+                        }
+                    } catch (e: Exception) {
+                        LogFile.log(TAG, "share to member failed: ${e.message}")
+                    }
+                }
+                LogFile.log(TAG, "group ${session.groupId} created, session persisted (${memberEmails.size} member(s) invited)")
+                SecureStore.clearPendingGroupCreation(this@HomeActivity)
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@HomeActivity, "Group « $name » created", Toast.LENGTH_SHORT).show()
-                    openMap()
+                    renderGroups()
+                    Toast.makeText(this@HomeActivity, getString(R.string.group_created_ok, name), Toast.LENGTH_SHORT).show()
+                    if (memberEmails.isNotEmpty()) {
+                        // Wait for the mail app to close before leaving this screen.
+                        openMapAfterMail = true
+                        sendInviteEmail(memberEmails.toTypedArray(), name, InviteLink.build(session.groupId, session.server))
+                    } else {
+                        openMap()
+                    }
                 }
             } catch (e: MlsEngineUnavailableException) {
                 LogFile.log(TAG, "createGroup: MLS engine unavailable")
                 withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = "MLS engine unavailable: ${e.message}"
+                    SecureStore.clearPendingGroupCreation(this@HomeActivity)
+                    renderGroups()
+                    binding.tvStatus.text = getString(R.string.group_created_failed, "MLS engine unavailable: ${e.message}")
+                    Toast.makeText(this@HomeActivity, getString(R.string.group_created_failed, e.message ?: ""), Toast.LENGTH_LONG).show()
                 }
             } catch (e: Exception) {
                 LogFile.log(TAG, "createGroup error: ${e.message}")
                 withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = "Group creation error: ${e.message}"
+                    // Failure: the group is not kept in the list.
+                    SecureStore.clearPendingGroupCreation(this@HomeActivity)
+                    renderGroups()
+                    binding.tvStatus.text = getString(R.string.group_created_failed, e.message ?: "")
+                    Toast.makeText(this@HomeActivity, getString(R.string.group_created_failed, e.message ?: ""), Toast.LENGTH_LONG).show()
                 }
             } finally {
                 withContext(Dispatchers.Main) { binding.btnCreateGroup.isEnabled = true }
@@ -218,13 +432,20 @@ class HomeActivity : AppCompatActivity() {
     }
 
     /**
-     * Joins a group via a findme://join#... link: no account required, the link token
-     * serves as the WebDAV identifier. Publishes the MLS KeyPackage then waits for the admin's Welcome.
+     * Joins a group after the user tapped Accept on the invitation dialog (findme://join#...
+     * link received by e-mail). Requires a Murena account: members must be able to read the
+     * group folder anyway, and the account email is hashed (sha256) to name the KeyPackage
+     * so the admin can verify the joiner against an expected email.
      */
     private fun joinGroup(link: String) {
         val invite = InviteLink.parse(link)
         if (invite == null) {
             Toast.makeText(this, "Invalid invite link (expected: findme://join#…)", Toast.LENGTH_LONG).show()
+            return
+        }
+        val creds = SecureStore.loadAccount(this)
+        if (creds == null) {
+            Toast.makeText(this, R.string.join_requires_account, Toast.LENGTH_LONG).show()
             return
         }
         // Guard: don't join your own group (the admin is already a member).
@@ -234,15 +455,17 @@ class HomeActivity : AppCompatActivity() {
                 return
             }
         }
-        binding.btnJoin.isEnabled = false
-        binding.tvStatus.text = "Joining via the public link…"
+        binding.tvStatus.text = "Joining via the invitation link…"
         uiScope.launch(Dispatchers.IO) {
             var engine: MlsEngine? = null
             try {
                 engine = MlsEngines.get()
                 val memberId = SecureStore.getOrCreateMemberId(this@HomeActivity)
-                val session = GroupRepository(dav, engine).joinGroup(invite, memberId)
+                val account = DavCredentials.Account(creds.loginName, creds.appPassword)
+                val base = dav.findAccountBase(creds.server, account)
+                val session = GroupRepository(dav, engine).joinGroup(invite, memberId, creds.loginName, account, creds.server, base)
                 SecureStore.saveGroupSession(this@HomeActivity, session)
+                    SecureStore.addGroupSession(this@HomeActivity, session)
                 SecureStore.saveMlsState(this@HomeActivity, engine.exportState())
                 LogFile.log(TAG, "group ${session.groupId} joined (member), session persisted")
                 withContext(Dispatchers.Main) {
@@ -271,8 +494,6 @@ class HomeActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) {
                     binding.tvStatus.text = "Join error: ${e.message}"
                 }
-            } finally {
-                withContext(Dispatchers.Main) { binding.btnJoin.isEnabled = true }
             }
         }
     }

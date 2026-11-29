@@ -61,6 +61,13 @@ The app password is stored encrypted on the Android side (`EncryptedSharedPrefer
 Android Keystore MasterKey, reused from ShareMyLoc). It can be revoked at any time in the Murena
 account settings.
 
+**Scope limitation (server-side):** a Nextcloud/Murena app password is *account-wide* — there is
+no per-folder app password, so the grant technically covers the whole workspace. FindMe therefore
+enforces the boundary **client-side**: `WebDavClient` refuses (SecurityException, before any
+network call) any WebDAV/OCS path outside `/FindMe/` in the owner's tree, outside a mounted group
+share (`…/files/<login>/<groupId>`, resolved from `/FindMe/<groupId>`), or outside the bare
+endpoint roots used for connectivity probing. All FindMe data lives under `FindMe/` only.
+
 > Local accounts (email + password): impossible without a dedicated server (ADR 8) → postponed to
 > the "dedicated server" mode in V2. In the MVP, authentication goes exclusively through Murena
 > (creator) or through the public link (members).

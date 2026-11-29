@@ -80,16 +80,35 @@ object OnboardingChecker {
             out.add(context.getString(R.string.onboarding_need_battery))
         }
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER) &&
-            !lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
-        ) {
+        val locationOn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lm.isLocationEnabled
+        } else {
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+        if (!locationOn) {
             out.add(context.getString(R.string.onboarding_need_gps))
         }
         return out
     }
 
-    /** Opens the most relevant settings: battery if restricted, otherwise app details. */
+    /** Opens the most relevant settings: location if off, else battery if restricted, else app details. */
     private fun openRelevantSettings(activity: AppCompatActivity) {
+        val lm = activity.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val locationOn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lm.isLocationEnabled
+        } else {
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+        if (!locationOn) {
+            try {
+                activity.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                return
+            } catch (_: Exception) {
+                // fallback below
+            }
+        }
         val pm = activity.getSystemService(Context.POWER_SERVICE) as PowerManager
         if (!pm.isIgnoringBatteryOptimizations(activity.packageName)) {
             try {

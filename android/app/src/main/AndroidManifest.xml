@@ -50,6 +50,11 @@
                 <data android:scheme="findme" android:host="join" />
             </intent-filter>
         </activity>
+        <!-- Group administration page: opened after selecting an administered group. -->
+        <activity
+            android:name=".ui.GroupAdminActivity"
+            android:exported="false"
+            android:parentActivityName=".ui.HomeActivity" />
         <activity
             android:name=".auth.LoginFlowActivity"
             android:exported="false" />

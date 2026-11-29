@@ -38,6 +38,9 @@ interface MlsEngine {
     /** Removal Commit for a member → new epoch: the excluded member can no longer decrypt anything. */
     fun removeMember(memberId: String): ByteArray
 
+    /** Current memberIds (hex) of the MLS group — used to map an approved join to its memberId. */
+    fun memberIds(): List<String>
+
     /** Encrypts an application message (GeoJSON position, config) in the current epoch. */
     fun encryptApplicationMessage(plaintext: ByteArray): ByteArray
 
