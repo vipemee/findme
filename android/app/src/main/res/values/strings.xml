@@ -18,14 +18,36 @@
         <item>0</item>
     </integer-array>
 
+    <!-- Position frequency presets per condition (AdaptiveInterval.PRESETS). -->
+    <string name="interval_preset_15_30s">15–30 s</string>
+    <string name="interval_preset_30_60s">30 s – 1 min</string>
+    <string name="interval_preset_1_2min">1–2 min</string>
+    <string name="interval_preset_2_5min">2–5 min</string>
+    <string name="interval_preset_5_15min">5–15 min</string>
+    <string name="interval_preset_15_30min">15–30 min</string>
+    <string-array name="interval_preset_labels">
+        <item>@string/interval_preset_15_30s</item>
+        <item>@string/interval_preset_30_60s</item>
+        <item>@string/interval_preset_1_2min</item>
+        <item>@string/interval_preset_2_5min</item>
+        <item>@string/interval_preset_5_15min</item>
+        <item>@string/interval_preset_15_30min</item>
+    </string-array>
+    <string name="freq_section">Position frequency</string>
+    <string name="freq_vehicle">In a vehicle</string>
+    <string name="freq_walking">Walking</string>
+    <string name="freq_stopped">Stopped</string>
+
     <!-- Map (app home screen) -->
     <string name="menu_paste_invite">Paste invite link</string>
     <string name="menu_settings">Settings</string>
-    <string name="menu_manage_group">Manage group</string>
+    <string name="menu_group">Group…</string>
     <string name="sharing_on">Sharing active</string>
     <string name="sharing_off">Sharing inactive</string>
-    <string name="sharing_toggle_start">Start location sharing</string>
-    <string name="sharing_toggle_stop">Stop location sharing</string>
+    <string name="sharing_toggle_start">Start location recording</string>
+    <string name="sharing_toggle_stop">Stop location recording</string>
+    <string name="sharing_started_msg">📍 Location recording ON: your position is recorded locally at the configured frequency, backed up to Murena if signed in, and shared with the group if one is active.</string>
+    <string name="sharing_stopped_msg">📍 Location recording OFF: recording and sharing stopped.</string>
     <string name="no_group_title">No group configured</string>
     <string name="no_group_hint">Sign in to Murena or join a group with an invite link.</string>
     <string name="no_positions">No positions yet</string>
@@ -40,7 +62,7 @@
     <string name="section_general">General</string>
     <string name="history_depth">Position history kept</string>
     <string name="history_depth_summary">Older positions are deleted from the server (WebDAV).</string>
-    <string name="logout">Clear local session</string>
+    <string name="logout">Log out</string>
     <string name="logout_done">Local session cleared (app password forgotten).</string>
     <string name="section_admin">Group administration</string>
     <string name="admin_only">Reserved for the group administrator</string>
@@ -65,8 +87,11 @@
     <string name="sealed_key_prompt_title">Enable the PC webapp?</string>
 
     <!-- Setup screen (sign in / create / join) -->
-    <string name="setup_tagline">Group location sharing, end-to-end encrypted (MLS).</string>
-    <string name="connect_murena">Sign back in to Murena</string>
+    <string name="group_title">Group</string>
+    <string name="group_tagline">Create or join a group to share your latest position (end-to-end encrypted, MLS).</string>
+    <string name="account_title">Murena account</string>
+    <string name="account_tagline">Sign in to enable your private trace (FindMe/solo/) and group administration.</string>
+    <string name="log_in_murena">Log in to Murena</string>
     <string name="join_section">Join a group (no account required)</string>
     <string name="invite_hint">Invite link findme://join#…</string>
     <string name="join_button">Join with this link</string>
@@ -84,11 +109,12 @@
     <string name="solo_scope">solo mode</string>
     <string name="not_connected_scope">not connected</string>
     <string name="menu_trace">My trace</string>
-    <string name="menu_login">Murena sign-in…</string>
+    <string name="menu_account">Account…</string>
     <string name="menu_refresh">Refresh positions</string>
     <string name="trace_points">%1$d point(s) on your trace</string>
     <string name="positions_pending">%1$d pending (offline)</string>
     <string name="focus_my_position">Center on my position / view my trace</string>
+    <string name="live_position">Live position (refresh + focus)</string>
     <string name="trace_time_at">%1$s</string>
     <string name="status_loc">Location available</string>
     <string name="status_loc_off">Location unavailable (permission or GPS off) — tap to check</string>

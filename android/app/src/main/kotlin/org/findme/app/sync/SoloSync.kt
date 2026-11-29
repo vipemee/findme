@@ -126,17 +126,23 @@ class SoloSync private constructor(
         }
     }
 
-    /** Encrypts (MLS) and publishes the current position + the day's history. */
+    /**
+     * Encrypts (MLS) and publishes the current position + the day's history.
+     * [geojson] = new point (always appended to the history) ;
+     * [currentGeojson] = position shown as current (pos.bin) — may be a previous, more
+     * accurate point (see [org.findme.app.location.PositionPolicy]).
+     */
     @Throws(Exception::class)
-    fun publishPosition(context: Context, geojson: String) {
+    fun publishPosition(context: Context, geojson: String, currentGeojson: String = geojson) {
 
         // Local cache of our own trace in plaintext: after an MLS state restore,
         // we can no longer decrypt our own blobs (transient sentKeys on the lib side).
-        SecureStore.saveOwnLastPosition(context, geojson)
+        SecureStore.saveOwnLastPosition(context, currentGeojson)
         SecureStore.saveOwnTracePoint(context, geojson, SecureStore.loadUserRetentionDays(context))
-        val blob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
+        val currentBlob = engine.encryptApplicationMessage(currentGeojson.toByteArray(Charsets.UTF_8))
+        val histBlob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
 
-        dav.put("$root/pos.bin", blob, creds)
+        dav.put("$root/pos.bin", currentBlob, creds)
 
         // hist/ directly contains a <day>.bin file (no day subfolder in solo mode).
         val histUrl = "$root/hist/${dayStamp()}.bin"
@@ -146,7 +152,7 @@ class SoloSync private constructor(
         } catch (e: Exception) {
             JSONArray() // 404 = first position of the day
         }
-        points.put(Base64.encodeToString(blob, Base64.NO_WRAP))
+        points.put(Base64.encodeToString(histBlob, Base64.NO_WRAP))
         dav.put(histUrl, JSONObject().put("v", 1).put("points", points).toString().toByteArray(Charsets.UTF_8), creds)
 
         // Re-seals the trace for the PC webapp if the passphrase is remembered on this device
@@ -157,6 +163,24 @@ class SoloSync private constructor(
         }.onFailure { LogFile.log(TAG, "trace re-seal: ${it.message}") }
 
         LogFile.log(TAG, "solo position published (pos.bin + hist/${dayStamp()}.bin)")
+    }
+
+    /**
+     * Backs up the locally recorded trace (local-first mode, no account) to the private
+     * folder FindMe/solo/ once a Murena account exists. The LOCAL cache is kept untouched:
+     * Murena is a backup copy, never the primary store. Returns the number of points copied.
+     */
+    @Throws(Exception::class)
+    fun backupLocalTrace(context: Context): Int {
+        val local = SecureStore.loadOwnTrace(context)
+        var n = 0
+        for (i in 0 until local.length()) {
+            val f = local.optJSONObject(i) ?: continue
+            publishPosition(context, f.toString())
+            n++
+        }
+        LogFile.log(TAG, "local trace backed up to FindMe/solo/: $n point(s) (local cache kept)")
+        return n
     }
 
     /** Current position (decrypted pos.bin); fallback to the local cache if unreadable. */

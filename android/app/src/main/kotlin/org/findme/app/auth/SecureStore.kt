@@ -305,13 +305,23 @@ object SecureStore {
             } catch (e: Exception) {
                 JSONArray()
             }
-            arr.put(JSONObject(geojson))
+            // Dedupe by timestamp (the service writes the local cache AND the publish path does too).
+            val point = JSONObject(geojson)
+            val ts = point.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+            val deduped = JSONArray()
+            for (i in 0 until arr.length()) {
+                val existing = arr.optJSONObject(i) ?: continue
+                val ets = existing.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+                if (ets == ts) continue // replaced below
+                deduped.put(existing)
+            }
+            deduped.put(point)
             // Local purge of points older than the retention (0 = unlimited).
             if (retentionDays > 0) {
                 val cutoff = System.currentTimeMillis() - retentionDays * 24L * 60 * 60 * 1000
                 val kept = JSONArray()
-                for (i in 0 until arr.length()) {
-                    val ts = arr.optJSONObject(i)?.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+                for (i in 0 until deduped.length()) {
+                    val ts = deduped.optJSONObject(i)?.optJSONObject("properties")?.optString("timestamp", "") ?: ""
                     val t = try {
                         java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
                             .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
@@ -319,11 +329,11 @@ object SecureStore {
                     } catch (e: Exception) {
                         null
                     }
-                    if (t == null || t >= cutoff) kept.put(arr.get(i))
+                    if (t == null || t >= cutoff) kept.put(deduped.get(i))
                 }
                 p.edit().putString(KEY_OWN_TRACE, kept.toString()).apply()
             } else {
-                p.edit().putString(KEY_OWN_TRACE, arr.toString()).apply()
+                p.edit().putString(KEY_OWN_TRACE, deduped.toString()).apply()
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to cache local trace", e)
@@ -424,6 +434,36 @@ object SecureStore {
         }
     }
 
+    // Position frequency presets per condition (indices into AdaptiveInterval.PRESETS).
+    private const val KEY_INTERVAL_VEHICLE = "interval_preset_vehicle"
+    private const val KEY_INTERVAL_WALKING = "interval_preset_walking"
+    private const val KEY_INTERVAL_STOPPED = "interval_preset_stopped"
+
+    fun saveIntervalPresets(context: Context, vehicleIdx: Int, walkingIdx: Int, stoppedIdx: Int) {
+        try {
+            prefs(context).edit()
+                .putInt(KEY_INTERVAL_VEHICLE, vehicleIdx)
+                .putInt(KEY_INTERVAL_WALKING, walkingIdx)
+                .putInt(KEY_INTERVAL_STOPPED, stoppedIdx)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store interval presets", e)
+        }
+    }
+
+    fun loadIntervalPresets(context: Context): org.findme.app.location.AdaptiveInterval.Ranges {
+        return try {
+            val p = prefs(context)
+            org.findme.app.location.AdaptiveInterval.Ranges(
+                vehicleIdx = p.getInt(KEY_INTERVAL_VEHICLE, 0),
+                walkingIdx = p.getInt(KEY_INTERVAL_WALKING, 2),
+                stoppedIdx = p.getInt(KEY_INTERVAL_STOPPED, 4),
+            )
+        } catch (e: Exception) {
+            org.findme.app.location.AdaptiveInterval.DEFAULT_RANGES
+        }
+    }
+
     // Join request pending admin approval: invite link used +
     // serialized MLS join bundle (private keys of the published KeyPackage, to restore in
     // the engine before processing the Welcome relayed in mls/).
@@ -484,6 +524,24 @@ object SecureStore {
             prefs(context).getBoolean(KEY_ONBOARDING_DISMISSED, false)
         } catch (e: Exception) {
             false
+        }
+    }
+
+    // Welcome dialog shown once per install ("Later" or any dismissal sets it).
+    private const val KEY_WELCOME_SHOWN = "welcome_shown"
+
+    fun isWelcomeShown(context: Context): Boolean =
+        try {
+            prefs(context).getBoolean(KEY_WELCOME_SHOWN, false)
+        } catch (e: Exception) {
+            false
+        }
+
+    fun setWelcomeShown(context: Context) {
+        try {
+            prefs(context).edit().putBoolean(KEY_WELCOME_SHOWN, true).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store welcome flag", e)
         }
     }
 

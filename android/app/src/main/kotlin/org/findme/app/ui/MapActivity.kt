@@ -138,13 +138,17 @@ class MapActivity : AppCompatActivity() {
         OnboardingChecker.maybePrompt(this)
 
         binding.fabShare.setOnClickListener { toggleSharing() }
-        // The focus button toggles between live position and "My trace"; its icon reflects the mode.
-        binding.fabFocus.setOnClickListener { toggleTrace() }
+        // Two separate mode buttons: live position (refresh + focus) and trace.
+        binding.fabFocus.setOnClickListener { showLive() }
+        binding.fabTrace.setOnClickListener { showTrace() }
+        updateFabUi()
         updateShareUi()
 
         if (freshInstall) {
-            showWelcomeDialog()
             showOwnPositionLocally()
+            if (!SecureStore.isWelcomeShown(this)) {
+                showWelcomeDialog()
+            }
         }
         // Fresh Murena sign-in without a group: start recording the solo trace.
         if (intent.getBooleanExtra(EXTRA_AUTO_START_SOLO, false) &&
@@ -168,17 +172,19 @@ class MapActivity : AppCompatActivity() {
      * join a group with an invite link.
      */
     private fun showWelcomeDialog() {
-        androidx.appcompat.app.AlertDialog.Builder(this)
+        // Shown once: any dismissal (Later, a choice, back) marks it as seen.
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.welcome_title)
             .setMessage(R.string.welcome_message)
             .setPositiveButton(R.string.welcome_login) { _, _ ->
-                startActivity(Intent(this, HomeActivity::class.java))
+                startActivity(Intent(this, AccountActivity::class.java))
             }
             .setNegativeButton(R.string.welcome_join) { _, _ ->
                 startActivity(Intent(this, HomeActivity::class.java))
             }
             .setNeutralButton(R.string.welcome_later, null)
             .show()
+        dialog.setOnDismissListener { SecureStore.setWelcomeShown(this) }
     }
 
     /**
@@ -245,23 +251,15 @@ class MapActivity : AppCompatActivity() {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.menu_map, menu)
-        // Murena sign-in is offered from the menu if no account is saved.
-        menu.findItem(R.id.action_login)?.isVisible = SecureStore.loadAccount(this) == null
+        // The account entry is always visible (person icon): it opens the account/login
+        // screen whether signed in or not.
         return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
-            R.id.action_refresh -> {
-                refreshPositions()
-                true
-            }
-            R.id.action_paste_invite -> {
-                pasteInviteFromClipboard()
-                true
-            }
             R.id.action_login -> {
-                startActivity(Intent(this, HomeActivity::class.java))
+                startActivity(Intent(this, AccountActivity::class.java))
                 true
             }
             R.id.action_manage_group -> {
@@ -277,21 +275,6 @@ class MapActivity : AppCompatActivity() {
     }
 
     /** Pastes the clipboard and, if it is a findme://join#… link, joins the group. */
-    private fun pasteInviteFromClipboard() {
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clip: ClipData? = cm.primaryClip
-        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
-        if (text.isNullOrEmpty()) {
-            Toast.makeText(this, R.string.clipboard_empty, Toast.LENGTH_LONG).show()
-            return
-        }
-        if (InviteLink.parse(text) == null) {
-            Toast.makeText(this, R.string.clipboard_invalid, Toast.LENGTH_LONG).show()
-            return
-        }
-        joinGroup(text)
-    }
-
     // --- Location sharing: floating button ---
 
     private val reqPermissions =
@@ -308,6 +291,7 @@ class MapActivity : AppCompatActivity() {
                 LocationForegroundService.start(this)
                 SyncScheduler.enqueue(this) // intervalle 5 min tant que le partage est actif
                 updateShareUi()
+                Toast.makeText(this, R.string.sharing_started_msg, Toast.LENGTH_LONG).show()
             } else {
                 Toast.makeText(this, "Location permission denied", Toast.LENGTH_LONG).show()
             }
@@ -322,6 +306,7 @@ class MapActivity : AppCompatActivity() {
             LocationForegroundService.stop(this)
             SyncScheduler.enqueue(this) // repasse en intervalle 15 min (hors partage)
             updateShareUi()
+            Toast.makeText(this, R.string.sharing_stopped_msg, Toast.LENGTH_LONG).show()
             return
         }
         val perms = mutableListOf(
@@ -352,11 +337,22 @@ class MapActivity : AppCompatActivity() {
      * (blue #0072B2 = OK, orange #E69F00 = issue). Tap shows a detailed explanation.
      */
     private fun updateStatusIcons() {
+        // The icon itself always stays; state is shown by SHAPE: filled dot when true,
+        // grey dot + STRIKETHROUGH over the icon when false (colorblind-friendly, no color code).
         fun setStatus(iv: android.widget.ImageView, ok: Boolean, icon: Int, descOk: Int, descKo: Int) {
-            iv.setImageResource(icon)
-            iv.setColorFilter(android.graphics.Color.WHITE)
-            iv.alpha = 1.0f
-            iv.background = ContextCompat.getDrawable(this, if (ok) R.drawable.status_dot_ok else R.drawable.status_dot_ko)
+            if (ok) {
+                iv.setImageResource(icon)
+                iv.setColorFilter(android.graphics.Color.WHITE)
+                iv.alpha = 1.0f
+                iv.background = ContextCompat.getDrawable(this, R.drawable.status_dot_ok)
+            } else {
+                val base = ContextCompat.getDrawable(this, icon)!!
+                val strike = ContextCompat.getDrawable(this, R.drawable.ic_strike)!!
+                iv.setImageDrawable(android.graphics.drawable.LayerDrawable(arrayOf(base, strike)))
+                iv.setColorFilter(android.graphics.Color.WHITE)
+                iv.alpha = 0.75f
+                iv.background = ContextCompat.getDrawable(this, R.drawable.status_dot_off)
+            }
             iv.contentDescription = getString(if (ok) descOk else descKo)
         }
 
@@ -419,7 +415,8 @@ class MapActivity : AppCompatActivity() {
         }
         invalidateOptionsMenu()
         updateShareUi()
-        refreshPositions()
+        // No refreshPositions() here: returning from the menu must not yank the camera
+        // back to the current position — the 45 s poll below keeps data fresh.
         pollJob = uiScope.launch(Dispatchers.IO) {
             while (isActive) {
                 delay(POLL_MS)
@@ -456,6 +453,10 @@ class MapActivity : AppCompatActivity() {
                     val geojson = org.findme.app.location.LocationProvider.buildGeoJson(loc)
                     val cc = JSONObject(geojson).getJSONObject("geometry").getJSONArray("coordinates")
                     lastOwnLatLng = LatLng(cc.getDouble(1), cc.getDouble(0))
+                    // Display policy: keep the previous position as current if it is more
+                    // accurate and lies inside the new fix's accuracy circle.
+                    val previous = SecureStore.loadOwnLastPosition(this@MapActivity)
+                    val current = if (org.findme.app.location.PositionPolicy.keepPrevious(previous, geojson)) previous!! else geojson
                     val session = SecureStore.loadGroupSession(this@MapActivity)
                     val account = SecureStore.loadAccount(this@MapActivity)
                     // Account private folder: every position is recorded there (trace).
@@ -466,7 +467,7 @@ class MapActivity : AppCompatActivity() {
                         )
                         val solo = SoloSync.prepare(this@MapActivity, dav, account, base, SecureStore.getOrCreateMemberId(this@MapActivity))
                         try {
-                            solo.publishPosition(this@MapActivity, geojson)
+                            solo.publishPosition(this@MapActivity, geojson, currentGeojson = current)
                         } catch (e: Exception) {
                             PositionOutbox.enqueue(this@MapActivity, geojson)
                         }
@@ -475,7 +476,7 @@ class MapActivity : AppCompatActivity() {
                     if (session != null) {
                         val sync = GroupSync.forSession(dav, MlsEngines.get(), session, account)
                         try {
-                            sync.publishPosition(this@MapActivity, geojson)
+                            sync.publishPosition(this@MapActivity, geojson, currentGeojson = current)
                         } catch (e: Exception) {
                             PositionOutbox.enqueue(this@MapActivity, geojson)
                         }
@@ -504,8 +505,12 @@ class MapActivity : AppCompatActivity() {
             }
             return sync.syncPositions(this@MapActivity, all = true) // map = all positions
         }
-        // Solo mode: our own position recorded on the Murena account.
-        val account = SecureStore.loadAccount(this@MapActivity) ?: return JSONArray()
+        // Local-only mode (no account): the current position comes from the local cache.
+        val account = SecureStore.loadAccount(this@MapActivity)
+        if (account == null) {
+            return SecureStore.loadOwnLastPosition(this@MapActivity)
+                ?.let { JSONArray().put(JSONObject(it)) } ?: JSONArray()
+        }
         val base = dav.findAccountBase(
             account.server,
             org.findme.app.webdav.DavCredentials.Account(account.loginName, account.appPassword),
@@ -516,7 +521,9 @@ class MapActivity : AppCompatActivity() {
         } catch (e: Exception) {
             LogFile.log(TAG, "flush outbox solo: ${e.message}")
         }
-        val current = solo.readCurrentPosition(this@MapActivity) ?: return JSONArray()
+        val current = solo.readCurrentPosition(this@MapActivity)
+            ?: SecureStore.loadOwnLastPosition(this@MapActivity)?.let { JSONObject(it) }
+            ?: return JSONArray()
         return JSONArray().put(current)
     }
 
@@ -527,28 +534,31 @@ class MapActivity : AppCompatActivity() {
     private var highlightMarker: Marker? = null
 
     /** Toggles between the "live positions" view and the "my trace" view (heatmap + timeline). */
-    private fun toggleTrace() {
-        val account = SecureStore.loadAccount(this) ?: return
-        traceMode = !traceMode
-        // The focus button icon reflects the current mode.
-        binding.fabFocus.setImageResource(if (traceMode) R.drawable.ic_trace else R.drawable.ic_focus)
-        binding.fabFocus.contentDescription = getString(if (traceMode) R.string.menu_trace else R.string.focus_my_position)
-        if (!traceMode) {
-            binding.llTracePanel.visibility = android.view.View.GONE
-            highlightMarker?.let { map?.removeMarker(it) }
-            highlightMarker = null
-            userMovedCamera = false
-            focusOnMyPosition()
-            refreshPositions()
-            return
-        }
-        // Show the locally cached trace immediately, then refresh from the network.
+    /** "Live position" button: back to live mode, refresh the data and focus on the current position. */
+    private fun showLive() {
+        traceMode = false
+        binding.llTracePanel.visibility = android.view.View.GONE
+        highlightMarker?.let { map?.removeMarker(it) }
+        highlightMarker = null
+        userMovedCamera = false
+        updateFabUi()
+        refreshPositions() // updates the data AND focuses on the current position
+    }
+
+    /** "My trace" button: switch to trace mode and (re)load the trace. */
+    private fun showTrace() {
+        if (traceMode) return // already in trace mode
+        traceMode = true
+        updateFabUi()
+        // Show the locally cached trace immediately — local storage is always the primary
+        // store (works without any Murena account); then refresh from the network if any.
         val cached = SecureStore.loadOwnTrace(this@MapActivity)
         if (cached.length() > 0) {
             tracePoints = cached
             drawHeatmap(cached)
             setupTraceTimeline(cached)
         }
+        val account = SecureStore.loadAccount(this@MapActivity) ?: return // local-only: cache already shown
         uiScope.launch(Dispatchers.IO) {
             try {
                 val base = dav.findAccountBase(
@@ -569,10 +579,23 @@ class MapActivity : AppCompatActivity() {
                 LogFile.log(TAG, "trace error: ${e.message}")
                 withContext(Dispatchers.Main) {
                     traceMode = false
+                    updateFabUi()
                     Toast.makeText(this@MapActivity, "Trace error: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
+    }
+
+    /** Highlights the FAB of the current mode (live vs trace): dark bg + white icon when active. */
+    private fun updateFabUi() {
+        val activeBg = ContextCompat.getColor(this, R.color.ic_launcher_background)
+        val inactiveBg = android.graphics.Color.WHITE
+        val white = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+        val dark = android.content.res.ColorStateList.valueOf(activeBg)
+        binding.fabFocus.backgroundTintList = android.content.res.ColorStateList.valueOf(if (traceMode) inactiveBg else activeBg)
+        binding.fabFocus.imageTintList = if (traceMode) dark else white
+        binding.fabTrace.backgroundTintList = android.content.res.ColorStateList.valueOf(if (traceMode) activeBg else inactiveBg)
+        binding.fabTrace.imageTintList = if (traceMode) white else dark
     }
 
     /**

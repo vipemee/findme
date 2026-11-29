@@ -67,13 +67,14 @@ class GroupSync(
      * (see [SoloSync]); [includeHistory] is only used to repair old groups.
      */
     @Throws(Exception::class)
-    fun publishPosition(context: Context, geojson: String, includeHistory: Boolean = false) {
+    fun publishPosition(context: Context, geojson: String, includeHistory: Boolean = false, currentGeojson: String = geojson) {
         val root = session.webdavBase
         // Local cache of our own position/trace in plaintext: after an MLS state restore,
         // we can no longer decrypt our own blobs (transient sentKeys on the lib side).
-        SecureStore.saveOwnLastPosition(context, geojson)
+        SecureStore.saveOwnLastPosition(context, currentGeojson)
         SecureStore.saveOwnTracePoint(context, geojson, SecureStore.loadUserRetentionDays(context))
-        val blob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
+        val blob = engine.encryptApplicationMessage(currentGeojson.toByteArray(Charsets.UTF_8))
+        val histBlob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
 
         // Current position: one file per member, rewritten at each send.
         dav.put("$root/pos/${session.memberId}.bin", blob, creds)
@@ -92,7 +93,7 @@ class GroupSync(
             } catch (e: Exception) {
                 JSONArray() // 404 = first position of the day
             }
-            points.put(Base64.encodeToString(blob, Base64.NO_WRAP))
+            points.put(Base64.encodeToString(histBlob, Base64.NO_WRAP))
             dav.put(histUrl, JSONObject().put("v", 1).put("points", points).toString().toByteArray(Charsets.UTF_8), creds)
         }
         LogFile.log(TAG, "current position published in pos/ (shared folder)")

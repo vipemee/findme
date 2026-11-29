@@ -94,19 +94,26 @@ class SettingsActivity : AppCompatActivity() {
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
             }
 
-        binding.btnLogout.setOnClickListener {
-            SecureStore.clearAll(this)
-            Toast.makeText(this, R.string.logout_done, Toast.LENGTH_LONG).show()
-            finishAffinity()
+        // --- Position frequency per condition (AdaptiveInterval presets) ---
+        val presetLabels = resources.getStringArray(R.array.interval_preset_labels)
+        fun setupFreqSpinner(spinner: android.widget.Spinner, currentIdx: Int, onPick: (Int) -> Unit) {
+            spinner.adapter = android.widget.ArrayAdapter(
+                this, android.R.layout.simple_spinner_dropdown_item, presetLabels,
+            )
+            spinner.setSelection(currentIdx.coerceIn(presetLabels.indices))
+            spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                private var first = true
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                    if (first) { first = false; return }
+                    onPick(position)
+                }
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            }
         }
-
-        // --- Sealed key for the local webapp (Murena account required, solo mode) ---
-        val account = SecureStore.loadAccount(this)
-        binding.sealedKeySection.visibility =
-            if (account != null) android.view.View.VISIBLE else android.view.View.GONE
-        if (account != null) {
-            binding.btnExportSealedKey.setOnClickListener { promptSealedKeyPassphrase(account) }
-        }
+        val ranges = SecureStore.loadIntervalPresets(this)
+        setupFreqSpinner(binding.spinnerFreqVehicle, ranges.vehicleIdx) { savePresets(it, ranges.walkingIdx, ranges.stoppedIdx) }
+        setupFreqSpinner(binding.spinnerFreqWalking, ranges.walkingIdx) { savePresets(ranges.vehicleIdx, it, ranges.stoppedIdx) }
+        setupFreqSpinner(binding.spinnerFreqStopped, ranges.stoppedIdx) { savePresets(ranges.vehicleIdx, ranges.walkingIdx, it) }
 
         // --- Admin ---
         val session = SecureStore.loadGroupSession(this)
@@ -126,8 +133,6 @@ class SettingsActivity : AppCompatActivity() {
             binding.btnScanKeyPackages.setOnClickListener { scanJoinRequests(session) }
             binding.btnRemoveMember.setOnClickListener { removeMember(session) }
             loadMembers(session)
-        } else {
-            binding.tvStatus.text = getString(R.string.admin_only)
         }
     }
 
@@ -137,6 +142,10 @@ class SettingsActivity : AppCompatActivity() {
             return true
         }
         return super.onOptionsItemSelected(item)
+    }
+
+    private fun savePresets(vehicleIdx: Int, walkingIdx: Int, stoppedIdx: Int) {
+        SecureStore.saveIntervalPresets(this, vehicleIdx, walkingIdx, stoppedIdx)
     }
 
     /** Applies the history depth to the active group session (server-side purge). */
@@ -210,77 +219,6 @@ class SettingsActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) { binding.tvStatus.text = "Error: ${e.message}" }
             } finally {
                 withContext(Dispatchers.Main) { binding.btnScanKeyPackages.isEnabled = true }
-            }
-        }
-    }
-
-    /**
-     * Asks for the passphrase (entered twice) then publishes keystore.sealed in FindMe/solo/.
-     * The passphrase is never stored: it is only used to seal the MLS state locally.
-     */
-    private fun promptSealedKeyPassphrase(account: MurenaClient.AppCredentials) {
-        val layout = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 0)
-        }
-        layout.addView(android.widget.TextView(this).apply {
-            text = getString(R.string.sealed_key_note)
-            textSize = 12f
-        })
-        val et1 = android.widget.EditText(this).apply {
-            hint = getString(R.string.sealed_key_passphrase)
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        val et2 = android.widget.EditText(this).apply {
-            hint = getString(R.string.sealed_key_passphrase_confirm)
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        val cbRemember = android.widget.CheckBox(this).apply {
-            text = getString(R.string.sealed_key_remember)
-            isChecked = SecureStore.loadSealedKeyPassphrase(this@SettingsActivity) != null
-        }
-        layout.addView(et1)
-        layout.addView(et2)
-        layout.addView(cbRemember)
-
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle(R.string.export_sealed_key)
-            .setView(layout)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                val pass = et1.text.toString()
-                val confirm = et2.text.toString()
-                when {
-                    pass.length < 8 -> {
-                        Toast.makeText(this, R.string.sealed_key_too_short, Toast.LENGTH_LONG).show()
-                    }
-                    pass != confirm -> {
-                        Toast.makeText(this, R.string.sealed_key_mismatch, Toast.LENGTH_LONG).show()
-                    }
-                    else -> exportSealedKey(account, pass, cbRemember.isChecked)
-                }
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    /** Seals the solo trace with the passphrase and publishes keystore.sealed on WebDAV. */
-    private fun exportSealedKey(account: MurenaClient.AppCredentials, passphrase: String, remember: Boolean) {
-        SecureStore.saveSealedKeyPassphrase(this, if (remember) passphrase else null)
-        binding.btnExportSealedKey.isEnabled = false
-        uiScope.launch(Dispatchers.IO) {
-            try {
-                val base = dav.findAccountBase(account.server, DavCredentials.Account(account.loginName, account.appPassword))
-                val solo = SoloSync.prepare(this@SettingsActivity, dav, account, base, SecureStore.getOrCreateMemberId(this@SettingsActivity))
-                solo.publishSealedTrace(this@SettingsActivity, passphrase)
-                withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = getString(R.string.sealed_key_done)
-                    Toast.makeText(this@SettingsActivity, R.string.sealed_key_done, Toast.LENGTH_LONG).show()
-                }
-            } catch (e: Exception) {
-                LogFile.log(TAG, "exportSealedKey error: ${e.message}")
-                withContext(Dispatchers.Main) { binding.tvStatus.text = "Error: ${e.message}" }
-            } finally {
-                withContext(Dispatchers.Main) { binding.btnExportSealedKey.isEnabled = true }
             }
         }
     }

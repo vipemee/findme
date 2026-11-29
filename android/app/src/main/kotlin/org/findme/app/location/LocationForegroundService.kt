@@ -112,8 +112,8 @@ class LocationForegroundService : Service() {
         while (coroutineContext.isActive) {
             val session = SecureStore.loadGroupSession(this)
             val account = SecureStore.loadAccount(this)
-            if (session == null && account == null) {
-                LogFile.log(TAG, "neither group nor Murena account — stopping service")
+            if (session == null && account == null && !SecureStore.loadSharingActive(this)) {
+                LogFile.log(TAG, "neither group nor Murena account nor sharing — stopping service")
                 shutdown()
                 return
             }
@@ -122,9 +122,36 @@ class LocationForegroundService : Service() {
                 val loc = LocationProvider.getFreshLocation(this)
                 lastSpeed = if (loc.hasSpeed()) loc.speed else null
                 geojson = LocationProvider.buildGeoJson(loc)
+                // Display policy: if the new fix is less accurate than the previous one and the
+                // previous point is inside the new accuracy circle, the new point still goes to
+                // the history but the previous position stays the displayed current one.
+                val previous = SecureStore.loadOwnLastPosition(this)
+                val current = if (PositionPolicy.keepPrevious(previous, geojson)) previous!! else geojson
+                // LOCAL STORAGE IS ALWAYS WRITTEN (local-first): works with no account at all;
+                // Murena (when present) is only a backup of this local trace.
+                SecureStore.saveOwnLastPosition(this, current)
+                SecureStore.saveOwnTracePoint(this, geojson, SecureStore.loadUserRetentionDays(this))
                 // Revised ADR 15: EVERY position is first recorded in the account's PRIVATE folder
                 // (FindMe/solo/) + the systematic local cache — this is the personal trace,
                 // identical in solo mode and in group mode.
+                // Shared group folder FIRST: the latest position is pushed there at every
+                // cycle (i.e. at the user-defined frequency) so group members see it in
+                // near real time. Only the latest position goes to the shared folder.
+                if (session != null) {
+                    if (sync == null || session.groupId != currentGroupId) {
+                        currentGroupId = session.groupId
+                        sync = GroupSync.forSession(WebDavClient(), engine, session, account)
+                        LogFile.log(TAG, "active session: group ${session.groupId.take(8)}… (${session.role})")
+                    }
+                    sync!!.publishPosition(this, geojson, currentGeojson = current)
+                    val points = sync!!.syncPositions(this)
+                    lastPointsJson = points.toString()
+                    sync!!.purgeRetention()
+                    LogFile.log(TAG, "cycle OK (group ${session.groupId.take(8)}…, ${points.length()} known position(s))")
+                }
+                // Private folder (FindMe/solo/) + systematic local cache: the personal trace.
+                // Local storage is always written (works with no account at all); Murena is
+                // the backup when an account exists.
                 if (account != null) {
                     if (solo == null) {
                         val base = WebDavClient().findAccountBase(account.server, DavCredentials.Account(account.loginName, account.appPassword))
@@ -132,21 +159,8 @@ class LocationForegroundService : Service() {
                     }
                     // Offline: the queue is flushed to the private folder first.
                     PositionOutbox.flush(this) { pending -> solo!!.publishPosition(this, pending) }
-                    solo!!.publishPosition(this, geojson)
+                    solo!!.publishPosition(this, geojson, currentGeojson = current)
                     solo!!.purgeRetention(SecureStore.loadUserRetentionDays(this))
-                }
-                // Shared group folder: ONLY the latest position is published there.
-                if (session != null) {
-                    if (sync == null || session.groupId != currentGroupId) {
-                        currentGroupId = session.groupId
-                        sync = GroupSync.forSession(WebDavClient(), engine, session, account)
-                        LogFile.log(TAG, "active session: group ${session.groupId.take(8)}… (${session.role})")
-                    }
-                    sync!!.publishPosition(this, geojson)
-                    val points = sync!!.syncPositions(this)
-                    lastPointsJson = points.toString()
-                    sync!!.purgeRetention()
-                    LogFile.log(TAG, "cycle OK (group ${session.groupId.take(8)}…, ${points.length()} known position(s))")
                 } else {
                     LogFile.log(TAG, "cycle OK (solo, trace in the private folder)")
                 }
@@ -165,7 +179,7 @@ class LocationForegroundService : Service() {
                     LogFile.log(TAG, "cannot queue: no position available")
                 }
             }
-            delay(AdaptiveInterval.next(detector?.moving ?: true, lastSpeed))
+            delay(AdaptiveInterval.next(detector?.moving ?: true, lastSpeed, SecureStore.loadIntervalPresets(this)))
         }
     }
 

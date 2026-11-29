@@ -57,17 +57,34 @@
         app:backgroundTint="@color/sharing_off_color"
         app:tint="@android:color/white" />
 
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/fabFocus"
+    <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|start"
         android:layout_margin="24dp"
-        android:contentDescription="@string/focus_my_position"
-        android:src="@drawable/ic_focus"
-        app:backgroundTint="@android:color/white"
-        app:tint="@color/ic_launcher_background"
-        app:fabSize="mini" />
+        android:orientation="horizontal">
+
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/fabTrace"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:contentDescription="@string/menu_trace"
+            android:src="@drawable/ic_trace"
+            app:backgroundTint="@android:color/white"
+            app:tint="@color/ic_launcher_background"
+            app:fabSize="mini" />
+
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/fabFocus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/live_position"
+            android:src="@drawable/ic_focus"
+            app:backgroundTint="@android:color/white"
+            app:tint="@color/ic_launcher_background"
+            app:fabSize="mini" />
+    </LinearLayout>
 
     <!-- Trace panel: heatmap + timeline (visible only in "My trace" mode) -->
     <LinearLayout

@@ -33,7 +33,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- Settings screen: Murena auth (Login Flow v2) + group creation/join. -->
+        <!-- Account screen: Murena sign-in (Login Flow v2). -->
+        <activity
+            android:name=".ui.AccountActivity"
+            android:exported="false" />
+        <!-- Group screen: group creation/join. -->
         <activity
             android:name=".ui.HomeActivity"
             android:exported="true"
