@@ -9,10 +9,10 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Journal de diagnostic interne : chaque ligne est aussi écrite dans
- * filesDir/findme.log (lisible sans logcat/adb, ex. MTP ou `adb pull`).
- * Ne jamais y écrire de secret (mot de passe, token) — uniquement des statuts.
- * Repris de ShareMyLoc (LogFile).
+ * Internal diagnostic log: each line is also written to
+ * filesDir/findme.log (readable without logcat/adb, e.g. MTP or `adb pull`).
+ * Never write a secret (password, token) to it — statuses only.
+ * Adapted from ShareMyLoc (LogFile).
  */
 object LogFile {
 
@@ -31,7 +31,7 @@ object LogFile {
         try {
             val f = File(ctx.filesDir, FILE_NAME)
             if (f.length() > 512 * 1024) {
-                f.delete() // borne le fichier de debug
+                f.delete() // cap the debug file
             }
             val line = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()) +
                 " " + tag + ": " + msg + "\n"

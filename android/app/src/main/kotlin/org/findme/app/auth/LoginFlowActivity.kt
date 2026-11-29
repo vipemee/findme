@@ -25,19 +25,19 @@ import org.findme.app.util.LogFile
 import java.net.URL
 
 /**
- * Affiche la page de Login Flow v2 de Murena dans une WebView isolée.
+ * Displays the Murena Login Flow v2 page in an isolated WebView.
  *
- * Pourquoi une WebView plutôt que le navigateur externe : sur murena.io (Nextcloud 33),
- * la page d'authentification dépose un « stateToken » dans la session du navigateur, et la
- * page d'autorisation (/login/v2/grant) le vérifie. Si le navigateur a une session murena.io
- * ancienne, plusieurs onglets de flow, ou précharge l'URL, le stateToken ne correspond plus et
- * Murena renvoie « Access forbidden — state token does not match ». Une WebView avec un jar de
- * cookies neuf (propre à l'app, vidé à la sortie) évite toute collision de session.
+ * Why a WebView instead of the external browser: on murena.io (Nextcloud 33),
+ * the authentication page stores a "stateToken" in the browser session, and the
+ * authorization page (/login/v2/grant) checks it. If the browser has an old murena.io session,
+ * multiple flow tabs, or preloads the URL, the stateToken no longer matches and
+ * Murena returns "Access forbidden — state token does not match". A WebView with a fresh cookie
+ * jar (app-specific, cleared on exit) avoids any session collision.
  *
- * Confidentialité : la session Murena reste confinée à cette WebView (cookies de l'app uniquement,
- * aucun cookie tiers, navigation restreinte au HTTPS, cookies supprimés en sortie).
+ * Privacy: the Murena session stays confined to this WebView (app cookies only,
+ * no third-party cookies, navigation restricted to HTTPS, cookies deleted on exit).
  *
- * Repris de ShareMyLoc (LoginFlowActivity), porté en Kotlin.
+ * Adapted from ShareMyLoc (LoginFlowActivity), ported to Kotlin.
  */
 class LoginFlowActivity : AppCompatActivity() {
 
@@ -47,7 +47,7 @@ class LoginFlowActivity : AppCompatActivity() {
         const val EXTRA_POLL_ENDPOINT = "poll_endpoint"
         const val EXTRA_POLL_TOKEN = "poll_token"
 
-        /** Mode création de compte : la WebView charge d'abord la page /signup/ du serveur. */
+        /** Sign-up mode: the WebView first loads the server's /signup/ page. */
         const val EXTRA_SIGNUP_MODE = "signup_mode"
 
         private const val TAG = "LoginFlowActivity"
@@ -88,9 +88,9 @@ class LoginFlowActivity : AppCompatActivity() {
 
         val title = TextView(this).apply {
             text = if (signupMode) {
-                "Créez votre compte sur $server, puis revenez ici"
+                "Create your account on $server, then come back here"
             } else {
-                "Validez la connexion sur $server"
+                "Approve the sign-in on $server"
             }
             textSize = 16f
             setPadding(0, 0, 0, pad / 2)
@@ -99,7 +99,7 @@ class LoginFlowActivity : AppCompatActivity() {
 
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val btnCancel = Button(this).apply {
-            text = "Annuler"
+            text = "Cancel"
             setOnClickListener {
                 cancelled = true
                 setResult(RESULT_CANCELED)
@@ -109,22 +109,22 @@ class LoginFlowActivity : AppCompatActivity() {
         buttons.addView(btnCancel)
         if (signupMode) {
             val btnContinue = Button(this).apply {
-                text = "Compte créé → connexion"
+                text = "Account created → sign in"
                 setOnClickListener { startLoginFlowFromSignup() }
             }
             buttons.addView(btnContinue)
         }
         if (!signupMode) {
             val btnExternal = Button(this).apply {
-                text = "Ouvrir dans le navigateur"
+                text = "Open in browser"
                 setOnClickListener {
                     try {
                         val i = Intent(Intent.ACTION_VIEW, Uri.parse(loginUrl))
                         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         startActivity(i)
-                        tvStatus.text = "Si le navigateur affiche « state token does not match », revenez ici et utilisez la WebView (session neuve)."
+                        tvStatus.text = "If the browser shows «state token does not match», come back here and use the WebView (fresh session)."
                     } catch (e: ActivityNotFoundException) {
-                        Toast.makeText(this@LoginFlowActivity, "Aucun navigateur disponible", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@LoginFlowActivity, "No browser available", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -134,11 +134,11 @@ class LoginFlowActivity : AppCompatActivity() {
 
         val wv = WebView(this)
         val s = wv.settings
-        s.javaScriptEnabled = true // la page de login Murena est une app Vue
+        s.javaScriptEnabled = true // the Murena login page is a Vue app
         s.domStorageEnabled = true
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
-        cm.setAcceptThirdPartyCookies(wv, false) // aucun cookie tiers
+        cm.setAcceptThirdPartyCookies(wv, false) // no third-party cookies
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()
@@ -150,17 +150,17 @@ class LoginFlowActivity : AppCompatActivity() {
                 val https = u != null && "https".equals(u.protocol, ignoreCase = true)
                 val host = u?.host
                 if (https) {
-                    // Toute navigation HTTPS est autorisée (le flux Murena peut passer par
-                    // d'autres hôtes du groupe, ex. portail de compte) ; on journalise tout.
+                    // Any HTTPS navigation is allowed (the Murena flow may go through
+                    // other hosts of the group, e.g. account portal); everything is logged.
                     val interne = host != null && host.equals(serverHost, ignoreCase = true)
-                    LogFile.log(TAG, "navigation " + (if (interne) "interne" else "externe https") + ": " + url)
+                    LogFile.log(TAG, "navigation " + (if (interne) "internal" else "external https") + ": " + url)
                     return false // on laisse la WebView charger
                 }
                 if (url == "about:blank") {
                     return false
                 }
-                LogFile.log(TAG, "navigation BLOQUÉE (schéma non https): $url")
-                Toast.makeText(this@LoginFlowActivity, "Navigation non HTTPS bloquée", Toast.LENGTH_SHORT).show()
+                LogFile.log(TAG, "BLOCKED navigation (non-https scheme): $url")
+                Toast.makeText(this@LoginFlowActivity, "Non-HTTPS navigation blocked", Toast.LENGTH_SHORT).show()
                 return true
             }
         }
@@ -169,9 +169,9 @@ class LoginFlowActivity : AppCompatActivity() {
 
         tvStatus = TextView(this).apply {
             text = if (signupMode) {
-                "Créez votre compte (offre Murena Workspace), puis cliquez sur « Compte créé → connexion »."
+                "Create your account (Murena Workspace offer), then click «Account created → sign in»."
             } else {
-                "Connectez-vous à votre compte Murena, puis approuvez l'accès…"
+                "Sign in to your Murena account, then approve access…"
             }
             setPadding(0, pad / 2, 0, 0)
         }
@@ -183,23 +183,23 @@ class LoginFlowActivity : AppCompatActivity() {
         if (!signupMode) startPolling()
     }
 
-    /** Mode création de compte : lance le Login Flow v2 après la création du compte. */
+    /** Sign-up mode: starts Login Flow v2 after account creation. */
     private fun startLoginFlowFromSignup() {
-        tvStatus.text = "Préparation de la connexion sécurisée…"
+        tvStatus.text = "Preparing secure sign-in…"
         scope.launch {
             try {
                 val init = MurenaClient.startLoginFlow(MurenaClient.normalizeServerUrl(serverUrl))
                 pollEndpoint = init.pollEndpoint
                 pollToken = init.pollToken
                 withContext(Dispatchers.Main) {
-                    tvStatus.text = "Connectez-vous à votre compte Murena, puis approuvez l'accès…"
+                    tvStatus.text = "Sign in to your Murena account, then approve access…"
                     webView?.loadUrl(init.loginUrl)
                     startPolling()
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "signup -> login flow erreur: ${e.message}")
+                LogFile.log(TAG, "signup -> login flow error: ${e.message}")
                 withContext(Dispatchers.Main) {
-                    tvStatus.text = "Erreur : ${e.message}"
+                    tvStatus.text = "Error: ${e.message}"
                 }
             }
         }
@@ -216,24 +216,26 @@ class LoginFlowActivity : AppCompatActivity() {
                 if (cancelled) break
                 try {
                     creds = MurenaClient.pollLoginFlow(endpoint, token)
-                    LogFile.log(TAG, "poll -> 200, identifiants reçus")
+                    LogFile.log(TAG, "poll -> 200, credentials received")
                     break
                 } catch (e: MurenaClient.LoginPendingException) {
-                    // 404 : pas encore validé, on continue.
+                    // 404: not approved yet, keep polling.
                 } catch (e: Exception) {
-                    LogFile.log(TAG, "poll -> erreur: ${e.message}")
+                    LogFile.log(TAG, "poll -> error: ${e.message}")
                 }
             }
             val result = creds
             if (result != null) {
                 SecureStore.saveAccount(this@LoginFlowActivity, result)
-                LogFile.log(TAG, "mot de passe d'application reçu pour ${result.loginName}")
+                LogFile.log(TAG, "app password received for ${result.loginName}")
                 withContext(Dispatchers.Main) {
                     Toast.makeText(
                         this@LoginFlowActivity,
-                        "Connexion autorisée pour « ${result.loginName} »",
+                        "Sign-in authorized for «${result.loginName}»",
                         Toast.LENGTH_LONG,
                     ).show()
+                    // ADR 16: offer once to seal the trace for the PC webapp.
+                    org.findme.app.ui.SealedKeyPrompt.maybePrompt(this@LoginFlowActivity, scope)
                     setResult(RESULT_OK)
                     finish()
                 }
@@ -241,12 +243,12 @@ class LoginFlowActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(
                         this@LoginFlowActivity,
-                        "Aucune validation reçue après 3 minutes. " +
-                            "Si Murena affiche « Access forbidden — state token does not match », " +
-                            "annulez et relancez : la WebView repart d'une session neuve.",
+                        "No approval received within 3 minutes. " +
+                            "If Murena shows «Access forbidden — state token does not match», " +
+                            "cancel and restart: the WebView starts from a fresh session.",
                         Toast.LENGTH_LONG,
                     ).show()
-                    tvStatus.text = "Échec ou abandon de la validation. Annulez et relancez la connexion."
+                    tvStatus.text = "Validation failed or aborted. Cancel and restart the sign-in."
                     setResult(RESULT_CANCELED)
                     finish()
                 }
@@ -257,7 +259,7 @@ class LoginFlowActivity : AppCompatActivity() {
     override fun onDestroy() {
         cancelled = true
         scope.cancel()
-        // Confidentialité : on ne laisse aucune session Murena dans la WebView de l'app.
+        // Privacy: no Murena session is left in the app's WebView.
         webView?.apply {
             stopLoading()
             loadUrl("about:blank")

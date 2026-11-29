@@ -28,7 +28,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:hint="URL du serveur (ex. https://murena.io)"
+            android:hint="Server URL (e.g. https://murena.io)"
             android:inputType="textUri"
             android:autofillHints="url" />
 
@@ -37,7 +37,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Se connecter à Murena" />
+            android:text="Sign in to Murena" />
 
         <Button
             android:id="@+id/btnSignup"

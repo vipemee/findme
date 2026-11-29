@@ -21,12 +21,12 @@ import org.findme.app.webdav.WebDavClient
 import java.util.concurrent.TimeUnit
 
 /**
- * Synchro périodique en arrière-plan (ADR 14 adapté : pas de push en MVP) via AlarmManager
- * (framework — aucune dépendance androidx.work) : setAndAllowWhileIdle, période 15 min
- * (plafond de Doze), contrainte réseau vérifiée au réveil. Le récepteur télécharge les positions
- * MLS modifiées (ETags), applique les messages relayés dans mls/ et purge l'historique coopératif.
- * Il n'envoie PAS la position (le service foreground s'en charge) : un réveil 15 min ne
- * déclenche aucune lecture GPS.
+ * Periodic background sync (ADR 14 adapted: no push in MVP) via AlarmManager
+ * (framework — no androidx.work dependency): setAndAllowWhileIdle, 15 min period
+ * (Doze ceiling), network constraint checked on wake-up. The receiver downloads the modified
+ * MLS positions (ETags), applies the messages relayed in mls/ and purges the cooperative history.
+ * It does NOT send the position (the foreground service handles that): a 15-min wake-up triggers
+ * no GPS read.
  */
 class SyncReceiver : BroadcastReceiver() {
 
@@ -38,15 +38,15 @@ class SyncReceiver : BroadcastReceiver() {
             val engine = try {
                 MlsEngines.get()
             } catch (e: Exception) {
-                // Moteur MLS pas encore branché : on logue et on laisse le prochain cycle retenter.
-                LogFile.log(TAG, "SyncReceiver: moteur MLS indisponible (${e.message})")
+                // MLS engine not plugged in yet: log it and let the next cycle retry.
+                LogFile.log(TAG, "SyncReceiver: MLS engine unavailable (${e.message})")
                 SyncScheduler.enqueue(appContext)
                 return@launch
             }
             val session = SecureStore.loadGroupSession(appContext)
             if (session == null) {
-                // Pas encore membre du groupe : une demande d'adhésion peut avoir été validée
-                // par l'admin entre-temps — on tente de traiter le Welcome relayé dans mls/.
+                // Not a group member yet: a join request may have been approved
+                // by the admin in the meantime — try to process the Welcome relayed in mls/.
                 try {
                     val pending = SecureStore.loadPendingJoin(appContext)
                     val invite = pending?.let { InviteLink.parse(it.inviteLink) }
@@ -58,14 +58,14 @@ class SyncReceiver : BroadcastReceiver() {
                             SecureStore.saveGroupSession(appContext, joined)
                             SecureStore.saveMlsState(appContext, engine.exportState())
                             SecureStore.clearPendingJoin(appContext)
-                            LogFile.log(TAG, "adhésion validée en arrière-plan, groupe ${joined.groupId} rejoint")
+                            LogFile.log(TAG, "join approved in the background, group ${joined.groupId} joined")
                         }
                     }
                 } catch (e: Exception) {
-                    LogFile.log(TAG, "SyncReceiver jointure en attente erreur: ${e.message}")
+                    LogFile.log(TAG, "SyncReceiver pending join error: ${e.message}")
                 }
-                // Toujours pas de groupe : si un compte Murena est configuré, on fait la purge
-                // coopérative de la trace solo (le réveil 15 min ne déclenche aucune lecture GPS).
+                // Still no group: if a Murena account is configured, do the cooperative purge
+                // of the solo trace (the 15-min wake-up triggers no GPS read).
                 if (SecureStore.loadGroupSession(appContext) == null) {
                     try {
                         val account = SecureStore.loadAccount(appContext)
@@ -80,9 +80,12 @@ class SyncReceiver : BroadcastReceiver() {
                             )
                             PositionOutbox.flush(appContext) { pending -> solo.publishPosition(appContext, pending) }
                             solo.purgeRetention(SecureStore.loadUserRetentionDays(appContext))
+                            // Daemon mode: if sharing is active, the 15-min wake-up also
+                            // grabs a GPS position and publishes it (the app doesn't need to be open).
+                            publishCurrentIfSharing(appContext, solo, null)
                         }
                     } catch (e: Exception) {
-                        LogFile.log(TAG, "SyncReceiver solo erreur: ${e.message}")
+                        LogFile.log(TAG, "SyncReceiver solo error: ${e.message}")
                     }
                 }
                 SyncScheduler.enqueue(appContext)
@@ -90,18 +93,67 @@ class SyncReceiver : BroadcastReceiver() {
             }
             try {
                 val sync = GroupSync.forSession(WebDavClient(), engine, session, SecureStore.loadAccount(appContext))
-                // File d'attente hors-ligne : réexpédie les positions en attente dès que le
-                // réseau est de retour, même si l'app est fermée.
+                // Offline queue: re-send pending positions as soon as the
+                // network is back, even if the app is closed.
                 PositionOutbox.flush(appContext) { pending -> sync.publishPosition(appContext, pending) }
+                // Daemon mode: same, the current position is published even with the app closed.
+                val account = SecureStore.loadAccount(appContext)
+                if (account != null) {
+                    try {
+                        val base = WebDavClient().findAccountBase(
+                            account.server,
+                            DavCredentials.Account(account.loginName, account.appPassword),
+                        )
+                        val solo = SoloSync.prepare(appContext, WebDavClient(), account, base, SecureStore.getOrCreateMemberId(appContext))
+                        publishCurrentIfSharing(appContext, solo, sync)
+                    } catch (e: Exception) {
+                        LogFile.log(TAG, "SyncReceiver daemon solo error: ${e.message}")
+                    }
+                } else {
+                    publishCurrentIfSharing(appContext, null, sync)
+                }
                 val points = sync.syncPositions(appContext)
                 sync.purgeRetention()
                 LogFile.log(TAG, "SyncReceiver OK (${points.length()} position(s))")
             } catch (e: Exception) {
-                LogFile.log(TAG, "SyncReceiver erreur: ${e.message}")
+                LogFile.log(TAG, "SyncReceiver error: ${e.message}")
             }
         }
-        // setAndAllowWhileIdle est une alarme one-shot : on reprogramme le prochain réveil.
+        // setAndAllowWhileIdle is a one-shot alarm: reschedule the next wake-up.
         SyncScheduler.enqueue(context.applicationContext)
+    }
+
+    /**
+     * Daemon mode: if location sharing is active, grabs a fresh position and
+     * publishes it in the account's private folder ([solo], always) and in the shared folder of the
+     * group ([group], latest position only). Called on the 15-min alarm wake-up:
+     * the app keeps recording even when closed (the foreground service remains the main
+     * mechanism while the app is open).
+     */
+    private fun publishCurrentIfSharing(
+        context: android.content.Context,
+        solo: SoloSync?,
+        group: GroupSync?,
+    ) {
+        if (!SecureStore.loadSharingActive(context)) return
+        try {
+            val loc = org.findme.app.location.LocationProvider.getFreshLocation(context, timeoutS = 10)
+            val geojson = org.findme.app.location.LocationProvider.buildGeoJson(loc)
+            try {
+                solo?.publishPosition(context, geojson)
+            } catch (e: Exception) {
+                PositionOutbox.enqueue(context, geojson)
+                LogFile.log(TAG, "daemon solo queued: ${e.message}")
+            }
+            try {
+                group?.publishPosition(context, geojson)
+            } catch (e: Exception) {
+                LogFile.log(TAG, "daemon group failed: ${e.message}")
+            }
+            LogFile.log(TAG, "daemon: position published (app closed)")
+        } catch (e: Exception) {
+            LogFile.log(TAG, "daemon: no position available: ${e.message}")
+        }
     }
 
     companion object {
@@ -110,12 +162,21 @@ class SyncReceiver : BroadcastReceiver() {
     }
 }
 
-/** Programme (ou reprogramme) l'alarme périodique de synchro : 15 min, tolérante au Doze. */
+/** Schedules (or reschedules) the periodic sync alarm, Doze-tolerant. */
 object SyncScheduler {
 
     private const val REQUEST_CODE = 4242
 
+    /** Sharing active: wake every 5 min max (the daemon publishes a position each time). */
+    private const val INTERVAL_SHARING_MS = 5 * 60_000L
+
     fun enqueue(context: Context) {
+        // Sharing off: no background wakeup at all — the user opens the app to see positions,
+        // and recording/sync only happens while the app runs.
+        if (!SecureStore.loadSharingActive(context)) {
+            cancel(context)
+            return
+        }
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(context, SyncReceiver::class.java).setAction(SyncReceiver.ACTION_SYNC)
         val pending = PendingIntent.getBroadcast(
@@ -125,11 +186,11 @@ object SyncScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or
                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0),
         )
-        val interval = TimeUnit.MINUTES.toMillis(15)
+        val interval = INTERVAL_SHARING_MS
         val firstTrigger = System.currentTimeMillis() + interval
         alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, firstTrigger, pending)
-        // setAndAllowWhileIdle n'est pas une alarme répétitive : on reschedule dans le receiver.
-        LogFile.log("SyncScheduler", "alarme de synchro programmée (15 min, setAndAllowWhileIdle)")
+        // setAndAllowWhileIdle is not a repeating alarm: rescheduled in the receiver.
+        LogFile.log("SyncScheduler", "sync alarm scheduled (${interval / 60_000} min, setAndAllowWhileIdle)")
     }
 
     fun cancel(context: Context) {

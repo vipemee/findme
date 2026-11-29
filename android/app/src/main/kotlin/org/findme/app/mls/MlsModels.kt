@@ -14,15 +14,15 @@ data class MemberInfo(
 )
 
 /**
- * Contenu de config.bin (chiffré MLS avant écriture WebDAV) : configuration du groupe.
- * Rétention par groupe, défaut 30 jours (ADR 9, purge coopérative côté clients en MVP).
+ * Content of config.bin (MLS-encrypted before WebDAV write): group configuration.
+ * Per-group retention, default 30 days (ADR 9, cooperative client-side purge in MVP).
  */
 data class GroupConfig(
     val version: Int = 1,
     val groupId: String,
     val name: String,
-    val retentionDays: Int, // 0 = illimité
-    val createdBy: String,  // memberId de l'admin (créateur)
+    val retentionDays: Int, // 0 = unlimited
+    val createdBy: String,  // memberId of the admin (creator)
     val createdAt: String,  // ISO-8601 UTC
     val members: List<MemberInfo> = emptyList(),
 ) {
@@ -81,10 +81,10 @@ data class GroupConfig(
 
 enum class GroupRole { ADMIN, MEMBER }
 
-/** Comment l'app atteint le dossier WebDAV du groupe. */
+/** How the app reaches the group's WebDAV folder. */
 enum class DavMode { ACCOUNT, PUBLIC_LINK }
 
-/** Session de groupe active, persistée chiffrée via SecureStore. */
+/** Active group session, persisted encrypted via SecureStore. */
 data class GroupSession(
     val server: String,
     val groupId: String,
@@ -92,17 +92,17 @@ data class GroupSession(
     val memberId: String,
     val role: GroupRole,
     val davMode: DavMode,
-    val webdavBase: String,     // base WebDAV résolue (compte ou lien public), ex. .../FindMe/<groupId>/
-    val publicToken: String?,   // renseigné par le créateur (admin) et les membres (lien public)
+    val webdavBase: String,     // resolved WebDAV base (account or public link), e.g. .../FindMe/<groupId>/
+    val publicToken: String?,   // set by the creator (admin) and the members (public link)
     val publicPassword: String?,
     val retentionDays: Int,
     val inviteLink: String,
 )
 
 /**
- * Lien d'invitation findme://join#server=...&token=...&group=...(&pw=...) — affiché en QR/texte
- * par le créateur. **La clé de groupe n'y figure JAMAIS** : l'adhésion MLS se fait par
- * KeyPackage/Welcome relayés chiffrés dans le dossier (docs/BACKEND-WEBDAV.md §3).
+ * Invite link findme://join#server=...&token=...&group=...(&pw=...) — shown as QR/text
+ * by the creator. **The group key is NEVER in it**: MLS membership happens via
+ * KeyPackage/Welcome relayed encrypted in the folder (docs/BACKEND-WEBDAV.md §3).
  */
 object InviteLink {
 
@@ -127,7 +127,7 @@ object InviteLink {
         val password: String?,
     )
 
-    /** Parse un lien findme://join#... Renvoie null si le lien est invalide. */
+    /** Parses a findme://join#... link. Returns null if the link is invalid. */
     fun parse(link: String): Invite? {
         return try {
             if (!link.startsWith("$SCHEME://$HOST#")) return null

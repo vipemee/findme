@@ -1,7 +1,7 @@
 /**
- * FindMe Viewer — logique d'interface.
- * Scanne l'API du serveur local, déchiffre (si déverrouillé) les blobs MLS
- * de pos/ et hist/, et affiche la trace + la position courante sur une carte OSM.
+ * FindMe Viewer — UI logic.
+ * Scans the local server API, decrypts (if unlocked) the MLS blobs
+ * in pos/ and hist/, and displays the trace + current position on an OSM map.
  */
 import { unsealKeystore, traceFeatures } from './decrypt.js';
 
@@ -12,12 +12,20 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
 }).addTo(map);
 
+// When the user pans/zooms the map they take over: no more auto-recentering.
+map.on('dragstart zoomstart', () => { followPosition = false; updateFollowBtn(); });
+function updateFollowBtn() {
+  const b = $('followBtn');
+  if (b) b.classList.toggle('on', followPosition);
+}
+
 let traceLayer = null;   // polyline + marqueurs
-let sealedTrace = null;  // features GeoJSON déchiffrées depuis keystore.sealed
-let passphrase = null;   // phrase saisie (gardée en mémoire uniquement)
-let sealedMtime = null;  // mtime du keystore.sealed déjà déchiffré
+let sealedTrace = null;  // GeoJSON features decrypted from keystore.sealed
+let passphrase = null;   // entered passphrase (kept in memory only)
+let sealedMtime = null;  // mtime of the already-decrypted keystore.sealed
+let followPosition = true; // auto-recenter on the latest position (disabled if the user moves the map)
 let scanData = null;
-let activeStore = null;  // chemin du dossier sélectionné (solo/… ou <groupId>/…)
+let activeStore = null;  // path of the selected folder (solo/… or <groupId>/…)
 
 /* ---------- scan ---------- */
 
@@ -26,8 +34,8 @@ async function refreshScan() {
   scanData = await r.json();
   $('rootPath').textContent = scanData.root;
   renderTree(scanData.tree);
-  // Re-déchiffre automatiquement la trace scellée si keystore.sealed a changé
-  // (l'app Android la re-scelle à chaque position publiée).
+  // Automatically re-decrypts the sealed trace if keystore.sealed changed
+  // (the Android app re-seals it at each published position).
   if (passphrase) {
     const sealed = findFile(scanData.tree, 'keystore.sealed');
     if (sealed && sealed.mtime !== sealedMtime) {
@@ -35,8 +43,8 @@ async function refreshScan() {
         sealedTrace = traceFeatures(await unsealKeystore(await fetchFile(sealed.path), passphrase));
         sealedMtime = sealed.mtime;
         drawFeatures(sealedTrace);
-        setStatus(`Déverrouillé ✔ — ${sealedTrace.length} point(s) (trace mise à jour ${fmtTs(sealedMtime)})`, 'ok');
-      } catch (e) { setStatus('Échec du déverrouillage : ' + e.message, 'err'); }
+        setStatus(`Unlocked ✔ — ${sealedTrace.length} point(s) (trace updated ${fmtTs(sealedMtime)})`, 'ok');
+      } catch (e) { setStatus('Unlock failed: ' + e.message, 'err'); }
     }
   }
   if (activeStore) await showStore(activeStore);
@@ -56,9 +64,9 @@ function treeNode(node, depth) {
   if (node.type === 'dir') {
     label.textContent = '📁 ' + node.name;
     li.className = 'dir';
-    // Un "store" = dossier contenant pos.bin ou un sous-dossier pos/ + hist/
+    // A "store" = folder containing pos.bin or a pos/ subfolder + hist/
     if (depth === 1) {
-      label.title = 'Cliquer pour afficher ce dossier sur la carte';
+      label.title = 'Click to show this folder on the map';
       label.onclick = () => selectStore(node.path);
     }
   } else {
@@ -66,9 +74,9 @@ function treeNode(node, depth) {
     label.textContent = '📄 ' + node.name;
     const meta = document.createElement('span');
     meta.className = 'meta';
-    meta.textContent = ` ${(node.size / 1024).toFixed(1)} Ko · ${fmtTs(node.mtime)}`;
+    meta.textContent = ` ${(node.size / 1024).toFixed(1)} KB · ${fmtTs(node.mtime)}`;
     label.appendChild(meta);
-    if (node.name === 'keystore.sealed') label.insertAdjacentHTML('beforeend', '<span class="badge sealed">scellée</span>');
+    if (node.name === 'keystore.sealed') label.insertAdjacentHTML('beforeend', '<span class="badge sealed">sealed</span>');
     else if (/\.bin$/.test(node.name)) label.insertAdjacentHTML('beforeend', '<span class="badge enc">MLS</span>');
     if (typeof node.points === 'number') label.insertAdjacentHTML('beforeend', `<span class="badge">${node.points} pts</span>`);
   }
@@ -86,7 +94,7 @@ function selectStore(p) {
   showStore(p);
 }
 
-/* ---------- collecte + déchiffrement ---------- */
+/* ---------- collect + decrypt ---------- */
 
 async function fetchFile(p) {
   const r = await fetch('/api/file?path=' + encodeURIComponent(p));
@@ -105,11 +113,11 @@ async function showStore(storePath) {
   const storeNode = findNode(scanData.tree, storePath);
   if (!storeNode) return;
   if (!sealedTrace) {
-    setStatus('Dossier ' + storePath + ' : blobs chiffrés MLS — déverrouillez avec votre phrase de passe pour lire la trace.', 'err');
+    setStatus('Folder ' + storePath + ': MLS-encrypted blobs — sign in with your Murena password to read the trace.', 'err');
     return;
   }
   drawFeatures(sealedTrace);
-  setStatus(`${sealedTrace.length} point(s) de la trace scellée — dossier ${storePath}`, 'ok');
+  setStatus(`${sealedTrace.length} point(s) from the sealed trace — folder ${storePath}`, 'ok');
 }
 
 function findNode(node, p) {
@@ -121,13 +129,93 @@ function findNode(node, p) {
   return null;
 }
 
-/* ---------- carte ---------- */
+/* ---------- map ---------- */
 
 function clearTrace() {
+  stopReplay();
   if (traceLayer) { map.removeLayer(traceLayer); traceLayer = null; }
 }
 
-/** Formate un timestamp ISO-8601 UTC en heure locale du navigateur (gère UTC+1/+2). */
+/* ---------- trace replay ---------- */
+
+let replay = null; // { pts:[{lat,lon,t}], marker, raf, playing, idx, playStartWall, playStartTrace }
+
+function stopReplay() {
+  if (replay?.raf) cancelAnimationFrame(replay.raf);
+  if (replay?.marker) { map.removeLayer(replay.marker); }
+  replay = null;
+  const pb = $('playBtn');
+  if (pb) pb.textContent = '▶';
+}
+
+function startReplay(pts) {
+  stopReplay();
+  if (!pts.length) return;
+  $('replayBar').hidden = false;
+  const seek = $('seek');
+  seek.max = String(pts.length - 1);
+  seek.value = '0';
+  const marker = L.circleMarker([pts[0].lat, pts[0].lon], { radius: 8, color: '#ef4444', fillColor: '#ef4444', fillOpacity: 1 });
+  marker.addTo(map);
+  replay = { pts, marker, raf: null, playing: false, pos: 0 };
+  updateReplayLabel();
+  $('playBtn').onclick = togglePlay;
+  seek.oninput = () => { if (replay) { replay.pos = parseFloat(seek.value); updateReplayLabel(); drawReplayMarker(); } };
+  $('speed').onchange = () => {};
+}
+
+function togglePlay() {
+  if (!replay) return;
+  replay.playing = !replay.playing;
+  $('playBtn').textContent = replay.playing ? '⏸' : '▶';
+  if (replay.playing) {
+    if (replay.pos >= replay.pts.length - 1) replay.pos = 0; // boucle : on recommence
+    replay.wallStart = performance.now();
+    replay.traceStart = replay.pts[Math.floor(replay.pos)].t;
+    const step = () => {
+      if (!replay || !replay.playing) return;
+      const speed = parseFloat($('speed').value);
+      const t = replay.traceStart + (performance.now() - replay.wallStart) * speed;
+      const pts = replay.pts;
+      let i = 0;
+      while (i < pts.length - 1 && pts[i + 1].t < t) i++;
+      if (i >= pts.length - 1) { // end of the trace: pause on the last point
+        replay.pos = pts.length - 1;
+        replay.playing = false;
+        $('playBtn').textContent = '▶';
+        updateReplayLabel(); drawReplayMarker();
+        return;
+      }
+      const a = pts[i], b = pts[i + 1];
+      const f = b.t > a.t ? Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t))) : 0;
+      replay.pos = i + f;
+      $('seek').value = String(Math.floor(replay.pos));
+      updateReplayLabel(); drawReplayMarker();
+      replay.raf = requestAnimationFrame(step);
+    };
+    replay.raf = requestAnimationFrame(step);
+  }
+}
+
+function drawReplayMarker() {
+  if (!replay) return;
+  const pts = replay.pts;
+  const i = Math.min(pts.length - 1, Math.floor(replay.pos));
+  const j = Math.min(pts.length - 1, i + 1);
+  const f = replay.pos - i;
+  const lat = pts[i].lat + (pts[j].lat - pts[i].lat) * f;
+  const lon = pts[i].lon + (pts[j].lon - pts[i].lon) * f;
+  replay.marker.setLatLng([lat, lon]);
+}
+
+function updateReplayLabel() {
+  if (!replay) return;
+  const pts = replay.pts;
+  const i = Math.min(pts.length - 1, Math.floor(replay.pos));
+  $('replayTime').textContent = pts[i].ts ? fmtTs(pts[i].ts) : '';
+}
+
+/** Formats an ISO-8601 UTC timestamp in the browser's local time (handles UTC+1/+2). */
 function fmtTs(ts) {
   const d = new Date(ts);
   if (isNaN(d)) return ts;
@@ -137,11 +225,19 @@ function fmtTs(ts) {
 
 function drawFeatures(features) {
   clearTrace();
+  // Raw GeoJSON text view (pretty-printed)
+  const sec = $('geojsonSection');
+  if (sec) {
+    sec.hidden = false;
+    $('geojsonRaw').textContent = JSON.stringify(
+      features.length === 1 ? features[0] : { type: 'FeatureCollection', features }, null, 2);
+  }
   const pts = features
     .filter((f) => f.geometry && f.geometry.type === 'Point' && Array.isArray(f.geometry.coordinates))
-    .map((f) => ({ f, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], ts: f.properties?.timestamp || '' }))
+    .map((f) => ({ f, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], ts: f.properties?.timestamp || '', t: Date.parse(f.properties?.timestamp || '') || 0 }))
     .sort((a, b) => a.ts.localeCompare(b.ts));
   if (!pts.length) return;
+  startReplay(pts);
 
   traceLayer = L.layerGroup();
   const latlngs = pts.map((p) => [p.lat, p.lon]);
@@ -154,30 +250,37 @@ function drawFeatures(features) {
   const last = pts[pts.length - 1];
   const acc = last.f.properties?.accuracy_m;
   const marker = L.marker([last.lat, last.lon]).addTo(traceLayer);
-  marker.bindPopup(`<b>Position courante</b><br>${fmtTs(last.ts)}` + (acc ? `<br>précision ±${Math.round(acc)} m` : ''));
+  marker.bindPopup(`<b>Current position</b><br>${fmtTs(last.ts)}` + (acc ? `<br>accuracy ±${Math.round(acc)} m` : ''));
   if (acc) L.circle([last.lat, last.lon], { radius: acc, color: '#3b82f6', opacity: 0.3, fillOpacity: 0.05 }).addTo(traceLayer);
   traceLayer.addTo(map);
-  map.fitBounds(L.polyline(latlngs).getBounds().pad(0.2));
+  if (followPosition) {
+    // Recenter on the current position at each new display, without changing the zoom
+    // if the user is already zoomed in enough.
+    const zoom = Math.max(map.getZoom(), 14);
+    map.setView([last.lat, last.lon], zoom);
+  } else {
+    map.fitBounds(L.polyline(latlngs).getBounds().pad(0.2));
+  }
 }
 
-/* ---------- déverrouillage ---------- */
+/* ---------- unlock ---------- */
 
 async function unlock() {
   const pass = $('passphrase').value;
   if (!pass) return;
   $('unlockBtn').disabled = true;
   try {
-    // cherche keystore.sealed dans tout l'arbre (solo d'abord)
+    // look for keystore.sealed in the whole tree (solo first)
     const sealed = findFile(scanData.tree, 'keystore.sealed');
-    if (!sealed) throw new Error('keystore.sealed introuvable dans ' + scanData.root + ' — exportez-le depuis l\'app Android (Paramètres)');
+    if (!sealed) throw new Error('keystore.sealed not found in ' + scanData.root + ' — export it from the Android app (Settings)');
     const bytes = await fetchFile(sealed.path);
     sealedTrace = traceFeatures(await unsealKeystore(bytes, pass));
-    passphrase = pass;   // en mémoire seulement : permet la mise à jour auto
+    passphrase = pass;   // in memory only: enables auto-update
     sealedMtime = sealed.mtime;
-    setStatus(`Déverrouillé ✔ — ${sealedTrace.length} point(s) dans la trace scellée (${sealed.path})`, 'ok');
+    setStatus(`Unlocked ✔ — ${sealedTrace.length} point(s) in the sealed trace (${sealed.path})`, 'ok');
     drawFeatures(sealedTrace);
   } catch (e) {
-    setStatus('Échec du déverrouillage : ' + e.message, 'err');
+    setStatus('Unlock failed: ' + e.message, 'err');
   } finally {
     $('unlockBtn').disabled = false;
   }
@@ -192,17 +295,17 @@ function findFile(node, name) {
   return null;
 }
 
-/* ---------- import GeoJSON en clair ---------- */
+/* ---------- import plaintext GeoJSON ---------- */
 
 async function importGeojson(file) {
   const text = await file.text();
   const j = JSON.parse(text);
   const features = j.type === 'FeatureCollection' ? j.features : j.type === 'Feature' ? [j] : [];
   drawFeatures(features);
-  setStatus(`${features.length} point(s) importé(s) depuis ${file.name}`, 'ok');
+  setStatus(`${features.length} point(s) imported from ${file.name}`, 'ok');
 }
 
-/* ---------- divers ---------- */
+/* ---------- misc ---------- */
 
 function setStatus(msg, cls) {
   const s = $('unlockStatus');
@@ -213,6 +316,7 @@ function setStatus(msg, cls) {
 $('unlockBtn').onclick = unlock;
 $('refreshBtn').onclick = refreshScan;
 $('geojsonFile').onchange = (e) => e.target.files[0] && importGeojson(e.target.files[0]);
+$('followBtn').onclick = () => { followPosition = true; updateFollowBtn(); if (sealedTrace) drawFeatures(sealedTrace); };
 
 refreshScan();
 setInterval(refreshScan, 30000);

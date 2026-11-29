@@ -8,50 +8,50 @@ import org.findme.app.sync.SyncScheduler
 import org.findme.app.util.LogFile
 
 /**
- * Point d'entrée de l'application FindMe.
+ * FindMe app entry point.
  *
- * Principes : aucun service Google (pas de Play Services, pas de FCM), chiffrement de bout en
- * bout (MLS, RFC 9420) — le serveur ne peut lire aucune position — stockage des secrets chiffré
- * via l'Android Keystore (EncryptedSharedPreferences, repris de ShareMyLoc).
+ * Principles: no Google services (no Play Services, no FCM), end-to-end encryption
+ * (MLS, RFC 9420) — the server cannot read any position — secrets stored encrypted
+ * via the Android Keystore (EncryptedSharedPreferences, adapted from ShareMyLoc).
  */
 class FindMeApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
         LogFile.init(this)
-        // Moteur MLS (mls-kmp, RFC 9420) + restauration de l'état de groupe persisté chiffré.
-        // L'état MLS n'est restauré que s'il correspond au groupe de la session enregistrée
-        // (sinon le déchiffrement des blobs du groupe actif échouerait).
+        // MLS engine (mls-kmp, RFC 9420) + restore of the encrypted persisted group state.
+        // The MLS state is only restored if it matches the group of the saved session
+        // (otherwise decryption of the active group's blobs would fail).
         var engine = MlsKmpEngine()
         val session = SecureStore.loadGroupSession(this)
         SecureStore.loadMlsState(this)?.let { state ->
             try {
                 engine.importState(state)
                 if (session != null && engine.groupId != session.groupId) {
-                    // État d'un ancien groupe : on ne le garde pas (déchiffrement incohérent).
-                    LogFile.log("FindMeApp", "état MLS d'un autre groupe ignoré (${engine.groupId?.take(8)}… != ${session.groupId.take(8)}…)")
+                    // State of an old group: discarded (inconsistent decryption).
+                    LogFile.log("FindMeApp", "MLS state of another group ignored (${engine.groupId?.take(8)}… != ${session.groupId.take(8)}…)")
                     engine = MlsKmpEngine()
                 } else {
-                    LogFile.log("FindMeApp", "état MLS restauré (groupe ${engine.groupId?.take(8)}…, epoch ${engine.epoch})")
+                    LogFile.log("FindMeApp", "MLS state restored (group ${engine.groupId?.take(8)}…, epoch ${engine.epoch})")
                 }
             } catch (e: Exception) {
-                LogFile.log("FindMeApp", "restauration état MLS impossible: ${e.message}")
+                LogFile.log("FindMeApp", "MLS state restore failed: ${e.message}")
             }
         }
         MlsEngines.engine = engine
-        // Moteur MLS du mode solo (ADR 15) : restauration de l'état persisté, s'il existe.
+        // Solo-mode MLS engine (ADR 15): restore of the persisted state, if any.
         val solo = MlsKmpEngine()
         SecureStore.loadSoloMlsState(this)?.let { state ->
             try {
                 solo.importState(state)
-                LogFile.log("FindMeApp", "état MLS solo restauré (groupe ${solo.groupId?.take(8)}…)")
+                LogFile.log("FindMeApp", "solo MLS state restored (group ${solo.groupId?.take(8)}…)")
             } catch (e: Exception) {
-                LogFile.log("FindMeApp", "restauration état MLS solo impossible: ${e.message}")
+                LogFile.log("FindMeApp", "solo MLS state restore failed: ${e.message}")
             }
         }
         MlsEngines.soloEngine = solo
-        // Alarme de synchro dès le démarrage : indispensable aussi quand aucune session de
-        // groupe n'est active (jointure en attente de validation par l'admin).
+        // Sync alarm at startup: also needed when no group session is active
+        // (join request pending admin approval).
         SyncScheduler.enqueue(this)
     }
 }

@@ -28,15 +28,15 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Localisation hybride, pour fonctionner partout :
- * 1. Provider fusionné (FusedLocationProviderClient) quand les Google Play Services sont
- *    disponibles — Android stock nativement, /e/OS via microG (UnifiedNlp, fusion
- *    GPS + Wi-Fi/cellule selon le backend configuré), en réutilisant aussi les fixes
- *    déjà obtenus par d'autres apps.
- * 2. Repli sur le LocationManager brut (réseau + GPS, jamais le provider « passive ») quand
- *    le provider fusionné est absent (/e/OS sans microG, etc.) — repris de ShareMyLoc.
- * Position « maintenant » : dernière position réutilisée si < 2 min, sinon fix frais
- * (15 s max), repli sur la dernière connue sinon.
+ * Hybrid location, to work everywhere:
+ * 1. Fused provider (FusedLocationProviderClient) when Google Play Services are
+ *    available — stock Android natively, /e/OS via microG (UnifiedNlp, fuses
+ *    GPS + Wi-Fi/cellular depending on the configured backend), also reusing fixes
+ *    already obtained by other apps.
+ * 2. Fallback to the raw LocationManager (network + GPS, never the "passive" provider) when
+ *    the fused provider is absent (/e/OS without microG, etc.) — adapted from ShareMyLoc.
+ * "Now" position: last known reused if < 2 min old, otherwise a fresh fix
+ * (15 s max), fallback to the last known one otherwise.
  */
 object LocationProvider {
 
@@ -44,7 +44,7 @@ object LocationProvider {
     private const val LAST_KNOWN_MAX_AGE_MS = 2 * 60 * 1000L
     private const val LOCATION_TIMEOUT_S = 15L
 
-    /** Vrai si le provider fusionné est dispo : GMS sur Android stock, microG sur /e/OS. */
+    /** True if the fused provider is available: GMS on stock Android, microG on /e/OS. */
     private fun fusedAvailable(context: Context): Boolean {
         return try {
             GoogleApiAvailability.getInstance()
@@ -54,17 +54,17 @@ object LocationProvider {
         }
     }
 
-    /** Dernière position du provider fusionné (agrège GPS + Wi-Fi/cellule des autres apps). */
+    /** Last known location from the fused provider (aggregates GPS + Wi-Fi/cellular from other apps). */
     private fun fusedLastKnown(client: FusedLocationProviderClient, timeoutS: Long): Location? {
         return try {
             Tasks.await(client.lastLocation, timeoutS, TimeUnit.SECONDS)
         } catch (e: Exception) {
-            LogFile.log(TAG, "fused lastLocation indisponible: ${e.message}")
+            LogFile.log(TAG, "fused lastLocation unavailable: ${e.message}")
             null
         }
     }
 
-    /** Fix frais via le provider fusionné (GPS + réseau + Wi-Fi + BLE selon le backend). */
+    /** Fresh fix via the fused provider (GPS + network + Wi-Fi + BLE depending on the backend). */
     private fun fusedFreshLocation(context: Context, timeoutS: Long): Location? {
         val client = LocationServices.getFusedLocationProviderClient(context)
         val box = arrayOfNulls<Location>(1)
@@ -98,36 +98,36 @@ object LocationProvider {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            throw SecurityException("Permission localisation manquante")
+            throw SecurityException("Location permission missing")
         }
 
-        // 1) Provider fusionné (stock via GMS, /e/OS via microG) : toutes les sources.
+        // 1) Fused provider (stock via GMS, /e/OS via microG): all sources.
         if (fusedAvailable(context)) {
             try {
                 val client = LocationServices.getFusedLocationProviderClient(context)
                 if (maxLastKnownAgeMs > 0) {
                     val last = fusedLastKnown(client, minOf(timeoutS, 3L))
                     if (last != null && System.currentTimeMillis() - last.time < maxLastKnownAgeMs) {
-                        LogFile.log(TAG, "position: dernière connue fusionnée réutilisée (âge ${(System.currentTimeMillis() - last.time) / 1000} s)")
+                        LogFile.log(TAG, "position: reused fused last known (age ${(System.currentTimeMillis() - last.time) / 1000} s)")
                         return last
                     }
                 }
                 val t0 = System.currentTimeMillis()
                 fusedFreshLocation(context, timeoutS)?.let {
-                    LogFile.log(TAG, "position: fix frais fusionné en ${System.currentTimeMillis() - t0} ms, provider=${it.provider}")
+                    LogFile.log(TAG, "position: fresh fused fix in ${System.currentTimeMillis() - t0} ms, provider=${it.provider}")
                     return it
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "provider fusionné en échec, repli sur LocationManager brut: ${e.message}")
+                LogFile.log(TAG, "fused provider failed, falling back to raw LocationManager: ${e.message}")
             }
         }
 
-        // 2) Repli : LocationManager brut (réseau + GPS).
+        // 2) Fallback: raw LocationManager (network + GPS).
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
 
         val best = bestLastKnown(lm)
         if (best != null && System.currentTimeMillis() - best.time < maxLastKnownAgeMs) {
-            LogFile.log(TAG, "position: dernière connue réutilisée (âge ${(System.currentTimeMillis() - best.time) / 1000} s)")
+            LogFile.log(TAG, "position: reused last known (age ${(System.currentTimeMillis() - best.time) / 1000} s)")
             return best
         }
 
@@ -144,29 +144,29 @@ object LocationProvider {
         if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) providers.add(LocationManager.NETWORK_PROVIDER)
         if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) providers.add(LocationManager.GPS_PROVIDER)
         if (providers.isEmpty()) {
-            throw Exception("Aucun provider de localisation actif (localisation éteinte ?)")
+            throw Exception("No active location provider (location off?)")
         }
         for (p in providers) {
             try {
                 lm.requestSingleUpdate(p, listener, Looper.getMainLooper())
             } catch (e: Exception) {
-                LogFile.log(TAG, "requestSingleUpdate($p) a échoué: ${e.message}")
+                LogFile.log(TAG, "requestSingleUpdate($p) failed: ${e.message}")
             }
         }
         latch.await(timeoutS, TimeUnit.SECONDS)
         lm.removeUpdates(listener)
         box[0]?.let {
-            LogFile.log(TAG, "position: fix frais en ${System.currentTimeMillis() - t0} ms, provider=${it.provider}")
+            LogFile.log(TAG, "position: fresh fix in ${System.currentTimeMillis() - t0} ms, provider=${it.provider}")
             return it
         }
         if (best != null) {
-            LogFile.log(TAG, "position: repli sur dernière connue (âge ${(System.currentTimeMillis() - best.time) / 1000} s)")
+            LogFile.log(TAG, "position: fallback to last known (age ${(System.currentTimeMillis() - best.time) / 1000} s)")
             return best
         }
-        throw Exception("Aucune position disponible (localisation éteinte ?)")
+        throw Exception("No position available (location off?)")
     }
 
-    /** Dernière position connue (sans attente réseau/GPS) — affichage immédiat sur la carte. */
+    /** Last known position (no network/GPS wait) — immediate display on the map. */
     fun lastKnown(context: Context): Location? {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
             != PackageManager.PERMISSION_GRANTED
@@ -177,7 +177,7 @@ object LocationProvider {
             try {
                 fusedLastKnown(LocationServices.getFusedLocationProviderClient(context), 3L)?.let { return it }
             } catch (e: Exception) {
-                // repli sur LocationManager brut ci-dessous
+                // fallback to the raw LocationManager below
             }
         }
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -191,16 +191,16 @@ object LocationProvider {
                 val l = lm.getLastKnownLocation(p) ?: continue
                 if (best == null || l.time > best.time) best = l
             } catch (e: Exception) {
-                // provider indisponible
+                // provider unavailable
             }
         }
         return best
     }
 
     /**
-     * Sérialise la position en GeoJSON (RFC 7946) : geometry = Point [lon, lat, alt?],
-     * properties = timestamp ISO-8601 UTC, accuracy_m (rayon de confiance 68 %), altitude_m,
-     * speed_mps, bearing_deg, provider. C'est ce clair qui est ensuite chiffré MLS.
+     * Serializes the position as GeoJSON (RFC 7946): geometry = Point [lon, lat, alt?],
+     * properties = ISO-8601 UTC timestamp, accuracy_m (68% confidence radius), altitude_m,
+     * speed_mps, bearing_deg, provider. This plaintext is then encrypted with MLS.
      */
     fun buildGeoJson(loc: Location): String {
         val feature = JSONObject()

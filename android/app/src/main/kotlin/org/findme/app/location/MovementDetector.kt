@@ -9,9 +9,9 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
- * Détection de mouvement par accéléromètre (ADR 10) : filtre passe-bas sur la norme du vecteur,
- * l'écart au-delà d'un seuil = mouvement ; sinon, « à l'arrêt » après STILL_AFTER_MS.
- * Aucun wakelock : le capteur est échantillonné par le système.
+ * Motion detection via accelerometer (ADR 10): low-pass filter on the vector norm,
+ * deviation beyond a threshold = motion; otherwise "stopped" after STILL_AFTER_MS.
+ * No wakelock: the sensor is sampled by the system.
  */
 class MovementDetector(
     context: Context,
@@ -31,7 +31,7 @@ class MovementDetector(
 
     fun start() {
         if (accelerometer == null) {
-            moving = true // pas de capteur : on suppose l'appareil en mouvement
+            moving = true // no sensor: assume the device is moving
             return
         }
         sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_NORMAL)
@@ -52,7 +52,7 @@ class MovementDetector(
             initialized = true
             return
         }
-        gravity = 0.9 * gravity + 0.1 * mag // passe-bas
+        gravity = 0.9 * gravity + 0.1 * mag // low-pass
         val delta = abs(mag - gravity)
         val now = System.currentTimeMillis()
         if (delta > STILL_THRESHOLD_MPS2) {
@@ -73,7 +73,7 @@ class MovementDetector(
     override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
 
     companion object {
-        private const val STILL_THRESHOLD_MPS2 = 0.4 // m/s² au-delà du bruit du capteur
-        private const val STILL_AFTER_MS = 90_000L   // 1 min 30 sans mouvement = « à l'arrêt »
+        private const val STILL_THRESHOLD_MPS2 = 0.4 // m/s² beyond sensor noise
+        private const val STILL_AFTER_MS = 90_000L   // 1 min 30 without motion = "stopped"
     }
 }

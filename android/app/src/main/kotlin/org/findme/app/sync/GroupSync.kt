@@ -19,15 +19,15 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Synchro du groupe (MVP, sans push — ADR 14 adapté) :
- * - envoi : position courante chiffrée MLS dans pos/<memberId>.bin (réécrit à chaque envoi) et
- *   appended dans hist/YYYY-MM-DD/<memberId>.bin (tableau JSON de blobs MLS base64, réécrit) ;
- * - réception : polling PROPFIND Depth:1 + ETags (seuls les fichiers nouveaux/modifiés sont
- *   téléchargés et déchiffrés), traitement des messages MLS relayés dans mls/ ;
- * - purge coopérative des hist/ trop vieux selon la rétention du groupe (ADR 9).
+ * Group sync (MVP, no push — ADR 14 adapted):
+ * - send: current position MLS-encrypted in pos/<memberId>.bin (rewritten at each send) and
+ *   appended in hist/YYYY-MM-DD/<memberId>.bin (JSON array of base64 MLS blobs, rewritten);
+ * - receive: PROPFIND Depth:1 polling + ETags (only new/modified files are
+ *   downloaded and decrypted), processing of relayed MLS messages in mls/;
+ * - cooperative purge of hist/ older than the group retention (ADR 9).
  *
- * Un seul fichier par membre réécrit : aucun conflit d'écriture, pas de croissance infinie
- * pour la position courante.
+ * One file per member rewritten: no write conflict, no unbounded growth
+ * for the current position.
  */
 class GroupSync(
     private val dav: WebDavClient,
@@ -39,7 +39,7 @@ class GroupSync(
     companion object {
         private const val TAG = "GroupSync"
 
-        /** Construit le client de synchro pour une session : compte Murena (admin) ou lien public (membre). */
+        /** Builds the sync client for a session: Murena account (admin) or public link (member). */
         fun forSession(
             dav: WebDavClient,
             engine: MlsEngine,
@@ -48,11 +48,11 @@ class GroupSync(
         ): GroupSync {
             val creds = when (session.davMode) {
                 DavMode.ACCOUNT -> {
-                    val a = account ?: throw IllegalStateException("Session admin sans compte Murena")
+                    val a = account ?: throw IllegalStateException("Admin session without a Murena account")
                     DavCredentials.Account(a.loginName, a.appPassword)
                 }
                 DavMode.PUBLIC_LINK -> DavCredentials.PublicLink(
-                    session.publicToken ?: throw IllegalStateException("Session lien public sans token"),
+                    session.publicToken ?: throw IllegalStateException("Public-link session without a token"),
                     session.publicPassword,
                 )
             }
@@ -61,44 +61,44 @@ class GroupSync(
     }
 
     /**
-     * Chiffre (MLS) et publie la position courante du membre dans le dossier partagé du groupe.
-     * ADR 15 révisé : le dossier partagé ne reçoit QUE la dernière position (pos/<memberId>.bin,
-     * réécrit à chaque envoi) — l'historique complet reste dans le dossier privé du compte
-     * (voir [SoloSync]) ; [includeHistory] ne sert plus qu'à réparer d'anciens groupes.
+     * Encrypts (MLS) and publishes the member's current position in the group's shared folder.
+     * Revised ADR 15: the shared folder only receives the LATEST position (pos/<memberId>.bin,
+     * rewritten at each send) — the full history stays in the account's private folder
+     * (see [SoloSync]); [includeHistory] is only used to repair old groups.
      */
     @Throws(Exception::class)
     fun publishPosition(context: Context, geojson: String, includeHistory: Boolean = false) {
         val root = session.webdavBase
-        // Cache local de notre propre position/trace en clair : après une restauration d'état MLS,
-        // on ne peut plus déchiffrer nos propres blobs (sentKeys transient côté lib).
+        // Local cache of our own position/trace in plaintext: after an MLS state restore,
+        // we can no longer decrypt our own blobs (transient sentKeys on the lib side).
         SecureStore.saveOwnLastPosition(context, geojson)
         SecureStore.saveOwnTracePoint(context, geojson, SecureStore.loadUserRetentionDays(context))
         val blob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
 
-        // Position courante : un fichier par membre, réécrit à chaque envoi.
+        // Current position: one file per member, rewritten at each send.
         dav.put("$root/pos/${session.memberId}.bin", blob, creds)
 
         if (includeHistory) {
-            // Historique du jour : tableau de blobs MLS (base64), réécrit. L'enveloppe JSON ne
-            // contient que des ciphertexts — aucun contenu en clair côté serveur.
+            // Day's history: array of MLS blobs (base64), rewritten. The JSON envelope only
+            // contains ciphertexts — no plaintext content server-side.
             val day = SimpleDateFormat("yyyy-MM-dd", Locale.US)
                 .apply { timeZone = TimeZone.getTimeZone("UTC") }
                 .format(Date())
             val histUrl = "$root/hist/$day/${session.memberId}.bin"
-            dav.mkcol("$root/hist/$day", creds) // 405 = existe déjà ; PUT exige le parent (sinon 409)
+            dav.mkcol("$root/hist/$day", creds) // 405 = already exists; PUT requires the parent (otherwise 409)
             val points = try {
                 val existing = dav.get(histUrl, creds)
                 JSONObject(String(existing, Charsets.UTF_8)).optJSONArray("points") ?: JSONArray()
             } catch (e: Exception) {
-                JSONArray() // 404 = première position du jour
+                JSONArray() // 404 = first position of the day
             }
             points.put(Base64.encodeToString(blob, Base64.NO_WRAP))
             dav.put(histUrl, JSONObject().put("v", 1).put("points", points).toString().toByteArray(Charsets.UTF_8), creds)
         }
-        LogFile.log(TAG, "position courante publiée dans pos/ (dossier partagé)")
+        LogFile.log(TAG, "current position published in pos/ (shared folder)")
     }
 
-    /** Lit config.bin (chiffrée MLS) : nom, rétention et membres du groupe. */
+    /** Reads config.bin (MLS-encrypted): group name, retention and members. */
     @Throws(Exception::class)
     fun readConfig(): GroupConfig {
         val blob = dav.get("${session.webdavBase}/config.bin", creds)
@@ -106,14 +106,14 @@ class GroupSync(
     }
 
     /**
-     * Télécharge et déchiffre (MLS) les positions des membres, applique les messages MLS relayés
-     * (mls/), renvoie les positions sous forme de JSONArray GeoJSON (Feature/Point).
+     * Downloads and decrypts (MLS) the members' positions, applies the relayed MLS messages
+     * (mls/), returns the positions as a GeoJSON JSONArray (Feature/Point).
      *
-     * @param all si true, ignore le cache d'ETags et relit tous les fichiers pos/ (pour la carte) ;
-     *   sinon ne télécharge que les fichiers modifiés depuis le dernier sync (polling périodique).
-     *   Notre propre fichier pos/ peut devenir illisible après restauration d'état MLS (clés
-     *   own-sent transient côté lib) : dans ce cas, repli sur la dernière position mise en cache
-     *   localement quand [all] est true.
+     * @param all if true, ignore the ETag cache and re-read all pos/ files (for the map);
+     *   otherwise only download files modified since the last sync (periodic polling).
+     *   Our own pos/ file may become unreadable after an MLS state restore (own
+     *   sent keys transient on the lib side): in that case, fallback to the last locally cached
+     *   position when [all] is true.
      */
     @Throws(Exception::class)
     fun syncPositions(context: Context, all: Boolean = false): JSONArray {
@@ -124,7 +124,7 @@ class GroupSync(
         for (e in dav.list("$root/pos", creds)) {
             if (e.isCollection || !e.href.endsWith(".bin")) continue
             val known = if (all) null else etags[e.href]
-            if (known != null && known == e.etag) continue // inchangé depuis le dernier sync
+            if (known != null && known == e.etag) continue // unchanged since the last sync
             val fileMember = e.href.substringAfterLast('/').removeSuffix(".bin")
             try {
                 val blob = dav.get(e.href, creds)
@@ -133,18 +133,18 @@ class GroupSync(
                 etags[e.href] = e.etag ?: ""
             } catch (ex: Exception) {
                 if (all && fileMember == session.memberId) {
-                    // Notre propre position, illisible après restauration : cache local.
+                    // Our own position, unreadable after a restore: local cache.
                     SecureStore.loadOwnLastPosition(context)?.let {
                         points.put(JSONObject(it))
-                        LogFile.log(TAG, "propre position servie depuis le cache local")
+                        LogFile.log(TAG, "own position served from the local cache")
                     }
                 } else {
-                    LogFile.log(TAG, "position ignorée (${e.href.substringAfterLast('/')}): ${ex.message}")
+                    LogFile.log(TAG, "position ignored (${e.href.substringAfterLast('/')}): ${ex.message}")
                 }
             }
         }
 
-        // Messages MLS relayés (Commit/Proposal/Welcome des autres membres).
+        // Relayed MLS messages (Commit/Proposal/Welcome from other members).
         for (e in dav.list("$root/mls", creds)) {
             if (e.isCollection || !e.href.endsWith(".bin")) continue
             val key = "mls:" + e.href
@@ -153,7 +153,7 @@ class GroupSync(
                 engine.processRelayedMessage(dav.get(e.href, creds))
                 etags[key] = e.etag ?: ""
             } catch (ex: Exception) {
-                LogFile.log(TAG, "message MLS non applicable ignoré: ${ex.message}")
+                LogFile.log(TAG, "non-applicable MLS message ignored: ${ex.message}")
             }
         }
 
@@ -162,9 +162,9 @@ class GroupSync(
     }
 
     /**
-     * Purge coopérative de l'historique (ADR 9, pas de purge serveur en MVP) : supprime les
-     * dossiers hist/YYYY-MM-DD/ dont la journée est entièrement plus vieille que la rétention
-     * du groupe (retentionDays = 0 → illimité, rien à purger).
+     * Cooperative history purge (ADR 9, no server-side purge in MVP): deletes
+     * hist/YYYY-MM-DD/ folders whose day is entirely older than the
+     * group retention (retentionDays = 0 → unlimited, nothing to purge).
      */
     @Throws(Exception::class)
     fun purgeRetention() {
@@ -185,7 +185,7 @@ class GroupSync(
                     if (!f.isCollection) dav.delete(f.href, creds)
                 }
                 dav.delete(e.href, creds)
-                LogFile.log(TAG, "hist/$day purgé (rétention ${session.retentionDays} j)")
+                LogFile.log(TAG, "hist/$day purged (retention ${session.retentionDays} d)")
             }
         }
     }

@@ -1,138 +1,147 @@
-# Architecture FindMe — MVP (backend Murena Workspace)
+# FindMe Architecture — MVP (Murena Workspace backend)
 
-Partage de position de groupe, chiffré de bout en bout, **sans serveur dédié** : le stockage et le
-relais passent par **Murena Workspace (Nextcloud)** via WebDAV + liens publics, comme dans le projet
-précédent ShareMyLoc. Aucun hébergement perso n'est nécessaire pour le MVP.
+Group location sharing, end-to-end encrypted, **without a dedicated server**: storage and relay go
+through **Murena Workspace (Nextcloud)** via WebDAV + public links, as in the previous ShareMyLoc
+project. No personal hosting is needed for the MVP.
 
-- Principes : voir [README.md](../README.md)
-- Décisions actées (dont ADR 14 = backend Murena pour le MVP) : [DECISIONS.md](DECISIONS.md)
-- Détail du stockage WebDAV et des flux : [BACKEND-WEBDAV.md](BACKEND-WEBDAV.md)
-- Serveur dédié auto-hébergé (Node/TS + PostgreSQL + WebSocket + ntfy) : **option future V2**,
-  le code d'amorçage est conservé dans `server/` et `docker/` (voir §9).
+- Principles: see [README.md](../README.md)
+- Decisions taken (including ADR 14 = Murena backend for the MVP): [DECISIONS.md](DECISIONS.md)
+- WebDAV storage and flows in detail: [BACKEND-WEBDAV.md](BACKEND-WEBDAV.md)
+- Self-hosted dedicated server (Node/TS + PostgreSQL + WebSocket + ntfy): **future V2 option**,
+  the bootstrap code is kept in `server/` and `docker/` (see §9).
 
-## 1. Vue d'ensemble
+## 1. Overview
 
 ```
 ┌────────────────┐   HTTPS (WebDAV + OCS)   ┌─────────────────────────────┐
 │  App Android   │ ◄──────────────────────► │  Murena Workspace           │
-│  (Kotlin,      │   blobs chiffrés MLS     │  (Nextcloud, murena.io      │
-│   org.findme.app│  + métadonnées seules   │   ou instance perso)        │
-└────────────────┘                          │  dossier partagé par lien   │
-                                            │  public éditable (WebDAV)   │
+│  (Kotlin,      │   MLS-encrypted blobs    │  (Nextcloud, murena.io      │
+│   org.findme.app│  + metadata only        │   or self-hosted instance)  │
+└────────────────┘                          │  folder shared via public   │
+                                            │  editable link (WebDAV)     │
                                             └─────────────────────────────┘
         ▲
         │ lien d'invitation findme://join#... (QR) — membres sans compte Murena
         │ (token du lien public en identifiant WebDAV, aucun compte requis)
 ```
 
-**Règle d'or : zero-knowledge.** Murena ne stocke et ne voit que des **blobs chiffrés MLS** et des
-métadonnées (noms de fichiers aléatoires, tailles, dates, IP). Aucune position en clair ne transite
-ni n'est stockée côté serveur.
+**Golden rule: zero-knowledge.** Murena only stores and sees **MLS-encrypted blobs** and
+metadata (random file names, sizes, dates, IPs). No plaintext location ever transits through or
+is stored on the server.
 
-## 2. Chiffrement de bout en bout : MLS (RFC 9420)
+## 2. End-to-end encryption: MLS (RFC 9420)
 
-Chaque groupe FindMe = un **groupe MLS**, comme décidé (ADR 6).
+Each FindMe group = one **MLS group**, as decided (ADR 6).
 
-- Le créateur du groupe crée le groupe MLS localement (mls-kmp côté Android, pur Kotlin — ADR 15).
-- Les messages MLS (KeyPackage, Welcome, Commit, Proposal) sont relayés **sous forme de fichiers
-  chiffrés/opaques** dans le dossier WebDAV partagé (voir BACKEND-WEBDAV.md §3) — Murena ne peut pas
-  les lire.
-- Une position = message MLS chiffré (epoch courante) dont le clair est un **GeoJSON RFC 7946**
+- The group creator creates the MLS group locally (mls-kmp on Android, pure Kotlin — ADR 15).
+- MLS messages (KeyPackage, Welcome, Commit, Proposal) are relayed **as encrypted/opaque files**
+  in the shared WebDAV folder (see BACKEND-WEBDAV.md §3) — Murena cannot read them.
+- A location = an MLS-encrypted message (current epoch) whose plaintext is **GeoJSON RFC 7946**
   (`Point [lon, lat, alt?]`, properties `timestamp` ISO-8601 UTC, `accuracy_m`, `altitude_m`,
-  `speed_mps`, `bearing_deg`, `provider`), déposé dans `pos/<membre>.bin` (position courante,
-  réécrite) et `hist/YYYY-MM-DD/<membre>.bin` (historique du jour).
-- Révocation : Commit MLS de retrait → nouvelle époque → l'exclu ne peut plus rien déchiffrer.
-  L'admin supprime en plus les fichiers de l'exclu (DELETE WebDAV, le lien public a le droit 15).
-- MLS authentifie chaque message : un membre ne peut pas forger la position d'un autre.
+  `speed_mps`, `bearing_deg`, `provider`), stored in `pos/<membre>.bin` (current location,
+  overwritten) and `hist/YYYY-MM-DD/<membre>.bin` (day's history).
+- Revocation: removal Commit MLS → new epoch → the excluded member can no longer decrypt anything.
+  The admin additionally deletes the excluded member's files (WebDAV DELETE, the public link has
+  permission 15).
+- MLS authenticates each message: a member cannot forge another member's location.
 
-## 3. Authentification et rôles
+## 3. Authentication and roles
 
-Deux profils, aucun mot de passe de compte Murena saisi dans l'app :
+Two profiles, no Murena account password ever entered in the app:
 
-1. **Créateur / admin** : compte Murena, connexion par **Login Flow v2** (WebView isolée, repris de
-   ShareMyLoc) → **mot de passe d'application** révocable, utilisé en Basic Auth sur WebDAV pour
-   créer le dossier du groupe et le **partage public éditable** via l'API OCS (`shareType=3`,
-   `permissions=15` = lecture+écriture+création+suppression, mot de passe de lien optionnel).
-2. **Membres** : **aucun compte requis**. Le lien d'invitation `findme://join#...` (QR code) contient
-   l'URL du serveur, le token du lien public et éventuellement le mot de passe du lien. Côté WebDAV
-   public (`/public.php/webdav/`), le **token sert d'identifiant** en Basic Auth.
+1. **Creator / admin**: Murena account, sign-in via **Login Flow v2** (isolated WebView, reused
+   from ShareMyLoc) → **revocable app password**, used as Basic Auth on WebDAV to create the
+   group folder and the **editable public share** via the OCS API (`shareType=3`,
+   `permissions=15` = read+write+create+delete, optional link password).
+2. **Members**: **no account required**. The invitation link `findme://join#...` (QR code) contains
+   the server URL, the public link token and optionally the link password. On the public WebDAV
+   endpoint (`/public.php/webdav/`), the **token acts as the identifier** in Basic Auth.
 
-Le mot de passe d'application est stocké chiffré côté Android (`EncryptedSharedPreferences` +
-MasterKey Android Keystore, repris de ShareMyLoc). Il est révocable à tout moment dans les réglages
-du compte Murena.
+The app password is stored encrypted on the Android side (`EncryptedSharedPreferences` +
+Android Keystore MasterKey, reused from ShareMyLoc). It can be revoked at any time in the Murena
+account settings.
 
-> Comptes locaux (email+mot de passe) : impossibles sans serveur dédié (ADR 8) → reportés au mode
-> « serveur dédié » en V2. En MVP, l'authentification passe exclusivement par Murena (créateur) ou
-> par lien public (membres).
+> Local accounts (email + password): impossible without a dedicated server (ADR 8) → postponed to
+> the "dedicated server" mode in V2. In the MVP, authentication goes exclusively through Murena
+> (creator) or through the public link (members).
 
-## 4. Client Android (Kotlin, `org.findme.app`)
+## 4. Android client (Kotlin, `org.findme.app`)
 
-- **Localisation sans Google** : `LocationManager` (API standard), jamais `passive`, jamais le Fused
-  Location de Play Services. Position « maintenant » : logique reprise de ShareMyLoc (dernière
-  position réutilisée si < 2 min, sinon `requestSingleUpdate` réseau + GPS, 15 s max).
-- **Partage continu** : foreground service `foregroundServiceType="location"` + notification
-  persistante (obligatoire), permissions `ACCESS_FINE_LOCATION`, `ACCESS_BACKGROUND_LOCATION`,
+- **Google-free location**: `LocationManager` (standard API), never `passive`, never the Play
+  Services Fused Location. "Now" location: logic reused from ShareMyLoc (last location reused if
+  < 2 min, otherwise `requestSingleUpdate` network + GPS, 15 s max).
+- **Continuous sharing**: foreground service `foregroundServiceType="location"` + persistent
+  notification (mandatory), permissions `ACCESS_FINE_LOCATION`, `ACCESS_BACKGROUND_LOCATION`,
   `FOREGROUND_SERVICE_LOCATION`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`.
-- **Batterie (ADR 10)** : intervalle **adaptatif automatique** (arrêt 5–15 min, marche 1–2 min,
-  véhicule 15–30 s), filtre de distance, geofencing pour les alertes de zone, détection de mouvement
-  par accéléromètre, envois batchés via alarme AlarmManager, seule la dernière position de chaque fenêtre est
-  écrite. Aucun wakelock.
-- **Réception sans push (ADR 11 adapté)** : pas de FCM, pas de ntfy sans serveur dédié → **polling**
-  WebDAV (PROPFIND Depth:1 + GET des fichiers nouveaux via ETags) toutes les 30–60 s au premier
-  plan, et en arrière-plan via alarme AlarmManager setAndAllowWhileIdle (fréquence limitée par Doze, ~15 min min) +
-  geofencing local. Le « find my phone » en direct dépend donc d'un autre membre ayant l'app ouverte,
-  ou de la V2.
-- **Carte** : MapLibre Native + `assets/osm-style.json` (miroirs OSM, URL configurable, cache local),
-  marqueurs + cercle de certitude (≤ 1 km), âge des positions affiché, positions périmées grisées.
-- **Sécurité réseau** : `usesCleartextTraffic="false"` + `network_security_config` (CA système
-  uniquement) — repris de ShareMyLoc.
+- **Battery (ADR 10)**: **automatic adaptive interval** (stationary 5–15 min, walking 1–2 min,
+  vehicle 15–30 s), distance filter, geofencing for zone alerts, motion detection via
+  accelerometer, batched uploads via AlarmManager alarm, only the last location of each window is
+  written. No wakelock.
+- **Reception without push (adapted ADR 11)**: no FCM, no ntfy without a dedicated server →
+  **WebDAV polling** (PROPFIND Depth:1 + GET of new files via ETags) every 30–60 s in the
+  foreground, and in the background via AlarmManager alarm setAndAllowWhileIdle (frequency limited
+  by Doze, ~15 min minimum) + local geofencing. Live "find my phone" therefore depends on another
+  member having the app open, or on V2.
+- **Map**: MapLibre Native + `assets/osm-style.json` (OSM mirrors, configurable URL, local cache),
+  markers + accuracy circle (≤ 1 km), age of locations displayed, stale locations greyed out.
+- **Network security**: `usesCleartextTraffic="false"` + `network_security_config` (system CAs
+  only) — reused from ShareMyLoc.
 
-## 5. Historique et rétention (ADR 9 adapté)
+## 5. History and retention (adapted ADR 9)
 
-Pas de purge serveur possible (pas de serveur) → rétention **coopérative côté clients** :
+No server-side purge possible (no server) → **cooperative retention on the clients**:
 
-- L'historique est stocké en fichiers par jour `hist/YYYY-MM-DD/<membre>.bin` (chiffré MLS).
-- La rétention du groupe (défaut 30 j, choix 7/30/90/365/illimité) est stockée chiffrée dans
-  `config.bin` à la création du groupe.
-- À chaque synchronisation, chaque client supprime (DELETE WebDAV, droit 15) les fichiers `hist/`
-  plus vieux que la rétention. Export GPX côté client à tout moment.
+- History is stored in per-day files `hist/YYYY-MM-DD/<membre>.bin` (MLS-encrypted).
+- The group retention (default 30 days, choices 7/30/90/365/unlimited) is stored encrypted in
+  `config.bin` at group creation.
+- At each sync, each client deletes (WebDAV DELETE, permission 15) the `hist/` files older than
+  the retention. GPX export on the client at any time.
 
-## 6. Web app « find my phone » (V2)
+## 6. "Find my phone" web app (V2)
 
-Nextcloud n'envoie pas de headers CORS sur ses endpoints WebDAV/OCS : un navigateur ne peut donc pas
-appeler directement le lien public. La web app V2 nécessite donc le **mode serveur dédié** (§9, qui
-ajoute CORS et un vrai push), ou un proxy CORS que l'utilisateur configure lui-même (à ses risques :
-le proxy voit les métadonnées). En MVP sans serveur dédié, le repli pour retrouver un téléphone est
-l'app Android d'un autre membre du groupe.
+Nextcloud does not send CORS headers on its WebDAV/OCS endpoints: a browser therefore cannot call
+the public link directly. The V2 web app therefore requires the **dedicated server mode** (§9,
+which adds CORS and real push), or a CORS proxy configured by the user themselves (at their own
+risk: the proxy sees the metadata). In the MVP without a dedicated server, the fallback for
+finding a phone is another group member's Android app.
 
-## 7. Menaces et vie privée
+## 7. Threats and privacy
 
-- **Métadonnées visibles par Murena** : existence du dossier, nombre de fichiers, tailles, dates,
-  IP des clients. Contenus chiffrés. Noms de fichiers aléatoires (rien ne fuite par le nom).
-- **Abus** : tout détenteur du lien peut écrire/supprimer des fichiers → le chiffrement MLS protège
-  la lecture et l'authenticité ; mot de passe de lien optionnel recommandé ; révocation MLS + DELETE
-  par l'admin en cas de problème.
-- **RGPD** : consentement explicite à la création/rejointe d'un groupe, bouton « pause », sortie du
-  groupe = suppression de ses propres fichiers + Commit MLS de départ. Hébergement UE (murena.io).
-- **Transport** : HTTPS obligatoire (WebView et OkHttp : autorités système uniquement, cleartext
-  bloqué côté Android).
-- **Limites connues du backend Murena** : débit/quotas de l'instance (palier gratuit Murena),
-  désactivation possible des liens publics éditables par l'admin de l'instance, pas de push.
+- **Metadata visible to Murena**: existence of the folder, number of files, sizes, dates, client
+  IPs. Contents encrypted. Random file names (nothing leaks through the name).
+- **Abuse**: any link holder can write/delete files → MLS encryption protects reading and
+  authenticity; optional link password recommended; MLS revocation + admin DELETE in case of a
+  problem.
+- **GDPR**: explicit consent when creating/joining a group, "pause" button, leaving the group =
+  deletion of one's own files + departure Commit MLS. EU hosting (murena.io).
+- **Transport**: HTTPS mandatory (WebView and OkHttp: system authorities only, cleartext blocked
+  on the Android side).
+- **Known limits of the Murena backend**: instance throughput/quotas (Murena free tier), possible
+  disabling of editable public links by the instance admin, no push.
+- **Sealed blob risk (ADR 16)**: `FindMe/solo/keystore.sealed` (trace encrypted with a key derived
+  from the Murena password) is hosted on the Murena server. An attacker compromising this server
+  can attempt an **offline brute-force of the Murena password** against this blob — the same risk
+  accepted by Nextcloud's E2E encryption, which relies on the same principle. Countermeasure: a
+  strong Murena password. The WebDAV app password CANNOT be used as a sealing secret (it transits
+  to the server in a Basic header). On the phone, the "remember" option stores the password
+  encrypted at rest (EncryptedSharedPreferences / Keystore): local risk only. Apart from that,
+  FindMe does not weaken account protection: separate, revocable WebDAV app password, MLS keys in
+  the Keystore (non-exportable).
 
 ## 8. Roadmap
 
-- **MVP** : auth Murena (Login Flow v2) pour le créateur, lien public pour les membres, groupes MLS
-  (invitation lien/QR), partage live Android (foreground service adaptatif), historique 30 j chiffré
-  avec purge coopérative, carte MapLibre, exclusion = Commit MLS + DELETE.
-- **V2** : web app « find my phone » (nécessite le serveur dédié), serveur dédié auto-hébergé
-  (Node/TS + PostgreSQL + WebSocket + ntfy push — code d'amorçage dans `server/`, `docker/`),
-  visibilité sélective, export GPX, passkeys, comptes locaux.
-- **V3** : multi-appareils avancé, wear, hors-ligne, intégrations.
+- **MVP**: Murena auth (Login Flow v2) for the creator, public link for members, MLS groups
+  (link/QR invitation), live Android sharing (adaptive foreground service), encrypted 30-day
+  history with cooperative purge, MapLibre map, exclusion = MLS Commit + DELETE.
+- **V2**: "find my phone" web app (requires the dedicated server), self-hosted dedicated server
+  (Node/TS + PostgreSQL + WebSocket + ntfy push — bootstrap code in `server/`, `docker/`),
+  selective visibility, GPX export, passkeys, local accounts.
+- **V3**: advanced multi-device, wearables, offline, integrations.
 
-## 9. Mode « serveur dédié » (future, code d'amorçage conservé)
+## 9. "Dedicated server" mode (future, bootstrap code kept)
 
-`server/` (Node.js + TypeScript + Fastify + Prisma, relais zero-knowledge) et `docker/`
-(Docker Compose : PostgreSQL + ntfy + serveur) restent dans le dépôt pour la V2 : ils apportent le
-temps réel (WebSocket), le push (UnifiedPush/ntfy), la purge serveur de la rétention, les comptes
-locaux et CORS pour la web app. Le client Android devra supporter les deux backends (WebDAV Murena /
-API FindMe) derrière une interface de stockage abstraite.
+`server/` (Node.js + TypeScript + Fastify + Prisma, zero-knowledge relay) and `docker/`
+(Docker Compose: PostgreSQL + ntfy + server) remain in the repository for V2: they bring
+real-time (WebSocket), push (UnifiedPush/ntfy), server-side retention purge, local accounts and
+CORS for the web app. The Android client will have to support both backends (Murena WebDAV /
+FindMe API) behind an abstract storage interface.

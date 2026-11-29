@@ -1,5 +1,5 @@
 /**
- * Test de bout en bout du serveur HTTP (doit tourner : npm start).
+ * End-to-end test of the HTTP server (must be running: npm start).
  *   node test/http.test.js
  */
 'use strict';
@@ -20,7 +20,7 @@ function get(path) {
   const scan = await get('/api/scan');
   assert.strictEqual(scan.status, 200);
   const j = JSON.parse(scan.body.toString('utf8'));
-  assert.ok(j.tree && j.tree.children.length >= 1, 'arbre présent');
+  assert.ok(j.tree && j.tree.children.length >= 1, 'tree present');
   console.log('GET /api/scan: OK (', j.tree.children.length, 'stores )');
 
   const idx = await get('/');
@@ -30,14 +30,14 @@ function get(path) {
 
   const bundle = await get('/bundle.js');
   assert.strictEqual(bundle.status, 200);
-  console.log('GET /bundle.js: OK (', bundle.body.length, 'octets )');
+  console.log('GET /bundle.js: OK (', bundle.body.length, 'bytes )');
 
   const pos = await get('/api/file?path=solo/pos.bin');
   assert.strictEqual(pos.status, 200);
   assert.ok(pos.body.length > 0);
-  console.log('GET /api/file solo/pos.bin: OK (', pos.body.length, 'octets )');
+  console.log('GET /api/file solo/pos.bin: OK (', pos.body.length, 'bytes )');
 
   const trav = await get('/api/file?path=' + encodeURIComponent('../../etc/passwd'));
-  assert.ok(trav.status === 403 || trav.status === 404, 'traversal bloqué (' + trav.status + ')');
+  assert.ok(trav.status === 403 || trav.status === 404, 'traversal blocked (' + trav.status + ')');
   console.log('anti-traversal: OK (HTTP ' + trav.status + ')');
-})().catch((e) => { console.error('ÉCHEC:', e.message); process.exit(1); });
+})().catch((e) => { console.error('FAIL:', e.message); process.exit(1); });

@@ -8,19 +8,19 @@ import org.findme.app.sync.SyncScheduler
 import org.findme.app.util.LogFile
 
 /**
- * Au démarrage de l'appareil : reprogramme la synchro périodique WorkManager.
+ * On device boot: reschedules the periodic WorkManager sync.
  *
- * Le service foreground de partage n'est PAS redémarré ici : depuis Android 12, un service
- * foreground ne peut pas être lancé depuis l'arrière-plan (BOOT_COMPLETED n'est pas une
- * exemption). Il est redémarré par HomeActivity à la prochaine ouverture de l'app si le
- * partage était actif (SecureStore.loadSharingActive).
+ * The sharing foreground service is NOT restarted here: since Android 12, a foreground service
+ * cannot be started from the background (BOOT_COMPLETED is not an
+ * exemption). It is restarted by HomeActivity the next time the app is opened if
+ * sharing was active (SecureStore.loadSharingActive).
  */
 class BootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         LogFile.init(context)
-        LogFile.log(TAG, "BOOT_COMPLETED : reprogrammation de l'alarme de synchro")
+        LogFile.log(TAG, "BOOT_COMPLETED: rescheduling the sync alarm")
         SyncScheduler.enqueue(context)
     }
 

@@ -2,13 +2,13 @@
 <resources>
     <string name="app_name">FindMe</string>
 
-    <!-- Rétention de l'historique par groupe (ADR 9) : défaut 30 jours, 0 = illimité. -->
+    <!-- Per-group history retention (ADR 9): default 30 days, 0 = unlimited. -->
     <string-array name="retention_labels">
-        <item>7 jours</item>
-        <item>30 jours (défaut)</item>
-        <item>90 jours</item>
-        <item>1 an</item>
-        <item>Illimité</item>
+        <item>7 days</item>
+        <item>30 days (default)</item>
+        <item>90 days</item>
+        <item>1 year</item>
+        <item>Unlimited</item>
     </string-array>
     <integer-array name="retention_values">
         <item>7</item>
@@ -18,80 +18,99 @@
         <item>0</item>
     </integer-array>
 
-    <!-- Carte (écran d'accueil de l'app) -->
-    <string name="menu_paste_invite">Coller le lien d\'invitation</string>
-    <string name="menu_settings">Paramètres</string>
-    <string name="menu_manage_group">Gérer le groupe</string>
-    <string name="sharing_on">Partage actif</string>
-    <string name="sharing_off">Partage inactif</string>
-    <string name="sharing_toggle_start">Démarrer le partage de position</string>
-    <string name="sharing_toggle_stop">Arrêter le partage de position</string>
-    <string name="no_group_title">Aucun groupe configuré</string>
-    <string name="no_group_hint">Connectez-vous à Murena ou rejoignez un groupe avec un lien d\'invitation.</string>
-    <string name="no_positions">Aucune position pour le moment</string>
+    <!-- Map (app home screen) -->
+    <string name="menu_paste_invite">Paste invite link</string>
+    <string name="menu_settings">Settings</string>
+    <string name="menu_manage_group">Manage group</string>
+    <string name="sharing_on">Sharing active</string>
+    <string name="sharing_off">Sharing inactive</string>
+    <string name="sharing_toggle_start">Start location sharing</string>
+    <string name="sharing_toggle_stop">Stop location sharing</string>
+    <string name="no_group_title">No group configured</string>
+    <string name="no_group_hint">Sign in to Murena or join a group with an invite link.</string>
+    <string name="no_positions">No positions yet</string>
     <string name="positions_count">%1$d position(s)</string>
-    <string name="syncing">Synchronisation…</string>
-    <string name="clipboard_empty">Aucun lien d\'invitation dans le presse-papiers</string>
-    <string name="clipboard_invalid">Le presse-papiers ne contient pas un lien findme://join#…</string>
-    <string name="clipboard_joined">Groupe rejoint depuis le presse-papiers</string>
+    <string name="syncing">Syncing…</string>
+    <string name="clipboard_empty">No invite link in the clipboard</string>
+    <string name="clipboard_invalid">The clipboard does not contain a findme://join#… link</string>
+    <string name="clipboard_joined">Group joined from the clipboard</string>
 
-    <!-- Paramètres -->
-    <string name="settings_title">Paramètres</string>
-    <string name="section_general">Général</string>
-    <string name="history_depth">Historique des positions conservé</string>
-    <string name="history_depth_summary">Les positions plus anciennes sont supprimées du serveur (WebDAV).</string>
-    <string name="logout">Effacer la session locale</string>
-    <string name="logout_done">Session locale effacée (mot de passe d\'application oublié).</string>
-    <string name="section_admin">Administration du groupe</string>
-    <string name="admin_only">Réservé à l\'administrateur du groupe</string>
-    <string name="copy_invite">Copier le lien d\'invitation</string>
-    <string name="invite_copied">Lien d\'invitation copié</string>
-    <string name="process_join_requests">Traiter les demandes d\'adhésion</string>
-    <string name="join_requests_done">%1$d demande(s) d\'adhésion traitée(s).</string>
-    <string name="exclude_member">Exclure le membre</string>
-    <string name="member_id_hint">memberId à exclure</string>
-    <string name="member_excluded">Membre %1$s… exclu (nouvelle époque MLS, fichiers supprimés).</string>
-    <string name="members_title">Membres du groupe</string>
-    <string name="section_sealed_key">Clé de déchiffrement (webapp PC)</string>
-    <string name="sealed_key_summary">Publie keystore.sealed dans FindMe/solo/ : la webapp locale sur PC pourra alors déchiffrer votre trace avec votre phrase de passe. Ne saisissez jamais votre mot de passe Murena ici.</string>
-    <string name="export_sealed_key">Exporter la clé scellée…</string>
-    <string name="sealed_key_passphrase">Phrase de passe (à retenir — elle ne sera pas stockée)</string>
-    <string name="sealed_key_passphrase_confirm">Confirmer la phrase de passe</string>
-    <string name="sealed_key_mismatch">Les phrases de passe ne correspondent pas</string>
-    <string name="sealed_key_too_short">Phrase de passe trop courte (8 caractères min.)</string>
-    <string name="sealed_key_done">Clé scellée publiée (FindMe/solo/keystore.sealed). Sur le PC : ouvrir la webapp, saisir cette phrase de passe, « Déverrouiller ».</string>
-    <string name="sealed_key_remember">Mémoriser sur cet appareil (chiffré) pour les mises à jour auto de la webapp</string>
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="section_general">General</string>
+    <string name="history_depth">Position history kept</string>
+    <string name="history_depth_summary">Older positions are deleted from the server (WebDAV).</string>
+    <string name="logout">Clear local session</string>
+    <string name="logout_done">Local session cleared (app password forgotten).</string>
+    <string name="section_admin">Group administration</string>
+    <string name="admin_only">Reserved for the group administrator</string>
+    <string name="copy_invite">Copy invite link</string>
+    <string name="invite_copied">Invite link copied</string>
+    <string name="process_join_requests">Process join requests</string>
+    <string name="join_requests_done">%1$d join request(s) processed.</string>
+    <string name="exclude_member">Exclude member</string>
+    <string name="member_id_hint">memberId to exclude</string>
+    <string name="member_excluded">Member %1$s… excluded (new MLS epoch, files deleted).</string>
+    <string name="members_title">Group members</string>
+    <string name="section_sealed_key">Decryption key (PC webapp)</string>
+    <string name="sealed_key_summary">Publishes keystore.sealed in FindMe/solo/: the local webapp on PC can then decrypt your trace with your passphrase. Never enter your Murena password here.</string>
+    <string name="export_sealed_key">Export sealed key…</string>
+    <string name="sealed_key_passphrase">Your Murena account password (local derivation, never transmitted)</string>
+    <string name="sealed_key_passphrase_confirm">Confirm Murena password</string>
+    <string name="sealed_key_mismatch">Passwords do not match</string>
+    <string name="sealed_key_too_short">Password too short (8 characters min.)</string>
+    <string name="sealed_key_done">Sealed key published (FindMe/solo/keystore.sealed). On PC: open the webapp, enter this passphrase, "Unlock".</string>
+    <string name="sealed_key_remember">Remember on this device (encrypted at rest, Keystore) for automatic webapp updates</string>
+    <string name="sealed_key_note">Nextcloud E2E model: the sealed trace key is derived from your Murena password, entered once here and in the webapp — never sent to the server.</string>
+    <string name="sealed_key_prompt_title">Enable the PC webapp?</string>
 
-    <!-- Écran de configuration (connexion / création / rejointe) -->
-    <string name="setup_tagline">Partage de position de groupe, chiffré de bout en bout (MLS).</string>
-    <string name="connect_murena">Se reconnecter à Murena</string>
-    <string name="join_section">Rejoindre un groupe (aucun compte requis)</string>
-    <string name="invite_hint">Lien findme://join#…</string>
-    <string name="join_button">Rejoindre avec ce lien</string>
-    <string name="group_section">Créer un groupe</string>
-    <string name="group_name_hint">Nom du groupe</string>
-    <string name="create_group">Créer le groupe</string>
-    <string name="signup_murena">Créer un compte Murena</string>
+    <!-- Setup screen (sign in / create / join) -->
+    <string name="setup_tagline">Group location sharing, end-to-end encrypted (MLS).</string>
+    <string name="connect_murena">Sign back in to Murena</string>
+    <string name="join_section">Join a group (no account required)</string>
+    <string name="invite_hint">Invite link findme://join#…</string>
+    <string name="join_button">Join with this link</string>
+    <string name="group_section">Create a group</string>
+    <string name="group_name_hint">Group name</string>
+    <string name="create_group">Create group</string>
+    <string name="signup_murena">Create a Murena account</string>
 
-    <!-- Mode solo (ADR 15) et premier démarrage -->
-    <string name="welcome_title">Bienvenue dans FindMe</string>
-    <string name="welcome_message">Connectez-vous à votre compte Murena pour enregistrer votre trace personnelle, ou rejoignez un groupe avec un lien d\'invitation.</string>
-    <string name="welcome_login">Se connecter à Murena</string>
-    <string name="welcome_join">Rejoindre un groupe</string>
-    <string name="welcome_later">Plus tard</string>
-    <string name="solo_scope">mode solo</string>
-    <string name="not_connected_scope">non connecté</string>
-    <string name="menu_trace">Ma trace</string>
-    <string name="menu_login">Connexion Murena…</string>
-    <string name="menu_refresh">Rafraîchir les positions</string>
-    <string name="trace_points">%1$d point(s) sur votre trace</string>
-    <string name="positions_pending">%1$d en attente (hors-ligne)</string>
-    <string name="focus_my_position">Centrer sur ma position / voir ma trace</string>
+    <!-- Solo mode (ADR 15) and first launch -->
+    <string name="welcome_title">Welcome to FindMe</string>
+    <string name="welcome_message">Sign in to your Murena account to record your personal trace, or join a group with an invite link.</string>
+    <string name="welcome_login">Sign in to Murena</string>
+    <string name="welcome_join">Join a group</string>
+    <string name="welcome_later">Later</string>
+    <string name="solo_scope">solo mode</string>
+    <string name="not_connected_scope">not connected</string>
+    <string name="menu_trace">My trace</string>
+    <string name="menu_login">Murena sign-in…</string>
+    <string name="menu_refresh">Refresh positions</string>
+    <string name="trace_points">%1$d point(s) on your trace</string>
+    <string name="positions_pending">%1$d pending (offline)</string>
+    <string name="focus_my_position">Center on my position / view my trace</string>
     <string name="trace_time_at">%1$s</string>
-    <string name="status_loc">Localisation disponible</string>
-    <string name="status_loc_off">Localisation indisponible (permission ou GPS éteint) — toucher pour vérifier</string>
-    <string name="status_account">Compte Murena connecté</string>
-    <string name="status_account_off">Non connecté à Murena</string>
-    <string name="status_group">Position partagée avec un groupe</string>
-    <string name="status_group_off">Aucun groupe partagé</string>
+    <string name="status_loc">Location available</string>
+    <string name="status_loc_off">Location unavailable (permission or GPS off) — tap to check</string>
+    <string name="status_account">Murena account connected</string>
+    <string name="status_account_off">Not connected to Murena</string>
+    <string name="status_group">Position shared with a group</string>
+    <string name="status_group_off">No group shared</string>
+    <string name="status_tip_loc_on">📍 Location: active (GPS or network). Used to record your position.</string>
+    <string name="status_tip_loc_off">📍 Location: inactive (missing permission or GPS off). Tap to re-enable.</string>
+    <string name="status_tip_account_on">☁️ Murena account: connected (%1$s). Your private trace is stored in FindMe/solo/.</string>
+    <string name="status_tip_account_off">☁️ Murena account: not connected. Sign in to record your trace (Settings menu).</string>
+    <string name="status_tip_group_on">👥 Group: “%1$s” — your latest position is shared with its members.</string>
+    <string name="status_tip_group_off">👥 Group: none. Only your private (solo) trace is active; join or create a group to share.</string>
+
+    <!-- Startup settings check (daemon mode) -->
+    <string name="onboarding_title">Recommended settings</string>
+    <string name="onboarding_need_fine_location">Allow "Location" permission</string>
+    <string name="onboarding_need_background_location">Allow location "All the time" (background)</string>
+    <string name="onboarding_need_notifications">Allow notifications (sharing service)</string>
+    <string name="onboarding_need_battery">Battery "Unrestricted" (otherwise recording stops when the app is closed)</string>
+    <string name="onboarding_need_gps">Enable location (GPS or network) in system settings</string>
+    <string name="onboarding_open_settings">Open settings</string>
+    <string name="onboarding_later">Later</string>
+    <string name="onboarding_dont_show_again">Don\'t show these messages again</string>
 </resources>

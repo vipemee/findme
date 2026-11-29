@@ -1,50 +1,50 @@
 package org.findme.app.mls
 
 /**
- * Moteur MLS (RFC 9420) — interface unique par laquelle passent tous les blobs écrits sur le
- * backend WebDAV (config.bin, mls/, pos/, hist/) et tous les messages applicatifs
- * (positions GeoJSON, config). Le serveur ne voit que des blobs chiffrés (zero-knowledge).
+ * MLS engine (RFC 9420) — single interface through which all blobs written to the
+ * WebDAV backend (config.bin, mls/, pos/, hist/) and all application messages
+ * (GeoJSON positions, config) pass. The server only sees encrypted blobs (zero-knowledge).
  *
- * Implémentation : [MlsKmpEngine] (mls-kmp, `com.vitorpamplona.mls:mls`) — RFC 9420 en pur
- * Kotlin, interopérable avec MLS-TS (web V2) et OpenMLS car MLS est standardisé (ADR 6).
+ * Implementation: [MlsKmpEngine] (mls-kmp, `com.vitorpamplona.mls:mls`) — pure-Kotlin RFC 9420,
+ * interoperable with MLS-TS (web V2) and OpenMLS because MLS is standardized (ADR 6).
  *
- * Tant que [MlsEngines.engine] n'est pas renseigné (au démarrage, FindMeApp le branche),
- *   [MlsEngines.get] lève [MlsEngineUnavailableException] et AUCUN contenu n'est écrit en
- *   clair : la création de groupe échoue proprement avant de toucher au serveur.
+ * As long as [MlsEngines.engine] is not set (at startup, FindMeApp plugs it in),
+ *   [MlsEngines.get] throws [MlsEngineUnavailableException] and NO content is written in
+ *   cleartext: group creation fails cleanly before touching the server.
  */
 interface MlsEngine {
 
     val groupId: String?
     val epoch: Long
 
-    /** Crée le groupe MLS localement (epoch 0). Renvoie l'état à persister + la KeyPackage. */
+    /** Creates the MLS group locally (epoch 0). Returns the state to persist + the KeyPackage. */
     fun createGroup(groupId: String, memberId: String): CreatedGroup
 
-    /** Génère la KeyPackage MLS à publier dans keypackages/<memberId>.bin pour demander l'adhésion. */
+    /** Generates the MLS KeyPackage to publish in keypackages/<memberId>.bin to request membership. */
     fun prepareJoin(memberId: String): ByteArray
 
-    /** Rejoint un groupe depuis un Welcome MLS relayé via mls/. Renvoie l'état à persister. */
+    /** Joins a group from an MLS Welcome relayed via mls/. Returns the state to persist. */
     fun joinGroup(welcome: ByteArray): ByteArray
 
-    /** KeyPackage publique à publier dans keypackages/<memberId>.bin (publique par conception). */
+    /** Public KeyPackage to publish in keypackages/<memberId>.bin (public by design). */
     fun exportKeyPackage(): ByteArray
 
-    /** Émet Welcome + Commit d'ajout pour la KeyPackage d'un membre (relayés via mls/). */
+    /** Emits Welcome + Commit to add a member's KeyPackage (relayed via mls/). */
     fun addMember(keyPackage: ByteArray): AddMemberResult
 
-    /** Applique un message MLS relayé (Commit/Proposal) reçu du dossier mls/. */
+    /** Applies a relayed MLS message (Commit/Proposal) received from the mls/ folder. */
     fun processRelayedMessage(message: ByteArray)
 
-    /** Commit de retrait d'un membre → nouvelle époque : l'exclu ne peut plus rien déchiffrer. */
+    /** Removal Commit for a member → new epoch: the excluded member can no longer decrypt anything. */
     fun removeMember(memberId: String): ByteArray
 
-    /** Chiffre un message applicatif (position GeoJSON, config) dans l'epoch courante. */
+    /** Encrypts an application message (GeoJSON position, config) in the current epoch. */
     fun encryptApplicationMessage(plaintext: ByteArray): ByteArray
 
-    /** Déchiffre un message applicatif reçu (config.bin, pos/, hist/). */
+    /** Decrypts a received application message (config.bin, pos/, hist/). */
     fun decryptApplicationMessage(ciphertext: ByteArray): ByteArray
 
-    /** État MLS sérialisé (à stocker chiffré via SecureStore). */
+    /** Serialized MLS state (to be stored encrypted via SecureStore). */
     fun exportState(): ByteArray
     fun importState(state: ByteArray)
 }
@@ -55,25 +55,25 @@ data class AddMemberResult(val welcome: ByteArray, val commit: ByteArray)
 
 class MlsEngineUnavailableException(message: String) : Exception(message)
 
-/** Point d'ancrage du moteur MLS — renseigné par FindMeApp au démarrage (MlsKmpEngine). */
+/** Anchor point of the MLS engine — set by FindMeApp at startup (MlsKmpEngine). */
 object MlsEngines {
 
     @Volatile
     var engine: MlsEngine? = null
 
     /**
-     * Moteur MLS du mode solo (groupe à un seul membre, dossier FindMe/solo/ du compte
-     * Murena) — indépendant du moteur de groupe partagé, restauré depuis son propre état.
+     * Solo-mode MLS engine (single-member group, the account's FindMe/solo/ folder
+     * Murena) — independent of the shared-group engine, restored from its own state.
      */
     @Volatile
     var soloEngine: MlsEngine? = null
 
     fun get(): MlsEngine = engine ?: throw MlsEngineUnavailableException(
-        "Moteur MLS non branché (FindMeApp ne l'a pas initialisé). " +
-            "Aucun blob n'est écrit en clair sans moteur MLS."
+        "MLS engine not plugged in (FindMeApp did not initialize it). " +
+            "No blob is written in cleartext without an MLS engine."
     )
 
     fun getSolo(): MlsEngine = soloEngine ?: throw MlsEngineUnavailableException(
-        "Moteur MLS solo non branché (FindMeApp ne l'a pas initialisé)."
+        "Solo MLS engine not plugged in (FindMeApp did not initialize it)."
     )
 }

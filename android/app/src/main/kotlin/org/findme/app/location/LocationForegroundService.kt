@@ -27,12 +27,12 @@ import org.findme.app.webdav.DavCredentials
 import org.findme.app.webdav.WebDavClient
 
 /**
- * Service foreground de partage continu (foregroundServiceType="location", notification
- * persistante obligatoire). Boucle adaptative (ADR 10) : à chaque cycle, position courante
- * (LocationProvider) → GeoJSON RFC 7946 → chiffrement MLS → PUT pos/ + hist/, puis synchro
- * entrante (positions des autres membres + messages MLS relayés) et purge coopérative de
- * l'historique. Intervalle : 15–30 s en véhicule, 1–2 min à pied, 5–15 min à l'arrêt.
- * Aucun wakelock. En arrière-plan, WorkManager prendra le relais (étape suivante).
+ * Continuous sharing foreground service (foregroundServiceType="location", persistent notification
+ * mandatory). Adaptive loop (ADR 10): each cycle, current position
+ * (LocationProvider) → GeoJSON RFC 7946 → MLS encryption → PUT pos/ + hist/, then incoming sync
+ * (other members' positions + relayed MLS messages) and cooperative history purge.
+ * Interval: 15–30 s in a vehicle, 1–2 min on foot, 5–15 min stopped.
+ * No wakelock. In the background, WorkManager takes over (next step).
  */
 class LocationForegroundService : Service() {
 
@@ -47,7 +47,7 @@ class LocationForegroundService : Service() {
         var running = false
             private set
 
-        /** Dernières positions connues (GeoJSON chiffré/déchiffré), pour la carte. */
+        /** Last known positions (encrypted/decrypted GeoJSON), for the map. */
         @Volatile
         var lastPointsJson: String = "[]"
 
@@ -98,14 +98,14 @@ class LocationForegroundService : Service() {
         val engine = try {
             MlsEngines.get()
         } catch (e: Exception) {
-            LogFile.log(TAG, "moteur MLS indisponible, arrêt: ${e.message}")
+            LogFile.log(TAG, "MLS engine unavailable, stopping: ${e.message}")
             shutdown()
             return
         }
-        // La session est relue à CHAQUE cycle : si l'utilisateur recrée/rejoint un autre groupe
-        // pendant que le service tourne, on reswitch de groupe au lieu de publier dans l'ancien.
-        // Sans session de groupe mais avec un compte Murena : mode solo (ADR 15), la trace
-        // personnelle est enregistrée dans FindMe/solo/ du compte.
+        // The session is re-read EVERY cycle: if the user creates/joins another group
+        // while the service is running, we switch groups instead of publishing to the old one.
+        // No group session but with a Murena account: solo mode (ADR 15), the personal trace
+        // is recorded in the account's FindMe/solo/.
         var currentGroupId: String? = null
         var sync: GroupSync? = null
         var solo: SoloSync? = null
@@ -113,7 +113,7 @@ class LocationForegroundService : Service() {
             val session = SecureStore.loadGroupSession(this)
             val account = SecureStore.loadAccount(this)
             if (session == null && account == null) {
-                LogFile.log(TAG, "ni groupe ni compte Murena — arrêt du service")
+                LogFile.log(TAG, "neither group nor Murena account — stopping service")
                 shutdown()
                 return
             }
@@ -122,38 +122,38 @@ class LocationForegroundService : Service() {
                 val loc = LocationProvider.getFreshLocation(this)
                 lastSpeed = if (loc.hasSpeed()) loc.speed else null
                 geojson = LocationProvider.buildGeoJson(loc)
-                // ADR 15 révisé : TOUTE position est d'abord enregistrée dans le dossier PRIVÉ
-                // du compte Murena (FindMe/solo/) + le cache local systématique — c'est la trace
-                // personnelle, identique en mode solo et en mode groupe.
+                // Revised ADR 15: EVERY position is first recorded in the account's PRIVATE folder
+                // (FindMe/solo/) + the systematic local cache — this is the personal trace,
+                // identical in solo mode and in group mode.
                 if (account != null) {
                     if (solo == null) {
                         val base = WebDavClient().findAccountBase(account.server, DavCredentials.Account(account.loginName, account.appPassword))
                         solo = SoloSync.prepare(this, WebDavClient(), account, base, SecureStore.getOrCreateMemberId(this))
                     }
-                    // Hors-ligne : on réexpédie d'abord la file d'attente dans le dossier privé.
+                    // Offline: the queue is flushed to the private folder first.
                     PositionOutbox.flush(this) { pending -> solo!!.publishPosition(this, pending) }
                     solo!!.publishPosition(this, geojson)
                     solo!!.purgeRetention(SecureStore.loadUserRetentionDays(this))
                 }
-                // Dossier partagé du groupe : SEULE la dernière position y est publiée.
+                // Shared group folder: ONLY the latest position is published there.
                 if (session != null) {
                     if (sync == null || session.groupId != currentGroupId) {
                         currentGroupId = session.groupId
                         sync = GroupSync.forSession(WebDavClient(), engine, session, account)
-                        LogFile.log(TAG, "session active: groupe ${session.groupId.take(8)}… (${session.role})")
+                        LogFile.log(TAG, "active session: group ${session.groupId.take(8)}… (${session.role})")
                     }
                     sync!!.publishPosition(this, geojson)
                     val points = sync!!.syncPositions(this)
                     lastPointsJson = points.toString()
                     sync!!.purgeRetention()
-                    LogFile.log(TAG, "cycle OK (groupe ${session.groupId.take(8)}…, ${points.length()} position(s) connue(s))")
+                    LogFile.log(TAG, "cycle OK (group ${session.groupId.take(8)}…, ${points.length()} known position(s))")
                 } else {
-                    LogFile.log(TAG, "cycle OK (solo, trace dans le dossier privé)")
+                    LogFile.log(TAG, "cycle OK (solo, trace in the private folder)")
                 }
             } catch (e: Exception) {
-                // Réseau indisponible (ou serveur down) : la position part en file d'attente
-                // locale et sera réexpédiée dès que Murena sera à nouveau joignable.
-                LogFile.log(TAG, "cycle erreur (position en file d'attente): ${e.message}")
+                // Network unavailable (or server down): the position goes to the local queue
+                // and will be re-sent as soon as Murena is reachable again.
+                LogFile.log(TAG, "cycle error (position queued): ${e.message}")
                 val gj = geojson ?: try {
                     LocationProvider.buildGeoJson(LocationProvider.getFreshLocation(this))
                 } catch (e2: Exception) {
@@ -162,7 +162,7 @@ class LocationForegroundService : Service() {
                 if (gj != null) {
                     PositionOutbox.enqueue(this, gj)
                 } else {
-                    LogFile.log(TAG, "mise en file d'attente impossible: aucune position disponible")
+                    LogFile.log(TAG, "cannot queue: no position available")
                 }
             }
             delay(AdaptiveInterval.next(detector?.moving ?: true, lastSpeed))
@@ -187,15 +187,15 @@ class LocationForegroundService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Partage de position", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL_ID, "Location sharing", NotificationManager.IMPORTANCE_LOW)
             )
         }
     }
 
     private fun buildNotification(): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("FindMe — enregistrement de position actif")
-            .setContentText("Votre position chiffrée (MLS) est enregistrée sur Murena et/ou partagée avec votre groupe.")
+            .setContentTitle("FindMe — location recording active")
+            .setContentText("Your encrypted (MLS) position is recorded on Murena and/or shared with your group.")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setOngoing(true)
             .build()

@@ -8,18 +8,18 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Clé de déchiffrement « scellée » (modèle Nextcloud E2E) : l'état MLS du groupe solo est
- * chiffré avec une clé dérivée d'une phrase de passe choisie par l'utilisateur, puis publié
- * dans le dossier WebDAV (`FindMe/solo/keystore.sealed`). La phrase n'est jamais transmise
- * ni stockée : elle est re-saisie sur chaque appareil (ex. la webapp locale sur PC).
+ * "Sealed" decryption key (Nextcloud E2E model): the solo group's MLS state is
+ * encrypted with a key derived from a passphrase chosen by the user, then published
+ * in the WebDAV folder (`FindMe/solo/keystore.sealed`). The passphrase is never transmitted
+ * or stored: it is re-entered on each device (e.g. the local webapp on PC).
  *
- * Format (identique côté navigateur, voir viewer/src/decrypt.js) :
+ * Format (identical in the browser, see viewer/src/decrypt.js):
  * ```
- * "FNDMKEY1" (8 octets) || salt (16) || iv (12) || ciphertext AES-256-GCM (tag en suffixe)
- * clé = PBKDF2-HMAC-SHA256(phrase, salt, 600 000 itérations, 32 octets)
+ * "FNDMKEY1" (8 bytes) || salt (16) || iv (12) || ciphertext AES-256-GCM (tag en suffixe)
+ * key = PBKDF2-HMAC-SHA256(passphrase, salt, 600,000 iterations, 32 bytes)
  * ```
- * Ne JAMAIS utiliser le mot de passe d'application WebDAV comme phrase : il transite sur le
- * serveur (header Basic) et pourrait être testé hors ligne contre la clé scellée.
+ * NEVER use the WebDAV app password as the passphrase: it transits on the
+ * server (Basic header) and could be tested offline against the sealed key.
  */
 object SealedKey {
 
@@ -30,7 +30,7 @@ object SealedKey {
     private const val IV_LEN = 12
     private const val GCM_TAG_BITS = 128
 
-    /** Scelle l'état MLS avec la phrase de passe. */
+    /** Seals the MLS state with the passphrase. */
     fun seal(state: ByteArray, passphrase: String): ByteArray {
         val salt = ByteArray(SALT_LEN).also { SecureRandom().nextBytes(it) }
         val iv = ByteArray(IV_LEN).also { SecureRandom().nextBytes(it) }
@@ -47,10 +47,10 @@ object SealedKey {
         return buf
     }
 
-    /** Ouvre une clé scellée (test/local) — lève une exception si la phrase est fausse. */
+    /** Opens a sealed key (test/local) — throws if the passphrase is wrong. */
     fun unseal(sealed: ByteArray, passphrase: String): ByteArray {
-        require(sealed.size > MAGIC.length + SALT_LEN + IV_LEN) { "clé scellée trop courte" }
-        require(String(sealed.copyOfRange(0, MAGIC.length), Charsets.US_ASCII) == MAGIC) { "magic inconnu" }
+        require(sealed.size > MAGIC.length + SALT_LEN + IV_LEN) { "sealed key too short" }
+        require(String(sealed.copyOfRange(0, MAGIC.length), Charsets.US_ASCII) == MAGIC) { "unknown magic" }
         val salt = sealed.copyOfRange(MAGIC.length, MAGIC.length + SALT_LEN)
         val iv = sealed.copyOfRange(MAGIC.length + SALT_LEN, MAGIC.length + SALT_LEN + IV_LEN)
         val ct = sealed.copyOfRange(MAGIC.length + SALT_LEN + IV_LEN, sealed.size)

@@ -54,14 +54,14 @@ import org.maplibre.android.maps.Style
 import java.util.Locale
 
 /**
- * Écran d'accueil de l'app (launcher) : la carte des positions du groupe.
+ * App home screen (launcher): the map of the group's positions.
  *
- * - En-tête : pastille d'état du partage + menu (coller un lien d'invitation depuis le
- *   presse-papiers, gérer le groupe, paramètres).
- * - Bouton flottant bien visible en bas à droite pour démarrer/arrêter le partage de position.
- * - Les positions du groupe (déchiffrées MLS) sont synchronisées à l'ouverture et toutes les
- *   45 s tant que l'écran est visible, puis redessinées sur la carte.
- * - Sans session de groupe, l'app renvoie vers l'écran de configuration (HomeActivity).
+ * - Header: sharing status chip + menu (paste an invite link from the
+ *   clipboard, manage the group, settings).
+ * - Highly visible floating button at the bottom right to start/stop location sharing.
+ * - The group's positions (MLS-decrypted) are synced on open and every
+ *   45 s while the screen is visible, then redrawn on the map.
+ * - Without a group session, the app redirects to the setup screen (HomeActivity).
  */
 class MapActivity : AppCompatActivity() {
 
@@ -69,7 +69,10 @@ class MapActivity : AppCompatActivity() {
         private const val TAG = "MapActivity"
         private const val POLL_MS = 45_000L
 
-        /** Passé par HomeActivity après une connexion Murena : démarre l'enregistrement solo. */
+        /** Minimum visible width in trace mode (m): avoids excessive zoom when points are close. */
+        private const val MIN_TRACE_WIDTH_M = 150.0
+
+        /** Passed by HomeActivity after a Murena sign-in: starts solo recording. */
         const val EXTRA_AUTO_START_SOLO = "auto_start_solo"
     }
 
@@ -82,10 +85,10 @@ class MapActivity : AppCompatActivity() {
     private val markers = mutableListOf<Marker>()
     private val polygons = mutableListOf<Polygon>()
     private val lines = mutableListOf<Polyline>()
-    /** Suivi auto de la position : désactivé dès que l'utilisateur déplace/zoome la carte. */
+    /** Auto-follow of the position: disabled as soon as the user pans/zooms the map. */
     private var userMovedCamera = false
 
-    /** Dernière position propre publiée (ancre du suivi auto). */
+    /** Last published own position (anchor of auto-follow). */
     private var lastOwnLatLng: LatLng? = null
 
     override fun onDestroy() {
@@ -97,14 +100,18 @@ class MapActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         LogFile.init(this)
 
-        // Premier démarrage (ni compte Murena ni groupe) : la carte s'ouvre quand même (ADR 15)
-        // avec la position courante de l'appareil, et une invitation à se connecter ou à
-        // rejoindre un groupe est affichée.
+        // First launch (no Murena account, no group): the map still opens (ADR 15)
+        // with the device's current position, and an invitation to sign in or
+        // join a group is shown.
         val freshInstall = SecureStore.loadGroupSession(this) == null &&
             SecureStore.loadAccount(this) == null &&
             SecureStore.loadPendingJoin(this) == null
 
-        // Init du SDK natif AVANT l'inflation du layout (le MapView XML exige MapLibre initialisé).
+        // ADR 16: on app open, offer once to enable the sealed trace
+        // for the PC webapp (only shown if no password is remembered yet).
+        SealedKeyPrompt.maybePrompt(this, uiScope)
+
+        // Init the native SDK BEFORE inflating the layout (the MapView XML requires MapLibre initialized).
         MapLibre.getInstance(this)
         binding = ActivityMapBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -112,7 +119,7 @@ class MapActivity : AppCompatActivity() {
         binding.mapView.onCreate(savedInstanceState)
         binding.mapView.getMapAsync { m ->
             map = m
-            // Un déplacement manuel (doigt) ou un zoom manuel coupe le suivi auto.
+            // A manual pan (finger) or zoom cuts auto-follow.
             m.addOnCameraMoveStartedListener { reason ->
                 if (reason == org.maplibre.android.maps.MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                     userMovedCamera = true
@@ -121,14 +128,17 @@ class MapActivity : AppCompatActivity() {
             val styleJson = try {
                 loadAsset("osm-style.json")
             } catch (e: Exception) {
-                LogFile.log(TAG, "style illisible: ${e.message}")
+                LogFile.log(TAG, "unreadable style: ${e.message}")
                 return@getMapAsync
             }
             m.setStyle(Style.Builder().fromJson(styleJson)) { refreshPositions() }
         }
 
+        // Startup check of the settings required for background operation.
+        OnboardingChecker.maybePrompt(this)
+
         binding.fabShare.setOnClickListener { toggleSharing() }
-        // Le bouton focus bascule entre la position live et « Ma trace » ; son icône reflète le mode.
+        // The focus button toggles between live position and "My trace"; its icon reflects the mode.
         binding.fabFocus.setOnClickListener { toggleTrace() }
         updateShareUi()
 
@@ -136,7 +146,7 @@ class MapActivity : AppCompatActivity() {
             showWelcomeDialog()
             showOwnPositionLocally()
         }
-        // Connexion Murena fraîche sans groupe : démarre l'enregistrement de la trace solo.
+        // Fresh Murena sign-in without a group: start recording the solo trace.
         if (intent.getBooleanExtra(EXTRA_AUTO_START_SOLO, false) &&
             SecureStore.loadAccount(this) != null &&
             SecureStore.loadGroupSession(this) == null &&
@@ -145,8 +155,8 @@ class MapActivity : AppCompatActivity() {
             toggleSharing()
         }
 
-        // Alarme périodique de synchro en arrière-plan + reprise du service foreground
-        // si le partage était actif à la fermeture de l'app.
+        // Periodic background sync alarm + foreground service restart
+        // if sharing was active when the app closed.
         SyncScheduler.enqueue(this)
         if (SecureStore.loadSharingActive(this)) {
             LocationForegroundService.start(this)
@@ -154,8 +164,8 @@ class MapActivity : AppCompatActivity() {
     }
 
     /**
-     * Premier démarrage : invite à se connecter à Murena (mode solo + admin de groupe) ou à
-     * rejoindre un groupe avec un lien d'invitation.
+     * First launch: invite to sign in to Murena (solo mode + group admin) or to
+     * join a group with an invite link.
      */
     private fun showWelcomeDialog() {
         androidx.appcompat.app.AlertDialog.Builder(this)
@@ -172,9 +182,9 @@ class MapActivity : AppCompatActivity() {
     }
 
     /**
-     * Premier démarrage sans compte : affiche la position courante de l'appareil sur la carte
-     * (en local uniquement, rien n'est enregistré tant qu'aucun compte Murena n'est connecté).
-     * Dernière position connue affichée immédiatement, puis fix frais en arrière-plan.
+     * First launch without an account: show the device's current position on the map
+     * (locally only, nothing is recorded until a Murena account is signed in).
+     * Last known position shown immediately, then a fresh fix in the background.
      */
     private fun showOwnPositionLocally() {
         val perms = mutableListOf(
@@ -194,12 +204,12 @@ class MapActivity : AppCompatActivity() {
                     drawPoints(JSONArray().put(JSONObject(feature)))
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "position locale: ${e.message}")
+                LogFile.log(TAG, "local position: ${e.message}")
             }
         }
     }
 
-    /** Affiche immédiatement la dernière position connue (sans attendre le GPS). */
+    /** Shows the last known position immediately (without waiting for GPS). */
     private fun drawLastKnownOwnPosition() {
         val loc = org.findme.app.location.LocationProvider.lastKnown(this) ?: return
         val feature = org.findme.app.location.LocationProvider.buildGeoJson(loc)
@@ -211,7 +221,7 @@ class MapActivity : AppCompatActivity() {
         }
     }
 
-    /** Bouton focus en mode live : centre la carte sur la position courante et réactive le suivi. */
+    /** Focus button in live mode: centers the map on the current position and re-enables follow. */
     private fun focusOnMyPosition() {
         drawLastKnownOwnPosition()
         userMovedCamera = false
@@ -231,11 +241,11 @@ class MapActivity : AppCompatActivity() {
         }
     }
 
-    // --- Menu : coller un lien d'invitation, gérer le groupe, paramètres ---
+    // --- Menu: paste an invite link, manage the group, settings ---
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.menu_map, menu)
-        // La connexion Murena est proposée depuis le menu si aucun compte n'est enregistré.
+        // Murena sign-in is offered from the menu if no account is saved.
         menu.findItem(R.id.action_login)?.isVisible = SecureStore.loadAccount(this) == null
         return true
     }
@@ -266,7 +276,7 @@ class MapActivity : AppCompatActivity() {
         }
     }
 
-    /** Colle le presse-papiers et, si c'est un lien findme://join#…, rejoint le groupe. */
+    /** Pastes the clipboard and, if it is a findme://join#… link, joins the group. */
     private fun pasteInviteFromClipboard() {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip: ClipData? = cm.primaryClip
@@ -282,7 +292,7 @@ class MapActivity : AppCompatActivity() {
         joinGroup(text)
     }
 
-    // --- Partage de position : bouton flottant ---
+    // --- Location sharing: floating button ---
 
     private val reqPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
@@ -291,14 +301,15 @@ class MapActivity : AppCompatActivity() {
                     ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
                     != PackageManager.PERMISSION_GRANTED
                 ) {
-                    // API 29+ : la localisation en arrière-plan se demande séparément.
+                    // API 29+: background location is requested separately.
                     reqBackgroundLocation.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
                 }
                 SecureStore.saveSharingActive(this, true)
                 LocationForegroundService.start(this)
+                SyncScheduler.enqueue(this) // intervalle 5 min tant que le partage est actif
                 updateShareUi()
             } else {
-                Toast.makeText(this, "Permission localisation refusée", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Location permission denied", Toast.LENGTH_LONG).show()
             }
         }
 
@@ -309,6 +320,7 @@ class MapActivity : AppCompatActivity() {
         if (SecureStore.loadSharingActive(this)) {
             SecureStore.saveSharingActive(this, false)
             LocationForegroundService.stop(this)
+            SyncScheduler.enqueue(this) // repasse en intervalle 15 min (hors partage)
             updateShareUi()
             return
         }
@@ -333,14 +345,17 @@ class MapActivity : AppCompatActivity() {
     }
 
     /**
-     * 3 petits indicateurs en haut de la carte : localisation disponible (permission +
-     * provider allumé — toucher pour re-vérifier), compte Murena connecté, position partagée
-     * avec au moins un groupe. Vert = OK, gris = non.
+     * 3 small indicators at the top of the map: location available (permission +
+     * provider on — tap to re-check), Murena account signed in, position shared
+     * with at least one group. The MEANINGFUL icon is always shown (white on a dot);
+     * the state is given by the dot color on the Okabe-Ito colorblind-safe palette
+     * (blue #0072B2 = OK, orange #E69F00 = issue). Tap shows a detailed explanation.
      */
     private fun updateStatusIcons() {
-        // Icônes blanches sur pastille verte (OK) ou rouge (KO) : contraste fort sur la carte.
-        fun setStatus(iv: android.widget.ImageView, ok: Boolean, descOk: Int, descKo: Int) {
+        fun setStatus(iv: android.widget.ImageView, ok: Boolean, icon: Int, descOk: Int, descKo: Int) {
+            iv.setImageResource(icon)
             iv.setColorFilter(android.graphics.Color.WHITE)
+            iv.alpha = 1.0f
             iv.background = ContextCompat.getDrawable(this, if (ok) R.drawable.status_dot_ok else R.drawable.status_dot_ko)
             iv.contentDescription = getString(if (ok) descOk else descKo)
         }
@@ -351,9 +366,9 @@ class MapActivity : AppCompatActivity() {
             lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
                 lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
         }
-        setStatus(binding.ivLoc, locOk, R.string.status_loc, R.string.status_loc_off)
-        binding.ivLoc.setImageResource(R.drawable.ic_my_location)
+        setStatus(binding.ivLoc, locOk, R.drawable.ic_my_location, R.string.status_loc, R.string.status_loc_off)
         binding.ivLoc.setOnClickListener {
+            Toast.makeText(this, getString(if (locOk) R.string.status_tip_loc_on else R.string.status_tip_loc_off), Toast.LENGTH_LONG).show()
             if (!locOk) {
                 reqPermissions.launch(
                     arrayOf(
@@ -365,22 +380,40 @@ class MapActivity : AppCompatActivity() {
             updateStatusIcons()
         }
 
-        val accountOk = SecureStore.loadAccount(this) != null
-        setStatus(binding.ivAccount, accountOk, R.string.status_account, R.string.status_account_off)
-        binding.ivAccount.setImageResource(R.drawable.ic_person)
+        val account = SecureStore.loadAccount(this)
+        val accountOk = account != null
+        setStatus(binding.ivAccount, accountOk, R.drawable.ic_person, R.string.status_account, R.string.status_account_off)
+        binding.ivAccount.setOnClickListener {
+            val a = account
+            val msg = if (a != null) {
+                getString(R.string.status_tip_account_on, a.loginName)
+            } else {
+                getString(R.string.status_tip_account_off)
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        }
 
-        val groupOk = SecureStore.loadGroupSession(this) != null
-        setStatus(binding.ivGroup, groupOk, R.string.status_group, R.string.status_group_off)
-        binding.ivGroup.setImageResource(R.drawable.ic_group)
+        val session = SecureStore.loadGroupSession(this)
+        val groupOk = session != null
+        setStatus(binding.ivGroup, groupOk, R.drawable.ic_group, R.string.status_group, R.string.status_group_off)
+        binding.ivGroup.setOnClickListener {
+            val s = session
+            val msg = if (s != null) {
+                getString(R.string.status_tip_group_on, s.groupName.ifEmpty { s.groupId.take(8) })
+            } else {
+                getString(R.string.status_tip_group_off)
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        }
     }
 
-    // --- Synchro des positions et affichage ---
+    // --- Position sync and display ---
 
     override fun onResume() {
         super.onResume()
         binding.mapView.onResume()
-        // Jointure en attente de validation par l'admin : HomeActivity la reprend et ouvrira
-        // la carte dès que le Welcome arrivera.
+        // Join pending admin approval: HomeActivity resumes it and will open
+        // the map as soon as the Welcome arrives.
         if (SecureStore.loadGroupSession(this) == null && SecureStore.loadPendingJoin(this) != null) {
             startActivity(Intent(this, HomeActivity::class.java))
         }
@@ -406,15 +439,18 @@ class MapActivity : AppCompatActivity() {
     }
 
     /**
-     * Rafraîchissement manuel (bouton toolbar) ou à l'ouverture : publie d'abord la position
-     * courante de l'appareil (mise à jour immédiate sur la carte), puis resynchronise toutes
-     * les positions et redessine.
+     * Manual refresh (toolbar button) or on open: first publishes the device's current position
+     * (immediate update on the map), then re-syncs all
+     * positions and redraws.
      */
     private fun refreshPositions() {
+        // Show the last known position right away: the map zooms immediately
+        // without waiting for the fresh GPS fix + the network sync below.
+        drawLastKnownOwnPosition()
         uiScope.launch(Dispatchers.IO) {
             try {
-                // 1. Position courante publiée tout de suite (hors-ligne : file d'attente).
-                // maxLastKnownAgeMs = 0 : rafraîchissement manuel = fix neuf demandé au GPS.
+                // 1. Current position published right away (offline: queue).
+                // maxLastKnownAgeMs = 0: manual refresh = fresh fix requested from GPS.
                 try {
                     val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity, maxLastKnownAgeMs = 0L)
                     val geojson = org.findme.app.location.LocationProvider.buildGeoJson(loc)
@@ -422,7 +458,7 @@ class MapActivity : AppCompatActivity() {
                     lastOwnLatLng = LatLng(cc.getDouble(1), cc.getDouble(0))
                     val session = SecureStore.loadGroupSession(this@MapActivity)
                     val account = SecureStore.loadAccount(this@MapActivity)
-                    // Dossier privé du compte : toute position y est enregistrée (trace).
+                    // Account private folder: every position is recorded there (trace).
                     if (account != null) {
                         val base = dav.findAccountBase(
                             account.server,
@@ -435,7 +471,7 @@ class MapActivity : AppCompatActivity() {
                             PositionOutbox.enqueue(this@MapActivity, geojson)
                         }
                     }
-                    // Dossier partagé du groupe : dernière position uniquement.
+                    // Group shared folder: latest position only.
                     if (session != null) {
                         val sync = GroupSync.forSession(dav, MlsEngines.get(), session, account)
                         try {
@@ -445,9 +481,9 @@ class MapActivity : AppCompatActivity() {
                         }
                     }
                 } catch (e: Exception) {
-                    LogFile.log(TAG, "refresh: position courante indisponible: ${e.message}")
+                    LogFile.log(TAG, "refresh: current position unavailable: ${e.message}")
                 }
-                // 2. Resynchro complète + redessin.
+                // 2. Full re-sync + redraw.
                 val points = syncOnce()
                 withContext(Dispatchers.Main) { drawPoints(points) }
             } catch (e: Exception) {
@@ -466,9 +502,9 @@ class MapActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 LogFile.log(TAG, "flush outbox: ${e.message}")
             }
-            return sync.syncPositions(this@MapActivity, all = true) // carte = toutes les positions
+            return sync.syncPositions(this@MapActivity, all = true) // map = all positions
         }
-        // Mode solo : notre propre position enregistrée sur le compte Murena.
+        // Solo mode: our own position recorded on the Murena account.
         val account = SecureStore.loadAccount(this@MapActivity) ?: return JSONArray()
         val base = dav.findAccountBase(
             account.server,
@@ -484,17 +520,17 @@ class MapActivity : AppCompatActivity() {
         return JSONArray().put(current)
     }
 
-    // --- Trace personnelle (dossier privé du compte) : heatmap + frise temporelle ---
+    // --- Personal trace (account private folder): heatmap + timeline ---
 
     private var traceMode = false
     private var tracePoints: JSONArray = JSONArray()
     private var highlightMarker: Marker? = null
 
-    /** Bascule entre la vue « positions live » et la vue « ma trace » (heatmap + timeline). */
+    /** Toggles between the "live positions" view and the "my trace" view (heatmap + timeline). */
     private fun toggleTrace() {
         val account = SecureStore.loadAccount(this) ?: return
         traceMode = !traceMode
-        // L'icône du bouton focus reflète le mode courant.
+        // The focus button icon reflects the current mode.
         binding.fabFocus.setImageResource(if (traceMode) R.drawable.ic_trace else R.drawable.ic_focus)
         binding.fabFocus.contentDescription = getString(if (traceMode) R.string.menu_trace else R.string.focus_my_position)
         if (!traceMode) {
@@ -506,6 +542,13 @@ class MapActivity : AppCompatActivity() {
             refreshPositions()
             return
         }
+        // Show the locally cached trace immediately, then refresh from the network.
+        val cached = SecureStore.loadOwnTrace(this@MapActivity)
+        if (cached.length() > 0) {
+            tracePoints = cached
+            drawHeatmap(cached)
+            setupTraceTimeline(cached)
+        }
         uiScope.launch(Dispatchers.IO) {
             try {
                 val base = dav.findAccountBase(
@@ -513,8 +556,8 @@ class MapActivity : AppCompatActivity() {
                     org.findme.app.webdav.DavCredentials.Account(account.loginName, account.appPassword),
                 )
                 val solo = SoloSync.prepare(this@MapActivity, dav, account, base, SecureStore.getOrCreateMemberId(this@MapActivity))
-                // Trace unique du compte (dossier privé FindMe/solo/ + cache local systématique) :
-                // identique en mode solo et en mode groupe (ADR 15 révisé).
+                // Single account trace (private FindMe/solo/ folder + systematic local cache):
+                // identical in solo mode and in group mode (revised ADR 15).
                 val trace = solo.readTrace(this@MapActivity, SecureStore.loadUserRetentionDays(this@MapActivity))
                 withContext(Dispatchers.Main) {
                     tracePoints = trace
@@ -523,22 +566,22 @@ class MapActivity : AppCompatActivity() {
                     Toast.makeText(this@MapActivity, getString(R.string.trace_points, trace.length()), Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "trace erreur: ${e.message}")
+                LogFile.log(TAG, "trace error: ${e.message}")
                 withContext(Dispatchers.Main) {
                     traceMode = false
-                    Toast.makeText(this@MapActivity, "Erreur trace : ${e.message}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MapActivity, "Trace error: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
     }
 
     /**
-     * Trace en ligne + heatmap : les positions temporelles sont reliées par des segments ;
-     * les positions statiques sont filtrées (on ne garde que le premier et le dernier point
-     * de chaque pile de points adjacents situés dans le cercle de précision, pour ne pas
-     * fausser la carte de chaleur aux arrêts). Chaque segment est colorié selon la densité
-     * de segments superposés (cellules ~500 m), normalisée par le max, sur une échelle
-     * viridis (sûre pour les daltoniens).
+     * Online trace + heatmap: time-ordered positions are linked by segments;
+     * static positions are filtered out (we only keep the first and last point
+     * of each cluster of adjacent points within the accuracy circle, so as not to
+     * skew the heatmap at stops). Each segment is colored by the density
+     * of overlapping segments (~500 m cells), normalized by the max, on a
+     * viridis scale (colorblind-safe).
      */
     private fun drawHeatmap(points: JSONArray) {
         val m = map ?: return
@@ -553,7 +596,7 @@ class MapActivity : AppCompatActivity() {
 
         if (points.length() == 0) return
 
-        // Points triés par timestamp : (position, accuracy_m).
+        // Points sorted by timestamp: (position, accuracy_m).
         val pts = mutableListOf<Pair<LatLng, Double>>()
         for (i in 0 until points.length()) {
             val f = points.getJSONObject(i)
@@ -563,7 +606,7 @@ class MapActivity : AppCompatActivity() {
             pts.add(Pair(LatLng(c.getDouble(1), c.getDouble(0)), acc))
         }
 
-        // Filtre statique : pile de points adjacents dans le cercle de précision -> premier + dernier.
+        // Static filter: cluster of adjacent points within the accuracy circle -> first + last.
         val filtered = mutableListOf<Pair<LatLng, Double>>()
         var first = pts[0]
         var last = pts[0]
@@ -582,7 +625,7 @@ class MapActivity : AppCompatActivity() {
         filtered.add(first)
         if (last !== first) filtered.add(last)
 
-        // Densité de segments par cellule (~500 m).
+        // Segment density per cell (~500 m).
         val cell = 0.005
         val cellCount = HashMap<String, Int>()
         val segCells = mutableListOf<List<String>>()
@@ -593,8 +636,8 @@ class MapActivity : AppCompatActivity() {
         }
         val maxCount = cellCount.values.maxOrNull()?.coerceAtLeast(1) ?: 1
 
-        // Dessin des segments en semi-transparent : teinte fixe bleue, alpha = densité du
-        // segment / max global — presque opaque au max, la carte reste visible dessous.
+        // Draw segments semi-transparent: fixed blue hue, alpha = segment density /
+        // global max — almost opaque at max, the map stays visible underneath.
         for (i in 0 until segCells.size) {
             val segMax = segCells[i].maxOfOrNull { cellCount[it] ?: 0 } ?: 0
             val t = segMax.toDouble() / maxCount
@@ -609,9 +652,32 @@ class MapActivity : AppCompatActivity() {
             )
         }
 
-        // Zoom pour voir TOUTE la trace d'un coup.
+        // Thin polyline linking ALL points (links always visible under the heatmap).
+        if (pts.size > 1) {
+            lines.add(
+                m.addPolyline(
+                    PolylineOptions()
+                        .addAll(pts.map { it.first })
+                        .color(0x802962FF.toInt())
+                        .width(4f)
+                )
+            )
+        }
+
+        // Zoom to see the WHOLE trace at once, with margin — and capped: if all
+        // points are very close, we guarantee at least ~300 m of visible width.
+        val minLat = pts.minOf { it.first.latitude }
+        val maxLat = pts.maxOf { it.first.latitude }
+        val minLon = pts.minOf { it.first.longitude }
+        val maxLon = pts.maxOf { it.first.longitude }
+        val cLat = (minLat + maxLat) / 2
+        val cLon = (minLon + maxLon) / 2
+        val minSpanDeg = MIN_TRACE_WIDTH_M / 111320.0
+        val latHalf = maxOf((maxLat - minLat) / 2, minSpanDeg / 2)
+        val lonHalf = maxOf((maxLon - minLon) / 2, minSpanDeg / 2 / Math.cos(Math.toRadians(cLat)).coerceAtLeast(0.01))
         val b = org.maplibre.android.geometry.LatLngBounds.Builder()
-        for (p in filtered) b.include(p.first)
+            .include(org.maplibre.android.geometry.LatLng(cLat - latHalf, cLon - lonHalf))
+            .include(org.maplibre.android.geometry.LatLng(cLat + latHalf, cLon + lonHalf))
         try {
             m.moveCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 60))
         } catch (e: Exception) {
@@ -619,7 +685,7 @@ class MapActivity : AppCompatActivity() {
         }
     }
 
-    /** Distance haversine en mètres. */
+    /** Haversine distance in meters. */
     private fun distanceM(a: LatLng, b: LatLng): Double {
         val r = 6371000.0
         val dLat = Math.toRadians(b.latitude - a.latitude)
@@ -630,7 +696,7 @@ class MapActivity : AppCompatActivity() {
         return 2 * r * Math.asin(Math.sqrt(h))
     }
 
-    /** Cellules (~cell degrés) traversées par le segment [a]-[b]. */
+    /** Cells (~cell degrees) crossed by segment [a]-[b]. */
     private fun rasterizeSegment(a: LatLng, b: LatLng, cell: Double): List<String> {
         val out = LinkedHashSet<String>()
         val d = distanceM(a, b)
@@ -646,7 +712,7 @@ class MapActivity : AppCompatActivity() {
 
 
 
-    /** Frise temporelle : un SeekBar balaie la trace ; la position la plus proche est surlignée. */
+    /** Timeline: a SeekBar sweeps the trace; the nearest position is highlighted. */
     private fun setupTraceTimeline(points: JSONArray) {
         if (points.length() == 0) {
             binding.llTracePanel.visibility = android.view.View.GONE
@@ -666,7 +732,7 @@ class MapActivity : AppCompatActivity() {
         highlightTracePoint(points.length() - 1)
     }
 
-    /** Surligne le point de la trace à l'index donné et affiche son horodatage. */
+    /** Highlights the trace point at the given index and shows its timestamp. */
     private fun highlightTracePoint(index: Int) {
         if (index < 0 || index >= tracePoints.length()) return
         val m = map ?: return
@@ -684,8 +750,8 @@ class MapActivity : AppCompatActivity() {
     }
 
     /**
-     * Affichage local : les horodatages sont stockés en UTC (ISO-8601 'Z') et affichés
-     * selon le fuseau horaire de l'appareil (delta local).
+     * Local display: timestamps are stored in UTC (ISO-8601 'Z') and shown
+     * in the device's time zone (local delta).
      */
     private fun formatLocalTs(isoUtc: String): String {
         return try {
@@ -731,8 +797,8 @@ class MapActivity : AppCompatActivity() {
                 }
                 markers.add(m.addMarker(MarkerOptions().position(ll).title(title).snippet(snippet.toString())))
 
-                // Cercle de certitude (accuracy en mètres) : toujours affiché, même pour une
-                // précision médiocre (ex. fix réseau à plusieurs km).
+                // Certainty circle (accuracy in meters): always shown, even for a
+                // poor accuracy (e.g. network fix several km away).
                 if (p != null) {
                     val acc = p.optDouble("accuracy_m", Double.NaN)
                     if (!acc.isNaN() && acc > 0) {
@@ -748,12 +814,43 @@ class MapActivity : AppCompatActivity() {
                 }
             }
         } catch (e: Exception) {
-            LogFile.log(TAG, "affichage points erreur: ${e.message}")
+            LogFile.log(TAG, "point display error: ${e.message}")
         }
 
-        // Suivi auto : à chaque nouvelle position, on recentre — sauf si l'utilisateur a
-        // déplacé/zoomé la carte manuellement (le bouton focus réactive le suivi).
-        if (!traceMode && !userMovedCamera) {
+        // Trace mode: polyline + zoom on the WHOLE trace with margin — unless the user
+        // panned/zoomed manually. If all points are very close, the zoom is capped to keep
+        // at least ~300 m of visible width (otherwise the map would be unreadable).
+        if (traceMode && all.isNotEmpty()) {
+            if (all.size > 1) {
+                lines.add(
+                    m.addPolyline(
+                        PolylineOptions()
+                            .addAll(all)
+                            .color(0xFF2962FF.toInt())
+                            .width(7f)
+                    )
+                )
+            }
+            val minLat = all.minOf { it.latitude }
+            val maxLat = all.maxOf { it.latitude }
+            val minLon = all.minOf { it.longitude }
+            val maxLon = all.maxOf { it.longitude }
+            val cLat = (minLat + maxLat) / 2
+            val cLon = (minLon + maxLon) / 2
+            val minSpanDeg = MIN_TRACE_WIDTH_M / 111320.0
+            val latHalf = maxOf((maxLat - minLat) / 2, minSpanDeg / 2)
+            val lonHalf = maxOf((maxLon - minLon) / 2, minSpanDeg / 2 / Math.cos(Math.toRadians(cLat)).coerceAtLeast(0.01))
+            val b = org.maplibre.android.geometry.LatLngBounds.Builder()
+                .include(org.maplibre.android.geometry.LatLng(cLat - latHalf, cLon - lonHalf))
+                .include(org.maplibre.android.geometry.LatLng(cLat + latHalf, cLon + lonHalf))
+            try {
+                m.moveCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 80))
+            } catch (e: Exception) {
+                m.moveCamera(CameraUpdateFactory.newLatLngZoom(all.last(), 13.0))
+            }
+        } else if (!traceMode && !userMovedCamera) {
+            // Auto-follow: on each new position, recenter — unless the user
+            // panned/zoomed the map manually (the focus button re-enables follow).
             val target = lastOwnLatLng ?: all.firstOrNull()
             if (target != null) {
                 m.moveCamera(CameraUpdateFactory.newLatLngZoom(target, 15.0))
@@ -764,13 +861,13 @@ class MapActivity : AppCompatActivity() {
         }
     }
 
-    // --- Rejointe via un lien d'invitation (menu « coller ») ---
+    // --- Join via an invite link ("paste" menu) ---
 
     private fun joinGroup(link: String) {
         val invite = InviteLink.parse(link) ?: return
         SecureStore.loadGroupSession(this)?.let { current ->
             if (current.groupId == invite.groupId) {
-                Toast.makeText(this, "Vous êtes déjà membre de ce groupe (${current.role}).", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "You are already a member of this group (${current.role}).", Toast.LENGTH_LONG).show()
                 return
             }
         }
@@ -782,7 +879,7 @@ class MapActivity : AppCompatActivity() {
                 val session = GroupRepository(dav, engine).joinGroup(invite, memberId)
                 SecureStore.saveGroupSession(this@MapActivity, session)
                 SecureStore.saveMlsState(this@MapActivity, engine.exportState())
-                LogFile.log(TAG, "groupe ${session.groupId} rejoint via lien collé, session persistée")
+                LogFile.log(TAG, "group ${session.groupId} joined via pasted link, session persisted")
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@MapActivity, R.string.clipboard_joined, Toast.LENGTH_LONG).show()
                     updateShareUi()
@@ -790,22 +887,22 @@ class MapActivity : AppCompatActivity() {
                 }
             } catch (e: MlsEngineUnavailableException) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MapActivity, "Moteur MLS indisponible : ${e.message}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MapActivity, "MLS engine unavailable: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             } catch (e: JoinPendingException) {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@MapActivity, e.message, Toast.LENGTH_LONG).show()
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "joinGroup erreur: ${e.message}")
+                LogFile.log(TAG, "joinGroup error: ${e.message}")
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MapActivity, "Erreur rejointe : ${e.message}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MapActivity, "Join error: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
     }
 
-    /** Cercle de rayon radiusM autour de center, rendu en polygone (48 sommets + anneau fermé). */
+    /** Circle of radius radiusM around center, rendered as a polygon (48 vertices + closed ring). */
     private fun circlePoints(center: LatLng, radiusM: Double): List<LatLng> {
         val pts = mutableListOf<LatLng>()
         val n = 48

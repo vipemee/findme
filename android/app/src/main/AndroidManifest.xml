@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Réseau + localisation en arrière-plan (service foreground de type location). -->
+    <!-- Network + background location (foreground service of type location). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -11,6 +11,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
         android:name=".FindMeApp"
@@ -23,7 +24,7 @@
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config">
 
-        <!-- Écran d'accueil de l'app : la carte des positions du groupe (MapLibre). -->
+        <!-- App home screen: the group positions map (MapLibre). -->
         <activity
             android:name=".ui.MapActivity"
             android:exported="true">
@@ -32,12 +33,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- Écran de configuration : auth Murena (Login Flow v2) + création/rejointe de groupe. -->
+        <!-- Settings screen: Murena auth (Login Flow v2) + group creation/join. -->
         <activity
             android:name=".ui.HomeActivity"
             android:exported="true"
             android:launchMode="singleTask">
-            <!-- Lien d'invitation findme://join#... (ouvert depuis un navigateur / QR). -->
+            <!-- Invitation link findme://join#... (opened from a browser / QR code). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -53,15 +54,15 @@
             android:exported="false"
             android:parentActivityName=".ui.MapActivity" />
 
-        <!-- Partage continu : service foreground location (boucle adaptative ADR 10). -->
+        <!-- Continuous sharing: location foreground service (adaptive loop, ADR 10). -->
         <service
             android:name=".location.LocationForegroundService"
             android:exported="false"
             android:foregroundServiceType="location" />
 
-        <!-- Au boot : reprogramme l'alarme de synchro (le service foreground est repris
-             par HomeActivity à la prochaine ouverture de l'app, Android 12+ interdit de
-             lancer un service foreground depuis BOOT_COMPLETED). -->
+        <!-- On boot: reschedules the sync alarm (the foreground service is resumed
+             by HomeActivity the next time the app opens; Android 12+ forbids starting
+             a foreground service from BOOT_COMPLETED). -->
         <receiver
             android:name=".location.BootReceiver"
             android:exported="true">
@@ -69,12 +70,12 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
-        <!-- Récepteur de l'alarme périodique de synchro arrière-plan (AlarmManager, ~15 min). -->
+        <!-- Receiver for the periodic background sync alarm (AlarmManager, ~15 min). -->
         <receiver
             android:name=".sync.SyncReceiver"
             android:exported="false" />
 
-        <!-- TODO(MVP): UnifiedPush receiver (distributor ntfy) — V2 serveur dédié uniquement. -->
+        <!-- TODO(MVP): UnifiedPush receiver (distributor ntfy) — V2 dedicated server only. -->
     </application>
 
 </manifest>

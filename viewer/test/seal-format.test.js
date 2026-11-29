@@ -1,7 +1,7 @@
 /**
- * Test du format de la clé scellée (keystore.sealed) : round-trip seal/unseal
- * avec WebCrypto, identique à la logique de src/decrypt.js côté navigateur.
- * Le côté "seal" simule ce que fera l'app Android.
+ * Test of the sealed key format (keystore.sealed): seal/unseal round-trip
+ * with WebCrypto, identical to the logic in src/decrypt.js (browser side).
+ * The "seal" side simulates what the Android app will do.
  *
  *   node test/seal-format.test.js
  */
@@ -46,11 +46,11 @@ async function unseal(sealed, passphrase) {
   console.log('round-trip seal/unseal: OK');
 
   await assert.rejects(() => unseal(sealed, 'mauvais-mot-de-passe'));
-  console.log('mauvais mot de passe rejeté: OK');
+  console.log('wrong password rejected: OK');
 
-  // unsealKeystore du bundle navigateur partage les mêmes constantes
+  // the browser bundle's unsealKeystore shares the same constants
   const src = require('fs').readFileSync(__dirname + '/../src/decrypt.js', 'utf8');
-  assert.ok(src.includes("const MAGIC = 'FNDMKEY1'"), 'magic alignée');
-  assert.ok(src.includes('const PBKDF2_ITERATIONS = 600000'), 'itérations alignées');
-  console.log('constantes alignées avec src/decrypt.js: OK');
-})().catch((e) => { console.error('ÉCHEC:', e.message); process.exit(1); });
+  assert.ok(src.includes("const MAGIC = 'FNDMKEY1'"), 'magic aligned');
+  assert.ok(src.includes('const PBKDF2_ITERATIONS = 600000'), 'iterations aligned');
+  console.log('constants aligned with src/decrypt.js: OK');
+})().catch((e) => { console.error('FAIL:', e.message); process.exit(1); });

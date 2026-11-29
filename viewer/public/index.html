@@ -1,37 +1,57 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>FindMe Viewer — trace locale</title>
+  <title>FindMe Viewer — local trace</title>
   <link rel="stylesheet" href="/vendor/leaflet.css">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <aside id="sidebar">
     <h1>FindMe Viewer</h1>
-    <p class="root" id="rootPath">chargement…</p>
+    <p class="root" id="rootPath">loading…</p>
 
     <details open>
-      <summary>Déverrouillage (chiffré MLS)</summary>
-      <p class="hint">La clé scellée (<code>keystore.sealed</code>) est déchiffrée dans votre navigateur
-      avec votre phrase de passe — elle ne quitte jamais cette page.</p>
-      <input type="password" id="passphrase" placeholder="Phrase de passe" autocomplete="off">
-      <button id="unlockBtn">Déverrouiller</button>
+      <summary>Sign in (end-to-end encrypted)</summary>
+      <p class="hint">Enter your <b>Murena password</b>: the sealed-trace key
+      (<code>keystore.sealed</code>) is derived from it <b>locally</b> in your browser —
+      no network request, the password never leaves this page (Nextcloud E2E model).</p>
+      <input type="text" id="accountEmail" placeholder="Murena e-mail" autocomplete="off">
+      <input type="password" id="passphrase" placeholder="Murena password" autocomplete="off">
+      <button id="unlockBtn">Sign in</button>
       <span id="unlockStatus" class="status"></span>
     </details>
 
     <details>
-      <summary>Import GeoJSON en clair</summary>
-      <p class="hint">Alternative : charger un fichier <code>.geojson</code> exporté en clair.</p>
+      <summary>Import plain GeoJSON</summary>
+      <p class="hint">Alternative: load a <code>.geojson</code> file exported in plain text.</p>
       <input type="file" id="geojsonFile" accept=".geojson,.json,application/geo+json,application/json">
     </details>
 
-    <h2>Dossiers</h2>
-    <div id="tree" class="tree">chargement…</div>
-    <p class="hint">Actualisation auto toutes les 30 s. <button id="refreshBtn" class="mini">Rafraîchir</button></p>
+    <h2>Folders</h2>
+    <div id="tree" class="tree">loading…</div>
+    <p class="hint">Auto-refresh every 30 s. <button id="refreshBtn" class="mini">Refresh</button></p>
+
+    <details id="geojsonSection" hidden>
+      <summary>Raw GeoJSON (text)</summary>
+      <pre id="geojsonRaw" class="raw"></pre>
+    </details>
   </aside>
-  <main id="map"></main>
+  <main id="map">
+    <button id="followBtn" class="on" title="Back to auto-centering on the latest position">🎯</button>
+    <div id="replayBar" hidden>
+      <button id="playBtn" title="Play / pause">▶</button>
+      <input type="range" id="seek" min="0" max="0" value="0" step="1">
+      <span id="replayTime" class="replay-time"></span>
+      <select id="speed" title="Playback speed">
+        <option value="1">1×</option>
+        <option value="10">10×</option>
+        <option value="60" selected>60×</option>
+        <option value="300">300×</option>
+      </select>
+    </div>
+  </main>
   <script src="/vendor/leaflet.js"></script>
   <script src="/bundle.js"></script>
 </body>

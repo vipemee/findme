@@ -1,16 +1,16 @@
 /**
- * FindMe Viewer — serveur local (aucune dépendance, Node >= 14).
+ * FindMe Viewer — local server (no dependencies, Node >= 14).
  *
- * Sert l'interface statique (public/) et une petite API JSON en lecture seule
- * sur le dossier de données FindMe (miroir local du dossier Murena Workspace) :
+ * Serves the static UI (public/) and a small read-only JSON API
+ * over the FindMe data folder (local mirror of the Murena Workspace folder):
  *
- *   GET /api/scan            arbre du dossier (fichiers, tailles, dates, nb de points hist)
- *   GET /api/file?path=...   contenu brut d'un fichier (relatif à la racine, sans traversal)
+ *   GET /api/scan            folder tree (files, sizes, dates, hist point count)
+ *   GET /api/file?path=...   raw file content (relative to the root, no traversal)
  *
- * Le serveur ne déchiffre rien : tout le déchiffrement se fait dans le navigateur.
- * Aucune donnée ne sort de la machine (les tuiles OSM sont les seules requêtes externes).
+ * The server decrypts nothing: all decryption happens in the browser.
+ * No data leaves the machine (OSM tiles are the only external requests).
  *
- * Usage :  node server.js            (dossier par défaut C:\share-murena\FindMe)
+ * Usage:  node server.js            (default folder C:\share-murena\FindMe)
  *          FINDME_DATA_DIR=/path FINDME_PORT=8080 node server.js
  */
 'use strict';
@@ -34,7 +34,7 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-/** Parcourt récursivement la racine et décrit chaque dossier/fichier. */
+/** Recursively walks the root and describes each folder/file. */
 function scanDir(absDir, relDir) {
   const node = { name: path.basename(absDir) || ROOT, path: relDir || '.', type: 'dir', children: [] };
   let entries;
@@ -58,8 +58,8 @@ function scanDir(absDir, relDir) {
         size: st.size,
         mtime: st.mtime.toISOString(),
       };
-      // Les fichiers hist/*.bin sont des conteneurs JSON {v, points:[base64…]} en clair :
-      // on compte les points pour l'UI sans exposer les blobs chiffrés.
+      // hist/*.bin files are plaintext JSON containers {v, points:[base64…]}:
+      // we count the points for the UI without exposing the encrypted blobs.
       if (/\.bin$/.test(ent.name) && /(^|\/)hist\//.test(rel)) {
         file.points = countHistPoints(abs);
       }
@@ -75,7 +75,7 @@ function countHistPoints(abs) {
     const j = JSON.parse(fs.readFileSync(abs, 'utf8'));
     return Array.isArray(j.points) ? j.points.length : null;
   } catch (e) {
-    return null; // pas un conteneur JSON lisible
+    return null; // not a readable JSON container
   }
 }
 
@@ -100,9 +100,9 @@ const server = http.createServer((req, res) => {
   if (u.pathname === '/api/file') {
     const rel = u.searchParams.get('path') || '';
     const abs = path.resolve(ROOT, '.' + path.sep + rel);
-    // Anti-traversal : le chemin résolu doit rester sous la racine.
+    // Anti-traversal: the resolved path must stay under the root.
     if (abs !== ROOT && !abs.startsWith(ROOT + path.sep)) {
-      sendJson(res, 403, { error: 'chemin hors du dossier de données' });
+      sendJson(res, 403, { error: 'path outside the data folder' });
       return;
     }
     fs.readFile(abs, (err, data) => {
@@ -116,7 +116,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Fichiers statiques depuis public/
+  // Static files from public/
   let p = decodeURIComponent(u.pathname);
   if (p === '/') p = '/index.html';
   const abs = path.join(PUBLIC, path.normalize(p).replace(/^(\.\.[/\\])+/, ''));
@@ -135,7 +135,7 @@ const server = http.createServer((req, res) => {
 if (require.main === module) {
   server.listen(PORT, '127.0.0.1', () => {
     console.log(`FindMe Viewer — http://127.0.0.1:${PORT}`);
-    console.log(`Dossier de données : ${ROOT}`);
+    console.log(`Data folder: ${ROOT}`);
   });
 }
 

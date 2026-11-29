@@ -8,21 +8,21 @@ import com.vitorpamplona.mls.messages.KeyPackageBundle
 import com.vitorpamplona.mls.messages.KeyPackageBundleCodec
 
 /**
- * Moteur MLS concret : [mls-kmp](https://github.com/vitorpamplona/mls-kmp)
- * (`com.vitorpamplona.mls:mls`) — implémentation RFC 9420 100 % Kotlin (stdlib + crypto-kmp,
- * aucune lib native), testée en interop avec OpenMLS et ts-mls (vecteurs RFC 9420), donc
- * interopérable avec la web app V2 (MLS-TS).
+ * Concrete MLS engine: [mls-kmp](https://github.com/vitorpamplona/mls-kmp)
+ * (`com.vitorpamplona.mls:mls`) — 100% Kotlin RFC 9420 implementation (stdlib + crypto-kmp,
+ * no native lib), tested in interop with OpenMLS and ts-mls (RFC 9420 vectors), hence
+ * interoperable with the V2 web app (MLS-TS).
  *
- * Choix documenté (ADR 6 mise à jour) : OpenMLS n'est pas distribué en artifact Kotlin
- * consommable et aucun toolchain Rust/NDK n'est disponible ici ; mls-kmp offre le même
- * standard (RFC 9420) en pur Kotlin.
+ * Documented choice (ADR 6 update): OpenMLS is not distributed as a consumable Kotlin artifact
+ * and no Rust/NDK toolchain is available here; mls-kmp offers the same
+ * standard (RFC 9420) in pure Kotlin.
  *
- * Un seul groupe actif à la fois (MVP). L'identité MLS d'un membre = son memberId (16 octets),
- * donc `memberIdentityHex` == memberId. Non thread-safe côté lib : méthodes synchronisées ici.
+ * One active group at a time (MVP). A member's MLS identity = their memberId (16 bytes),
+ * so `memberIdentityHex` == memberId. Not thread-safe on the lib side: methods synchronized here.
  *
- * L'état du groupe (`MlsGroupState.encodeTls()`) est persisté chiffré via SecureStore
- * (FindMeApp restaure via [importState]). Le bundle de jointure (clés privées du KeyPackage)
- * est gardé en mémoire entre [prepareJoin] et [joinGroup].
+ * The group state (`MlsGroupState.encodeTls()`) is persisted encrypted via SecureStore
+ * (FindMeApp restores via [importState]). The join bundle (KeyPackage private keys)
+ * is kept in memory between [prepareJoin] and [joinGroup].
  */
 class MlsKmpEngine : MlsEngine {
 
@@ -41,7 +41,7 @@ class MlsKmpEngine : MlsEngine {
         identity = hexDecode(memberId)
         val g = MlsGroup.create(identity = identity!!, groupId = hexDecode(groupId))
         group = g
-        // KeyPackage du créateur, signée par la clé de signature du groupe (persistée dans saveState).
+        // Creator's KeyPackage, signed with the group signature key (persisted in saveState).
         val bundle = g.createKeyPackage(identity!!, g.saveState().signingPrivateKey)
         return CreatedGroup(state = exportState(), keyPackage = bundle.keyPackage.toTlsBytes())
     }
@@ -56,7 +56,7 @@ class MlsKmpEngine : MlsEngine {
 
     @Synchronized
     override fun joinGroup(welcome: ByteArray): ByteArray {
-        val bundle = pendingBundle ?: throw IllegalStateException("prepareJoin() d'abord")
+        val bundle = pendingBundle ?: throw IllegalStateException("call prepareJoin() first")
         group = MlsGroup.processWelcome(welcome, bundle, MlsGroupPolicy.Permissive)
         pendingBundle = null
         return exportState()
@@ -64,32 +64,32 @@ class MlsKmpEngine : MlsEngine {
 
     @Synchronized
     override fun exportKeyPackage(): ByteArray {
-        val g = group ?: throw IllegalStateException("Pas de groupe")
+        val g = group ?: throw IllegalStateException("No group")
         return g.createKeyPackage(identity!!, g.saveState().signingPrivateKey).keyPackage.toTlsBytes()
     }
 
     @Synchronized
     override fun addMember(keyPackage: ByteArray): AddMemberResult {
-        val g = group ?: throw IllegalStateException("Pas de groupe")
+        val g = group ?: throw IllegalStateException("No group")
         g.proposeAdd(keyPackage)
         val result = g.commit()
         return AddMemberResult(
-            welcome = result.welcomeBytes ?: throw IllegalStateException("Commit sans Welcome"),
+            welcome = result.welcomeBytes ?: throw IllegalStateException("Commit without Welcome"),
             commit = result.framedCommitBytes,
         )
     }
 
     @Synchronized
     override fun processRelayedMessage(message: ByteArray) {
-        val g = group ?: throw IllegalStateException("Pas de groupe")
+        val g = group ?: throw IllegalStateException("No group")
         g.processMessage(message)
     }
 
     @Synchronized
     override fun removeMember(memberId: String): ByteArray {
-        val g = group ?: throw IllegalStateException("Pas de groupe")
+        val g = group ?: throw IllegalStateException("No group")
         val leafIndex = g.members().firstOrNull { g.memberIdentityHex(it.first) == memberId }?.first
-            ?: throw IllegalArgumentException("Membre inconnu: $memberId")
+            ?: throw IllegalArgumentException("Unknown member: $memberId")
         g.proposeRemove(leafIndex)
         return g.commit().framedCommitBytes
     }
@@ -105,7 +105,7 @@ class MlsKmpEngine : MlsEngine {
         return try {
             g.decrypt(ciphertext).content
         } catch (e: Exception) {
-            // Position/config écrite à une époque antérieure : repli sur les époques retenues.
+            // Position/config written in a former epoch: fallback to retained epochs.
             g.decryptFormerEpoch(ciphertext).content
         }
     }
@@ -120,7 +120,7 @@ class MlsKmpEngine : MlsEngine {
         group = MlsGroup.restore(MlsGroupState.decodeTls(state), MlsGroupPolicy.Permissive)
     }
 
-    /** Bundle de jointure sérialisé (clés privées) — à persister chiffré si la jointure est interrompue. */
+    /** Serialized join bundle (private keys) — to persist encrypted if the join is interrupted. */
     @Synchronized
     fun exportPendingBundle(): ByteArray? = pendingBundle?.let { KeyPackageBundleCodec.encode(it) }
 
@@ -131,7 +131,7 @@ class MlsKmpEngine : MlsEngine {
 
     private companion object {
         fun hexDecode(s: String): ByteArray {
-            require(s.length % 2 == 0) { "hex invalide" }
+            require(s.length % 2 == 0) { "invalid hex" }
             return ByteArray(s.length / 2) { i -> s.substring(2 * i, 2 * i + 2).toInt(16).toByte() }
         }
 

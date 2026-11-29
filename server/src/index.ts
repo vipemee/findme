@@ -5,23 +5,23 @@ import pino from "pino";
 import { loadConfig } from "./config.js";
 
 /**
- * Point d'entrée du serveur FindMe DÉDIÉ — option V2 (ADR 14) : le MVP utilise Murena Workspace
- * (WebDAV + liens publics, voir docs/BACKEND-WEBDAV.md) et n'a aucun serveur.
- * Ce serveur apporte : WebSocket temps réel, push ntfy (UnifiedPush), purge serveur de la
- * rétention, comptes locaux, CORS pour la web app « find my phone ».
+ * Entry point of the DEDICATED FindMe server — V2 option (ADR 14): the MVP uses Murena Workspace
+ * (WebDAV + public links, see docs/BACKEND-WEBDAV.md) and has no server.
+ * This server provides: real-time WebSocket, ntfy push (UnifiedPush), server-side retention
+ * purge, local accounts, CORS for the "find my phone" web app.
  *
- * Règle d'or : le serveur est ZERO-KNOWLEDGE pour les positions — il ne stocke et ne relaie
- * que des blobs chiffrés (MLS, RFC 9420) et des métadonnées. Voir docs/ARCHITECTURE.md §9.
+ * Golden rule: the server is ZERO-KNOWLEDGE for positions — it only stores and relays
+ * encrypted blobs (MLS, RFC 9420) and metadata. See docs/ARCHITECTURE.md §9.
  *
- * Modules à implémenter (MVP) :
- *   src/routes/auth.ts      — register/login (Argon2id), échange Murena Login Flow v2 -> JWT, refresh
- *   src/routes/devices.ts   — enregistrement des topics ntfy (UnifiedPush)
- *   src/routes/groups.ts    — CRUD groupes, invitations (token haché SHA-256), membres, keypackages
- *   src/routes/positions.ts — POST/GET de blobs chiffrés, purge selon rétention du groupe
- *   src/routes/mls.ts       — relais opaque des messages MLS (welcome/commit/proposal)
- *   src/ws.ts               — WebSocket /ws : événements position.new / mls.new / member.*
- *   src/jobs/purge.ts       — purge périodique des blobs expirés (rétention)
- *   src/push.ts             — envoi push ntfy « sync » (jamais de coordonnées dans le payload)
+ * Modules to implement (MVP):
+ *   src/routes/auth.ts      — register/login (Argon2id), Murena Login Flow v2 -> JWT exchange, refresh
+ *   src/routes/devices.ts   — ntfy topic registration (UnifiedPush)
+ *   src/routes/groups.ts    — group CRUD, invitations (SHA-256 hashed token), members, keypackages
+ *   src/routes/positions.ts — POST/GET of encrypted blobs, purge according to group retention
+ *   src/routes/mls.ts       — opaque relay of MLS messages (welcome/commit/proposal)
+ *   src/ws.ts               — WebSocket /ws: position.new / mls.new / member.* events
+ *   src/jobs/purge.ts       — periodic purge of expired blobs (retention)
+ *   src/push.ts             — ntfy "sync" push (never any coordinates in the payload)
  */
 
 const config = loadConfig();
@@ -35,13 +35,13 @@ await app.register(fastifyJwt, {
 });
 await app.register(fastifyWebsocket);
 
-// Santé (sans aucune info sensible).
+// Health (no sensitive info).
 app.get("/api/health", async () => ({ status: "ok", service: "findme-server" }));
 
-// TODO(MVP): enregistrer les routes d'authentification, groupes, positions, MLS et le WS.
+// TODO(MVP): register the auth, groups, positions, MLS routes and the WS.
 
-// Refus global du trafic non chiffré en production : derrière un reverse proxy TLS,
-// répondent 426 aux requêtes HTTP claires (voir docker/ pour le déploiement).
+// Global refusal of unencrypted traffic in production: behind a TLS reverse proxy,
+// reply 426 to cleartext HTTP requests (see docker/ for deployment).
 app.addHook("onRequest", async (req, reply) => {
   if (process.env.NODE_ENV === "production" && req.protocol === "http") {
     await reply.code(426).send({ error: "HTTPS requis" });
@@ -51,9 +51,9 @@ app.addHook("onRequest", async (req, reply) => {
 const start = async () => {
   try {
     await app.listen({ port: config.PORT, host: "0.0.0.0" });
-    log.info({ port: config.PORT }, "serveur FindMe démarré");
+    log.info({ port: config.PORT }, "FindMe server started");
   } catch (err) {
-    log.error(err, "échec du démarrage");
+    log.error(err, "startup failed");
     process.exit(1);
   }
 };

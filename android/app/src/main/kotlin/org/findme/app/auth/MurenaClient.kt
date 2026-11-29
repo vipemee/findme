@@ -11,19 +11,19 @@ import java.net.URL
 import java.util.concurrent.TimeUnit
 
 /**
- * Client Murena / Nextcloud — authentification par Login Flow v2 uniquement
+ * Murena / Nextcloud client — Login Flow v2 authentication only
  * (https://docs.nextcloud.com/server/latest/developer_manual/client_apis/LoginFlow/).
  *
- * L'application ne demande JAMAIS le mot de passe du compte Murena : l'utilisateur se connecte
- * via la WebView isolée de [LoginFlowActivity] (SSO Murena inclus), et l'app reçoit un
- * « mot de passe d'application » dédié, révocable à tout moment depuis les réglages du compte.
- * C'est ce mot de passe qui sert ensuite en Basic Auth sur WebDAV (voir webdav/WebDavClient).
+ * The app NEVER asks for the Murena account password: the user signs in
+ * via the isolated WebView of [LoginFlowActivity] (Murena SSO included), and the app receives a
+ * dedicated "app password", revocable at any time from the account settings.
+ * This password is then used as Basic Auth on WebDAV (see webdav/WebDavClient).
  *
- * Sécurité transport : HTTPS obligatoire ([normalizeServerUrl]), TLS laissée au système
- * (OkHttp utilise les autorités système par défaut ; aucun TrustManager personnalisé),
- * aucune information d'identification dans les logs ni les URL.
+ * Transport security: HTTPS mandatory ([normalizeServerUrl]), TLS left to the system
+ * (OkHttp uses the default system authorities; no custom TrustManager),
+ * no credentials in logs or URLs.
  *
- * Repris de ShareMyLoc (MurenaClient), porté en Kotlin.
+ * Adapted from ShareMyLoc (MurenaClient), ported to Kotlin.
  */
 object MurenaClient {
 
@@ -40,35 +40,35 @@ object MurenaClient {
             .build()
     }
 
-    /** Résultat de l'initialisation du Login Flow v2. */
+    /** Result of the Login Flow v2 initialization. */
     data class LoginInit(
         val pollToken: String,
         val pollEndpoint: String,
         val loginUrl: String,
     )
 
-    /** Identifiants d'application reçus en fin de Login Flow v2. */
+    /** App credentials received at the end of Login Flow v2. */
     data class AppCredentials(
         val server: String,
         val loginName: String,
         val appPassword: String,
     )
 
-    /** Le serveur renvoie 404 tant que l'utilisateur n'a pas validé. */
-    class LoginPendingException : Exception("En attente de validation")
+    /** The server returns 404 until the user has approved. */
+    class LoginPendingException : Exception("Pending approval")
 
-    /** 401/403 : le mot de passe d'application est refusé (invalide ou révoqué). */
+    /** 401/403: the app password is rejected (invalid or revoked). */
     class AuthException(message: String) : IOException(message)
 
     /**
-     * Normalise l'URL du serveur et impose HTTPS : les identifiants ne doivent jamais
-     * transiter en clair.
+     * Normalizes the server URL and enforces HTTPS: credentials must never
+     * transit in cleartext.
      */
     @Throws(IOException::class)
     fun normalizeServerUrl(input: String?): String {
         var url = input?.trim() ?: ""
         if (url.isEmpty()) {
-            throw IOException("URL du serveur vide")
+            throw IOException("Empty server URL")
         }
         if (!url.contains("://")) {
             url = "https://$url"
@@ -76,10 +76,10 @@ object MurenaClient {
         val u = try {
             URL(url)
         } catch (e: Exception) {
-            throw IOException("URL invalide : $input")
+            throw IOException("Invalid URL: $input")
         }
         if (!"https".equals(u.protocol, ignoreCase = true)) {
-            throw IOException("HTTPS obligatoire : les identifiants ne transitent jamais en clair.")
+            throw IOException("HTTPS mandatory: credentials never transit in cleartext.")
         }
         var s = u.toString()
         while (s.endsWith("/")) {
@@ -89,15 +89,15 @@ object MurenaClient {
     }
 
     /**
-     * Page de création de compte de l'instance (Murena Workspace expose /signup/ à la racine
-     * du serveur). Ouverte dans la WebView isolée de [LoginFlowActivity] : aucun mot de passe
-     * ne transite par l'app.
+     * Account creation page of the instance (Murena Workspace exposes /signup/ at the root
+     * of the server). Opened in the isolated WebView of [LoginFlowActivity]: no password
+     * passes through the app.
      */
     fun signupUrl(serverUrl: String): String = "${normalizeServerUrl(serverUrl)}/signup/"
 
     /**
-     * Étape 1 du Login Flow v2 : POST {server}/index.php/login/v2
-     * Renvoie l'URL à ouvrir dans la WebView et le couple (token, endpoint) pour le polling.
+     * Login Flow v2 step 1: POST {server}/index.php/login/v2
+     * Returns the URL to open in the WebView and the (token, endpoint) pair for polling.
      */
     @Throws(IOException::class)
     fun startLoginFlow(serverUrl: String): LoginInit {
@@ -122,14 +122,14 @@ object MurenaClient {
                     loginUrl = json.getString("login"),
                 )
             } catch (e: Exception) {
-                throw IOException("Réponse Login Flow illisible")
+                throw IOException("Unreadable Login Flow response")
             }
         }
     }
 
     /**
-     * Étape 2 : polling de l'endpoint tant que l'utilisateur n'a pas validé.
-     * Lève [LoginPendingException] sur 404, renvoie les identifiants sur 200.
+     * Step 2: poll the endpoint until the user has approved.
+     * Throws [LoginPendingException] on 404, returns the credentials on 200.
      */
     @Throws(IOException::class, LoginPendingException::class)
     fun pollLoginFlow(pollEndpoint: String, token: String): AppCredentials {
@@ -146,7 +146,7 @@ object MurenaClient {
             }
             val body = resp.body?.string() ?: ""
             if (resp.code != 200) {
-                // On joint un extrait du corps (page d'erreur) pour le diagnostic ; aucun secret n'y figure.
+                // Attach an excerpt of the body (error page) for diagnosis; it contains no secret.
                 val extrait = if (body.length > 200) body.substring(0, 200) else body
                 throw IOException("Poll HTTP ${resp.code} : $extrait")
             }
@@ -158,7 +158,7 @@ object MurenaClient {
                     appPassword = o.getString("appPassword"),
                 )
             } catch (e: Exception) {
-                throw IOException("Réponse poll illisible")
+                throw IOException("Unreadable poll response")
             }
         }
     }

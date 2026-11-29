@@ -30,14 +30,14 @@ import org.findme.app.webdav.DavCredentials
 import org.findme.app.webdav.WebDavClient
 
 /**
- * Paramètres de l'app.
+ * App settings.
  *
- * - Section « Général » (tous) : profondeur d'historique des positions conservé sur le serveur
- *   (appliqué à la session de groupe active et utilisé comme défaut à la création d'un groupe),
- *   et effacement de la session locale.
- * - Section « Administration du groupe » (admin uniquement) : copier le lien d'invitation,
- *   traiter les demandes d'adhésion (KeyPackages -> Welcome/Commit MLS), voir les membres,
- *   exclure un membre (rekey MLS + suppression de ses fichiers).
+ * - "General" section (all): position history depth kept on the server
+ *   (applied to the active group session and used as the default when creating a group),
+ *   and clearing the local session.
+ * - "Group administration" section (admin only): copy the invite link,
+ *   process join requests (KeyPackages -> Welcome/Commit MLS), view members,
+ *   exclude a member (MLS rekey + deletion of their files).
  */
 class SettingsActivity : AppCompatActivity() {
 
@@ -62,7 +62,7 @@ class SettingsActivity : AppCompatActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         supportActionBar?.title = getString(R.string.settings_title)
 
-        // --- Général : profondeur d'historique ---
+        // --- General: history depth ---
         val labels = resources.getStringArray(R.array.retention_labels)
         val values = resources.getIntArray(R.array.retention_values)
         binding.spinnerRetention.adapter = ArrayAdapter(
@@ -81,7 +81,7 @@ class SettingsActivity : AppCompatActivity() {
                     position: Int,
                     id: Long,
                 ) {
-                    if (first) { // ne pas réappliquer la valeur initiale au chargement
+                    if (first) { // don't re-apply the initial value on load
                         first = false
                         return
                     }
@@ -100,7 +100,7 @@ class SettingsActivity : AppCompatActivity() {
             finishAffinity()
         }
 
-        // --- Clé scellée pour la webapp locale (compte Murena requis, mode solo) ---
+        // --- Sealed key for the local webapp (Murena account required, solo mode) ---
         val account = SecureStore.loadAccount(this)
         binding.sealedKeySection.visibility =
             if (account != null) android.view.View.VISIBLE else android.view.View.GONE
@@ -119,7 +119,7 @@ class SettingsActivity : AppCompatActivity() {
                 val link = session.inviteLink
                 if (link.isNotEmpty()) {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("Lien FindMe", link))
+                    cm.setPrimaryClip(ClipData.newPlainText("FindMe link", link))
                     Toast.makeText(this, R.string.invite_copied, Toast.LENGTH_SHORT).show()
                 }
             }
@@ -139,11 +139,11 @@ class SettingsActivity : AppCompatActivity() {
         return super.onOptionsItemSelected(item)
     }
 
-    /** Applique la profondeur d'historique à la session de groupe active (purge côté serveur). */
+    /** Applies the history depth to the active group session (server-side purge). */
     private fun applyRetentionToSession(days: Int) {
         val session = SecureStore.loadGroupSession(this) ?: return
         SecureStore.saveGroupSession(this, session.copy(retentionDays = days))
-        // Met aussi à jour la copie locale de la config du groupe.
+        // Also updates the local copy of the group config.
         SecureStore.loadGroupConfig(this)?.let { json ->
             try {
                 val config = GroupConfig.fromJson(json)
@@ -151,12 +151,12 @@ class SettingsActivity : AppCompatActivity() {
                     SecureStore.saveGroupConfig(this, config.copy(retentionDays = days).toJson())
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "applyRetention config locale: ${e.message}")
+                LogFile.log(TAG, "applyRetention local config: ${e.message}")
             }
         }
     }
 
-    /** Affiche les membres du groupe — depuis la config locale (repli : config.bin MLS). */
+    /** Shows the group members — from the local config (fallback: config.bin MLS). */
     private fun loadMembers(session: org.findme.app.mls.GroupSession) {
         uiScope.launch(Dispatchers.IO) {
             try {
@@ -181,11 +181,11 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    /** Admin : lit les KeyPackages publiées dans keypackages/ et émet Welcome/Commit dans mls/. */
+    /** Admin: reads the KeyPackages published in keypackages/ and emits Welcome/Commit in mls/. */
     private fun scanJoinRequests(session: org.findme.app.mls.GroupSession) {
         val creds = SecureStore.loadAccount(this)
         if (creds == null) {
-            Toast.makeText(this, "Connectez-vous d'abord (compte admin)", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Sign in first (admin account)", Toast.LENGTH_SHORT).show()
             return
         }
         binding.btnScanKeyPackages.isEnabled = false
@@ -203,11 +203,11 @@ class SettingsActivity : AppCompatActivity() {
                 }
             } catch (e: MlsEngineUnavailableException) {
                 withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = "Moteur MLS indisponible : ${e.message}"
+                    binding.tvStatus.text = "MLS engine unavailable: ${e.message}"
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "scanJoinRequests erreur: ${e.message}")
-                withContext(Dispatchers.Main) { binding.tvStatus.text = "Erreur : ${e.message}" }
+                LogFile.log(TAG, "scanJoinRequests error: ${e.message}")
+                withContext(Dispatchers.Main) { binding.tvStatus.text = "Error: ${e.message}" }
             } finally {
                 withContext(Dispatchers.Main) { binding.btnScanKeyPackages.isEnabled = true }
             }
@@ -215,14 +215,18 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     /**
-     * Demande la phrase de passe (2 saisies) puis publie keystore.sealed dans FindMe/solo/.
-     * La phrase n'est jamais stockée : elle sert uniquement à sceller l'état MLS localement.
+     * Asks for the passphrase (entered twice) then publishes keystore.sealed in FindMe/solo/.
+     * The passphrase is never stored: it is only used to seal the MLS state locally.
      */
     private fun promptSealedKeyPassphrase(account: MurenaClient.AppCredentials) {
         val layout = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             setPadding(48, 24, 48, 0)
         }
+        layout.addView(android.widget.TextView(this).apply {
+            text = getString(R.string.sealed_key_note)
+            textSize = 12f
+        })
         val et1 = android.widget.EditText(this).apply {
             hint = getString(R.string.sealed_key_passphrase)
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -259,7 +263,7 @@ class SettingsActivity : AppCompatActivity() {
             .show()
     }
 
-    /** Scelle la trace solo avec la phrase et publie keystore.sealed côté WebDAV. */
+    /** Seals the solo trace with the passphrase and publishes keystore.sealed on WebDAV. */
     private fun exportSealedKey(account: MurenaClient.AppCredentials, passphrase: String, remember: Boolean) {
         SecureStore.saveSealedKeyPassphrase(this, if (remember) passphrase else null)
         binding.btnExportSealedKey.isEnabled = false
@@ -273,15 +277,15 @@ class SettingsActivity : AppCompatActivity() {
                     Toast.makeText(this@SettingsActivity, R.string.sealed_key_done, Toast.LENGTH_LONG).show()
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "exportSealedKey erreur: ${e.message}")
-                withContext(Dispatchers.Main) { binding.tvStatus.text = "Erreur : ${e.message}" }
+                LogFile.log(TAG, "exportSealedKey error: ${e.message}")
+                withContext(Dispatchers.Main) { binding.tvStatus.text = "Error: ${e.message}" }
             } finally {
                 withContext(Dispatchers.Main) { binding.btnExportSealedKey.isEnabled = true }
             }
         }
     }
 
-    /** Admin : exclut un membre = Commit MLS de retrait (nouvelle époque) + DELETE de ses fichiers. */
+    /** Admin: excludes a member = removal Commit MLS (new epoch) + DELETE of their files. */
     private fun removeMember(session: org.findme.app.mls.GroupSession) {
         val creds = SecureStore.loadAccount(this)
         if (creds == null) {
@@ -308,11 +312,11 @@ class SettingsActivity : AppCompatActivity() {
                 }
             } catch (e: MlsEngineUnavailableException) {
                 withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = "Moteur MLS indisponible : ${e.message}"
+                    binding.tvStatus.text = "MLS engine unavailable: ${e.message}"
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "removeMember erreur: ${e.message}")
-                withContext(Dispatchers.Main) { binding.tvStatus.text = "Erreur exclusion : ${e.message}" }
+                LogFile.log(TAG, "removeMember error: ${e.message}")
+                withContext(Dispatchers.Main) { binding.tvStatus.text = "Exclusion error: ${e.message}" }
             } finally {
                 withContext(Dispatchers.Main) { binding.btnRemoveMember.isEnabled = true }
             }

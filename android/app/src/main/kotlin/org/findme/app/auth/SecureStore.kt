@@ -14,25 +14,25 @@ import org.findme.app.mls.GroupSession
 import java.security.SecureRandom
 
 /**
- * Stockage au repos des secrets FindMe : mot de passe d'application Murena, session de groupe
- * active et état MLS sérialisé.
+ * At-rest storage of FindMe secrets: Murena app password, active group session
+ * and serialized MLS state.
  *
- * EncryptedSharedPreferences : la clé maître AES-256-GCM est stockée dans l'Android Keystore
- * (backed par le matériel quand l'appareil le permet), et les préférences sont chiffrées
- * (AES256-SIV pour les clés, AES256-GCM pour les valeurs). Aucun secret n'est donc jamais
- * écrit en clair dans /data/data. Repris de ShareMyLoc (SecureStore).
+ * EncryptedSharedPreferences: the AES-256-GCM master key is stored in the Android Keystore
+ * (hardware-backed when the device allows it), and the preferences are encrypted
+ * (AES256-SIV for keys, AES256-GCM for values). No secret is therefore ever
+ * written in cleartext to /data/data. Adapted from ShareMyLoc (SecureStore).
  */
 object SecureStore {
 
     private const val TAG = "SecureStore"
     private const val PREFS_FILE = "findme_secure_prefs"
 
-    // Compte Murena (Login Flow v2)
+    // Murena account (Login Flow v2)
     private const val KEY_SERVER = "server"
     private const val KEY_LOGIN = "login_name"
     private const val KEY_APP_PASSWORD = "app_password"
 
-    // Session de groupe active
+    // Active group session
     private const val KEY_GROUP_SERVER = "group_server"
     private const val KEY_GROUP_ID = "group_id"
     private const val KEY_GROUP_NAME = "group_name"
@@ -45,47 +45,47 @@ object SecureStore {
     private const val KEY_RETENTION_DAYS = "retention_days"
     private const val KEY_INVITE_LINK = "invite_link"
 
-    // État MLS sérialisé (base64), lui-même stocké chiffré par EncryptedSharedPreferences
+    // Serialized MLS state (base64), itself stored encrypted by EncryptedSharedPreferences
     private const val KEY_MLS_STATE = "mls_state_b64"
 
-    // État MLS du mode solo (groupe MLS à un seul membre, dossier FindMe/solo/ du compte) :
-    // stocké séparément de l'état du groupe partagé pour pouvoir les restaurer tous les deux.
+    // Solo-mode MLS state (single-member MLS group, FindMe/solo/ folder of the account):
+    // stored separately from the shared-group state so both can be restored.
     private const val KEY_SOLO_MLS_STATE = "solo_mls_state_b64"
 
-    // ETags des derniers fichiers synchronisés (JSON href -> etag), pour ne re-télécharger
-    // que les fichiers nouveaux/modifiés lors du polling PROPFIND
+    // ETags of the last synced files (JSON href -> etag), to only re-download
+    // new/modified files on PROPFIND polling
     private const val KEY_SYNC_ETAGS = "sync_etags_json"
 
-    // Le partage en direct était-il actif à la fermeture de l'app (redémarrage à la réouverture)
+    // Was live sharing active when the app closed (restart on reopen)
     private const val KEY_SHARING_ACTIVE = "sharing_active"
 
-    // Dernière position publiée (GeoJSON en clair) : mls-kmp ne permet pas de déchiffrer ses
-    // propres messages après une restauration d'état (sentKeys transient) -> cache local.
+    // Last published position (plaintext GeoJSON): mls-kmp cannot decrypt its own
+    // messages after a state restore (transient sentKeys) -> local cache.
     private const val KEY_OWN_LAST_POSITION = "own_last_position_json"
 
-    // Phrase de passe de la clé scellée (keystore.sealed), mémorisée UNIQUEMENT si
-    // l'utilisateur a coché « mémoriser sur cet appareil » : stockée chiffrée at rest
-    // (EncryptedSharedPreferences, master key Android Keystore). Sert aux re-scellés
-    // automatiques de la trace à chaque publication de position (webapp PC à jour).
+    // Passphrase of the sealed key (keystore.sealed), remembered ONLY if
+    // the user checked "remember on this device": stored encrypted at rest
+    // (EncryptedSharedPreferences, Android Keystore master key). Used for automatic re-seals
+    // of the trace at each position publication (PC webapp kept up to date).
     private const val KEY_SEALED_PASSPHRASE = "sealed_key_passphrase"
 
-    // Trace locale en clair (tableau GeoJSON de nos propres points) : même limitation MLS
-    // (nos propres blobs hist/ deviennent illisibles après restauration d'état), la trace solo
-    // est donc aussi maintenue en local, purgée selon la rétention choisie (ADR 9/15).
+    // Local plaintext trace (GeoJSON array of our own points): same MLS limitation
+    // (our own hist/ blobs become unreadable after a state restore), so the solo trace
+    // is also kept locally, purged according to the chosen retention (ADR 9/15).
     private const val KEY_OWN_TRACE = "own_trace_json"
 
-    // File d'attente hors-ligne des positions publiées (GeoJSON en clair) : si le serveur
-    // WebDAV est indisponible (réseau coupé…), les positions sont stockées localement et
-    // réexpédiées dans l'ordre dès que le réseau revient (ADR 15).
+    // Offline queue of published positions (plaintext GeoJSON): if the WebDAV server
+    // is unavailable (network down…), positions are stored locally and
+    // re-sent in order as soon as the network is back (ADR 15).
     private const val KEY_PENDING_POSITIONS = "pending_positions_json"
 
-    // Config du groupe actif en clair (JSON) : config.bin chiffré MLS peut devenir illisible
-    // après restauration (même raison) -> copie locale chiffrée par EncryptedSharedPreferences.
+    // Plaintext config of the active group (JSON): config.bin encrypted with MLS may become unreadable
+    // after a restore (same reason) -> local copy encrypted by EncryptedSharedPreferences.
     private const val KEY_GROUP_CONFIG = "group_config_json"
 
-    // Profondeur d'historique préférée de l'utilisateur (jours, 0 = illimité) : réglage
-    // utilisateur dans les paramètres, utilisé comme défaut à la création d'un groupe et
-    // appliqué à la session de groupe active (purge de hist/).
+    // User's preferred history depth (days, 0 = unlimited): user setting in the settings
+    // used as the default when creating a group and
+    // applied to the active group session (hist/ purge).
     private const val KEY_USER_RETENTION_DAYS = "user_retention_days"
 
     @Throws(Exception::class)
@@ -110,7 +110,7 @@ object SecureStore {
                 .putString(KEY_APP_PASSWORD, creds.appPassword)
                 .apply()
         } catch (e: Exception) {
-            Log.e(TAG, "Échec du stockage chiffré des identifiants", e)
+            Log.e(TAG, "Failed to store credentials encrypted", e)
         }
     }
 
@@ -124,7 +124,7 @@ object SecureStore {
                 return MurenaClient.AppCredentials(server, login, appPassword)
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Échec de la lecture chiffrée des identifiants", e)
+            Log.e(TAG, "Failed to read credentials encrypted", e)
         }
         return null
     }
@@ -145,7 +145,7 @@ object SecureStore {
                 .putString(KEY_INVITE_LINK, s.inviteLink)
                 .apply()
         } catch (e: Exception) {
-            Log.e(TAG, "Échec du stockage chiffré de la session de groupe", e)
+            Log.e(TAG, "Failed to store the group session encrypted", e)
         }
     }
 
@@ -172,19 +172,19 @@ object SecureStore {
                 inviteLink = p.getString(KEY_INVITE_LINK, "") ?: "",
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Échec de la lecture chiffrée de la session de groupe", e)
+            Log.e(TAG, "Failed to read the group session encrypted", e)
             return null
         }
     }
 
-    /** État MLS sérialisé par MlsEngine.exportState(), encodé base64. */
+    /** MLS state serialized by MlsEngine.exportState(), base64-encoded. */
     fun saveMlsState(context: Context, state: ByteArray) {
         try {
             prefs(context).edit()
                 .putString(KEY_MLS_STATE, Base64.encodeToString(state, Base64.NO_WRAP))
                 .apply()
         } catch (e: Exception) {
-            Log.e(TAG, "Échec du stockage chiffré de l'état MLS", e)
+            Log.e(TAG, "Failed to store the MLS state encrypted", e)
         }
     }
 
@@ -193,19 +193,19 @@ object SecureStore {
             val b64 = prefs(context).getString(KEY_MLS_STATE, null) ?: return null
             return Base64.decode(b64, Base64.NO_WRAP)
         } catch (e: Exception) {
-            Log.e(TAG, "Échec de la lecture chiffrée de l'état MLS", e)
+            Log.e(TAG, "Failed to read the MLS state encrypted", e)
             return null
         }
     }
 
-    /** État MLS du mode solo (groupe à un seul membre), encodé base64. */
+    /** Solo-mode MLS state (single-member group), base64-encoded. */
     fun saveSoloMlsState(context: Context, state: ByteArray) {
         try {
             prefs(context).edit()
                 .putString(KEY_SOLO_MLS_STATE, Base64.encodeToString(state, Base64.NO_WRAP))
                 .apply()
         } catch (e: Exception) {
-            Log.e(TAG, "Échec du stockage chiffré de l'état MLS solo", e)
+            Log.e(TAG, "Failed to store the solo MLS state encrypted", e)
         }
     }
 
@@ -214,14 +214,14 @@ object SecureStore {
             val b64 = prefs(context).getString(KEY_SOLO_MLS_STATE, null) ?: return null
             return Base64.decode(b64, Base64.NO_WRAP)
         } catch (e: Exception) {
-            Log.e(TAG, "Échec de la lecture chiffrée de l'état MLS solo", e)
+            Log.e(TAG, "Failed to read the solo MLS state encrypted", e)
             return null
         }
     }
 
     /**
-     * Identifiant de membre aléatoire (hex 128 bits) : nom de fichier `keypackages/<memberId>.bin`,
-     * `pos/<memberId>.bin`, etc. Le nom ne révèle rien sur l'identité du membre.
+     * Random member identifier (128-bit hex): file name `keypackages/<memberId>.bin`,
+     * `pos/<memberId>.bin`, etc. The name reveals nothing about the member's identity.
      */
     @Synchronized
     fun getOrCreateMemberId(context: Context): String {
@@ -234,8 +234,8 @@ object SecureStore {
             p.edit().putString(KEY_MEMBER_ID, hex).apply()
             return hex
         } catch (e: Exception) {
-            Log.e(TAG, "Échec génération memberId", e)
-            throw IllegalStateException("Stockage sécurisé indisponible", e)
+            Log.e(TAG, "Failed to generate memberId", e)
+            throw IllegalStateException("Secure storage unavailable", e)
         }
     }
 
@@ -245,7 +245,7 @@ object SecureStore {
                 .putString(KEY_SYNC_ETAGS, JSONObject(etags).toString())
                 .apply()
         } catch (e: Exception) {
-            Log.e(TAG, "Échec du stockage des ETags de synchro", e)
+            Log.e(TAG, "Failed to store sync ETags", e)
         }
     }
 
@@ -259,7 +259,7 @@ object SecureStore {
             }
             return m
         } catch (e: Exception) {
-            Log.e(TAG, "Échec de la lecture des ETags de synchro", e)
+            Log.e(TAG, "Failed to read sync ETags", e)
             return mutableMapOf()
         }
     }
@@ -268,7 +268,7 @@ object SecureStore {
         try {
             prefs(context).edit().putBoolean(KEY_SHARING_ACTIVE, active).apply()
         } catch (e: Exception) {
-            Log.e(TAG, "Échec du stockage du flag de partage", e)
+            Log.e(TAG, "Failed to store the sharing flag", e)
         }
     }
 
@@ -284,7 +284,7 @@ object SecureStore {
         try {
             prefs(context).edit().putString(KEY_OWN_LAST_POSITION, geojson).apply()
         } catch (e: Exception) {
-            Log.e(TAG, "Échec cache position locale", e)
+            Log.e(TAG, "Failed to cache local position", e)
         }
     }
 
@@ -296,7 +296,7 @@ object SecureStore {
         }
     }
 
-    /** Ajoute un point (GeoJSON) à la trace locale en clair, en la purgeant selon la rétention. */
+    /** Adds a point (GeoJSON) to the local plaintext trace, purging it according to retention. */
     fun saveOwnTracePoint(context: Context, geojson: String, retentionDays: Int = 0) {
         try {
             val p = prefs(context)
@@ -306,7 +306,7 @@ object SecureStore {
                 JSONArray()
             }
             arr.put(JSONObject(geojson))
-            // Purge locale des points plus vieux que la rétention (0 = illimité).
+            // Local purge of points older than the retention (0 = unlimited).
             if (retentionDays > 0) {
                 val cutoff = System.currentTimeMillis() - retentionDays * 24L * 60 * 60 * 1000
                 val kept = JSONArray()
@@ -326,18 +326,18 @@ object SecureStore {
                 p.edit().putString(KEY_OWN_TRACE, arr.toString()).apply()
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Échec cache trace locale", e)
+            Log.e(TAG, "Failed to cache local trace", e)
         }
     }
 
-    /** Mémorise (ou oublie) la phrase de passe de la clé scellée, chiffrée at rest. */
+    /** Remembers (or forgets) the sealed key passphrase, encrypted at rest. */
     fun saveSealedKeyPassphrase(context: Context, passphrase: String?) {
         try {
             val e = prefs(context).edit()
             if (passphrase.isNullOrEmpty()) e.remove(KEY_SEALED_PASSPHRASE) else e.putString(KEY_SEALED_PASSPHRASE, passphrase)
             e.apply()
         } catch (e: Exception) {
-            Log.e(TAG, "Échec stockage phrase clé scellée", e)
+            Log.e(TAG, "Failed to store sealed key passphrase", e)
         }
     }
 
@@ -348,7 +348,7 @@ object SecureStore {
             null
         }
 
-    /** Trace locale en clair (JSONArray GeoJSON de nos propres points publiés). */
+    /** Local plaintext trace (GeoJSON JSONArray of our own published points). */
     fun loadOwnTrace(context: Context): JSONArray {
         return try {
             JSONArray(prefs(context).getString(KEY_OWN_TRACE, null) ?: "[]")
@@ -357,7 +357,7 @@ object SecureStore {
         }
     }
 
-    /** Ajoute une position à la file d'attente hors-ligne (la plus récente en dernier). */
+    /** Adds a position to the offline queue (most recent last). */
     fun enqueuePendingPosition(context: Context, geojson: String) {
         try {
             val p = prefs(context)
@@ -369,11 +369,11 @@ object SecureStore {
             arr.put(JSONObject(geojson))
             p.edit().putString(KEY_PENDING_POSITIONS, arr.toString()).apply()
         } catch (e: Exception) {
-            Log.e(TAG, "Échec file d'attente positions", e)
+            Log.e(TAG, "Failed to enqueue positions", e)
         }
     }
 
-    /** Positions en attente d'envoi (JSONArray GeoJSON, ordre chronologique). */
+    /** Positions pending upload (GeoJSON JSONArray, chronological order). */
     fun loadPendingPositions(context: Context): JSONArray {
         return try {
             JSONArray(prefs(context).getString(KEY_PENDING_POSITIONS, null) ?: "[]")
@@ -382,12 +382,12 @@ object SecureStore {
         }
     }
 
-    /** Réécrit la file d'attente (après envoi des premiers éléments). */
+    /** Rewrites the queue (after sending the first elements). */
     fun savePendingPositions(context: Context, arr: JSONArray) {
         try {
             prefs(context).edit().putString(KEY_PENDING_POSITIONS, arr.toString()).apply()
         } catch (e: Exception) {
-            Log.e(TAG, "Échec sauvegarde file d'attente positions", e)
+            Log.e(TAG, "Failed to save the position queue", e)
         }
     }
 
@@ -395,7 +395,7 @@ object SecureStore {
         try {
             prefs(context).edit().putString(KEY_GROUP_CONFIG, configJson).apply()
         } catch (e: Exception) {
-            Log.e(TAG, "Échec cache config groupe", e)
+            Log.e(TAG, "Failed to cache group config", e)
         }
     }
 
@@ -407,12 +407,12 @@ object SecureStore {
         }
     }
 
-    /** Profondeur d'historique préférée de l'utilisateur (jours, 0 = illimité). Défaut : 30 j. */
+    /** User's preferred history depth (days, 0 = unlimited). Default: 30 d. */
     fun saveUserRetentionDays(context: Context, days: Int) {
         try {
             prefs(context).edit().putInt(KEY_USER_RETENTION_DAYS, days).apply()
         } catch (e: Exception) {
-            Log.e(TAG, "Échec stockage rétention utilisateur", e)
+            Log.e(TAG, "Failed to store user retention", e)
         }
     }
 
@@ -424,13 +424,13 @@ object SecureStore {
         }
     }
 
-    // Demande d'adhésion en attente de validation par l'admin : lien d'invitation utilisé +
-    // bundle de jointure MLS sérialisé (clés privées du KeyPackage publié, à restaurer dans
-    // le moteur avant de pouvoir traiter le Welcome relayé dans mls/).
+    // Join request pending admin approval: invite link used +
+    // serialized MLS join bundle (private keys of the published KeyPackage, to restore in
+    // the engine before processing the Welcome relayed in mls/).
     private const val KEY_PENDING_INVITE = "pending_invite_link"
     private const val KEY_PENDING_BUNDLE = "pending_bundle_b64"
 
-    /** Demande d'adhésion en attente : lien findme://join#... + bundle MLS de la KeyPackage publiée. */
+    /** Pending join request: findme://join#... link + MLS bundle of the published KeyPackage. */
     data class PendingJoin(val inviteLink: String, val bundle: ByteArray)
 
     fun savePendingJoin(context: Context, inviteLink: String, bundle: ByteArray) {
@@ -440,7 +440,7 @@ object SecureStore {
                 .putString(KEY_PENDING_BUNDLE, Base64.encodeToString(bundle, Base64.NO_WRAP))
                 .apply()
         } catch (e: Exception) {
-            Log.e(TAG, "Échec du stockage de la jointure en attente", e)
+            Log.e(TAG, "Failed to store the pending join", e)
         }
     }
 
@@ -452,7 +452,7 @@ object SecureStore {
                 ?: return null
             return PendingJoin(link, bundle)
         } catch (e: Exception) {
-            Log.e(TAG, "Échec de la lecture de la jointure en attente", e)
+            Log.e(TAG, "Failed to read the pending join", e)
             return null
         }
     }
@@ -464,16 +464,35 @@ object SecureStore {
                 .remove(KEY_PENDING_BUNDLE)
                 .apply()
         } catch (e: Exception) {
-            Log.e(TAG, "Échec de l'effacement de la jointure en attente", e)
+            Log.e(TAG, "Failed to clear the pending join", e)
         }
     }
 
-    /** Efface tous les secrets locaux (déconnexion). */
+    // Startup configuration reminders dismissed by the user ("don't show again").
+    private const val KEY_ONBOARDING_DISMISSED = "onboarding_dismissed"
+
+    fun saveOnboardingDismissed(context: Context, dismissed: Boolean) {
+        try {
+            prefs(context).edit().putBoolean(KEY_ONBOARDING_DISMISSED, dismissed).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store the onboarding flag", e)
+        }
+    }
+
+    fun loadOnboardingDismissed(context: Context): Boolean {
+        return try {
+            prefs(context).getBoolean(KEY_ONBOARDING_DISMISSED, false)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Clears all local secrets (sign-out). */
     fun clearAll(context: Context) {
         try {
             prefs(context).edit().clear().apply()
         } catch (e: Exception) {
-            Log.e(TAG, "Échec de l'effacement des secrets", e)
+            Log.e(TAG, "Failed to clear secrets", e)
         }
     }
 }

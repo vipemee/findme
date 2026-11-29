@@ -16,11 +16,11 @@ import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 
 /**
- * Identifiants WebDAV (Basic Auth) — deux profils (docs/ARCHITECTURE.md §3) :
- * - [Account] : compte Murena (créateur/admin), login + mot de passe d'application (Login Flow v2),
+ * WebDAV credentials (Basic Auth) — two profiles (docs/ARCHITECTURE.md §3):
+ * - [Account]: Murena account (creator/admin), login + app password (Login Flow v2),
  *   endpoints /remote.php/webdav/ ou /remote.php/dav/files/{login}/ ;
- * - [PublicLink] : membre sans compte, le token du lien public sert d'identifiant sur
- *   /public.php/webdav/ (mot de passe du lien si défini).
+ * - [PublicLink]: member without an account, the public link token serves as identifier on
+ *   /public.php/webdav/ (link password if set).
  */
 sealed interface DavCredentials {
     val authHeader: String
@@ -37,14 +37,14 @@ sealed interface DavCredentials {
 }
 
 /**
- * Client WebDAV (Nextcloud/Murena) sur OkHttp — HttpURLConnection d'Android refuse les méthodes
- * arbitraires (PROPFIND/MKCOL/DELETE), OkHttp les accepte. TLS = autorités système par défaut,
- * aucune CA custom (voir res/xml/network_security_config.xml).
+ * WebDAV client (Nextcloud/Murena) on OkHttp — Android's HttpURLConnection rejects arbitrary methods
+ * (PROPFIND/MKCOL/DELETE), OkHttp accepts them. TLS = default system authorities,
+ * no custom CA (see res/xml/network_security_config.xml).
  *
- * L'en-tête Basic n'est construit que dans [DavCredentials.authHeader], jamais journalisé
- * ni concaténé dans une URL.
+ * The Basic header is only built in [DavCredentials.authHeader], never logged
+ * or concatenated into a URL.
  *
- * Repris de ShareMyLoc (MurenaClient), éclaté en client WebDAV générique + création de partage OCS.
+ * Adapted from ShareMyLoc (MurenaClient), split into a generic WebDAV client + OCS share creation.
  */
 class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
 
@@ -60,19 +60,19 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
             .build()
     }
 
-    /** Entrée d'un PROPFIND Depth:1 (fichier ou dossier). */
+    /** Entry of a PROPFIND Depth:1 (file or folder). */
     data class DavEntry(
-        val href: String,          // URL absolue
-        val etag: String?,         // pour ne re-télécharger que les fichiers modifiés
+        val href: String,          // absolute URL
+        val etag: String?,         // to re-download only modified files
         val size: Long,
         val lastModified: String?,
-        val isCollection: Boolean, // true = dossier (href se termine par '/')
+        val isCollection: Boolean, // true = folder (href ends with '/')
     )
 
-    /** Partage public créé via l'API OCS. */
+    /** Public share created via the OCS API. */
     data class OcsShare(val token: String, val id: Long)
 
-    /** PROPFIND — test de connexion authentifié. Renvoie le code HTTP. */
+    /** PROPFIND — authenticated connectivity test. Returns the HTTP code. */
     @Throws(IOException::class)
     fun propfind(url: String, creds: DavCredentials, depth: Int = 0): Int {
         val req = Request.Builder()
@@ -83,15 +83,15 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
             .header("User-Agent", USER_AGENT)
             .build()
         http.newCall(req).execute().use { resp ->
-            resp.body?.string() // consomme la réponse
+            resp.body?.string() // consumes the response
             LogFile.log(TAG, "PROPFIND $url -> ${resp.code}")
             return resp.code
         }
     }
 
     /**
-     * PROPFIND Depth:1 — liste le contenu d'un dossier (href absolus + ETag + taille + date).
-     * Les dossiers sont inclus avec isCollection=true (ex. les hist/YYYY-MM-DD/ pour la purge).
+     * PROPFIND Depth:1 — lists a folder's content (absolute hrefs + ETag + size + date).
+     * Folders are included with isCollection=true (e.g. hist/YYYY-MM-DD/ for the purge).
      */
     @Throws(IOException::class)
     fun list(folderUrl: String, creds: DavCredentials): List<DavEntry> {
@@ -107,7 +107,7 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
             val code = resp.code
             LogFile.log(TAG, "PROPFIND(Depth:1) $folderUrl -> $code")
             if (code == 401 || code == 403) {
-                throw AuthException("HTTP $code : identifiants WebDAV refusés (mot de passe d'application révoqué, ou lien public invalide ?).")
+                throw AuthException("HTTP $code: WebDAV credentials rejected (revoked app password, or invalid public link?).")
             }
             if (code != 207 && code != 200) {
                 throw IOException("PROPFIND HTTP $code")
@@ -142,7 +142,7 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
         }
     }
 
-    /** MKCOL — crée un dossier. 405 = il existe déjà, ce qui est acceptable. */
+    /** MKCOL — creates a folder. 405 = already exists, which is acceptable. */
     @Throws(IOException::class)
     fun mkcol(folderUrl: String, creds: DavCredentials) {
         val req = Request.Builder()
@@ -157,13 +157,13 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
             LogFile.log(TAG, "MKCOL $folderUrl -> $code")
             if (code == 201 || code == 200 || code == 405) return
             if (code == 401 || code == 403) {
-                throw AuthException("HTTP $code : identifiants WebDAV refusés.")
+                throw AuthException("HTTP $code: WebDAV credentials rejected.")
             }
             throw IOException("MKCOL HTTP $code")
         }
     }
 
-    /** PUT — envoie un fichier binaire (contenu chiffré MLS côté app). */
+    /** PUT — uploads a binary file (MLS-encrypted content on the app side). */
     @Throws(IOException::class)
     fun put(fileUrl: String, content: ByteArray, creds: DavCredentials) {
         val req = Request.Builder()
@@ -178,13 +178,13 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
             LogFile.log(TAG, "PUT $fileUrl -> $code")
             if (code in 200..299) return
             if (code == 401 || code == 403) {
-                throw AuthException("HTTP $code : identifiants WebDAV refusés.")
+                throw AuthException("HTTP $code: WebDAV credentials rejected.")
             }
             throw IOException("PUT HTTP $code")
         }
     }
 
-    /** GET — télécharge un fichier. Renvoie son contenu binaire. */
+    /** GET — downloads a file. Returns its binary content. */
     @Throws(IOException::class)
     fun get(fileUrl: String, creds: DavCredentials): ByteArray {
         val req = Request.Builder()
@@ -196,9 +196,9 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
         http.newCall(req).execute().use { resp ->
             val data = resp.body?.bytes() ?: ByteArray(0)
             val code = resp.code
-            LogFile.log(TAG, "GET $fileUrl -> $code (${data.size} octets)")
+            LogFile.log(TAG, "GET $fileUrl -> $code (${data.size} bytes)")
             if (code == 401 || code == 403) {
-                throw AuthException("HTTP $code : identifiants WebDAV refusés.")
+                throw AuthException("HTTP $code: WebDAV credentials rejected.")
             }
             if (code != 200) {
                 throw IOException("GET HTTP $code")
@@ -207,7 +207,7 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
         }
     }
 
-    /** DELETE — supprime un fichier/dossier. 404 = déjà absent, acceptable. */
+    /** DELETE — deletes a file/folder. 404 = already gone, acceptable. */
     @Throws(IOException::class)
     fun delete(url: String, creds: DavCredentials) {
         val req = Request.Builder()
@@ -222,13 +222,13 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
             LogFile.log(TAG, "DELETE $url -> $code")
             if (code == 200 || code == 204 || code == 404) return
             if (code == 401 || code == 403) {
-                throw AuthException("HTTP $code : identifiants WebDAV refusés.")
+                throw AuthException("HTTP $code: WebDAV credentials rejected.")
             }
             throw IOException("DELETE HTTP $code")
         }
     }
 
-    /** Essaie les endpoints WebDAV usuels du compte Murena et renvoie le premier qui répond 200/207. */
+    /** Tries the usual WebDAV endpoints of the Murena account and returns the first that answers 200/207. */
     @Throws(IOException::class)
     fun findAccountBase(serverUrl: String, account: DavCredentials.Account): String {
         val paths = listOf(
@@ -245,30 +245,30 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
                 }
                 if (code == 401 || code == 403) {
                     throw AuthException(
-                        "HTTP $code : mot de passe d'application refusé (invalide ou révoqué ?). " +
-                            "Reconnectez-vous pour en générer un nouveau."
+                        "HTTP $code: app password rejected (invalid or revoked?). " +
+                            "Sign in again to generate a new one."
                     )
                 }
             } catch (e: AuthException) {
                 throw e
             } catch (e: IOException) {
                 last = e
-                LogFile.log(TAG, "PROPFIND $base -> erreur ${e.message}")
+                LogFile.log(TAG, "PROPFIND $base -> error ${e.message}")
             }
         }
         throw IOException(
-            "Aucun endpoint WebDAV accessible sur $serverUrl" +
+            "No WebDAV endpoint reachable on $serverUrl" +
                 (last?.let { " (${it.message})" } ?: "")
         )
     }
 
-    /** Base WebDAV d'un lien public : /public.php/webdav/ (le token du partage est l'identifiant). */
+    /** WebDAV base of a public link: /public.php/webdav/ (the share token is the identifier). */
     fun publicBase(serverUrl: String): String = "$serverUrl/public.php/webdav/"
 
     /**
-     * Crée un partage public éditable via l'API OCS (shareType=3, permissions=15 =
-     * lecture 1 + mise à jour 2 + création 4 + suppression 8), mot de passe de lien optionnel.
-     * Renvoie le token public, utilisé dans le lien findme://join#... et en Basic Auth
+     * Creates an editable public share via the OCS API (shareType=3, permissions=15 =
+     * read 1 + update 2 + create 4 + delete 8), optional link password.
+     * Returns the public token, used in the findme://join#... link and as Basic Auth
      * sur /public.php/webdav/.
      */
     @Throws(IOException::class)
@@ -299,7 +299,7 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
             val body = resp.body?.string() ?: ""
             LogFile.log(TAG, "OCS POST shares path=$path -> ${resp.code}")
             if (resp.code == 401 || resp.code == 403) {
-                throw AuthException("HTTP ${resp.code} : mot de passe d'application refusé.")
+                throw AuthException("HTTP ${resp.code}: app password rejected.")
             }
             if (resp.code !in 200..299) {
                 throw IOException("OCS share HTTP ${resp.code} : ${body.take(200)}")
@@ -308,7 +308,7 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
                 val data = JSONObject(body).getJSONObject("ocs").getJSONObject("data")
                 return OcsShare(token = data.getString("token"), id = data.optLong("id"))
             } catch (e: Exception) {
-                throw IOException("Réponse OCS illisible")
+                throw IOException("Unreadable OCS response")
             }
         }
     }

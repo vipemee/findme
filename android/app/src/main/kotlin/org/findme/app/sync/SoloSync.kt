@@ -22,20 +22,20 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Mode solo (ADR 15) : l'utilisateur titulaire d'un compte Murena enregistre sa propre trace
- * dans son propre espace WebDAV, sans groupe ni lien public :
+ * Solo mode (ADR 15): the user with a Murena account records their own trace
+ * in their own WebDAV space, without a group or public link:
  *
  * ```
  * FindMe/solo/
- * ├── config.bin                config chiffrée (message applicatif MLS du groupe solo)
- * ├── pos.bin                   position courante (message MLS chiffré, réécrit à chaque envoi)
- * └── hist/YYYY-MM-DD.bin       historique du jour (tableau JSON de blobs MLS base64, réécrit)
+ * ├── config.bin                encrypted config (MLS application message of the solo group)
+ * ├── pos.bin                   current position (encrypted MLS message, rewritten at each send)
+ * └── hist/YYYY-MM-DD.bin       day's history (JSON array of base64 MLS blobs, rewritten)
  * ```
  *
- * Zéro connaissance conservé : le chiffrement est celui d'un groupe MLS à un seul membre
- * (créé localement via [MlsKmpEngine.createGroup], état persisté séparément dans
- * [SecureStore.saveSoloMlsState] via [MlsEngines.soloEngine]). Le serveur Murena ne peut
- * rien lire.
+ * Zero knowledge preserved: the encryption is that of a single-member MLS group
+ * (created locally via [MlsKmpEngine.createGroup], state persisted separately in
+ * [SecureStore.saveSoloMlsState] via [MlsEngines.soloEngine]). The Murena server cannot
+ * read anything.
  */
 class SoloSync private constructor(
     private val dav: WebDavClient,
@@ -58,9 +58,9 @@ class SoloSync private constructor(
                 .format(Date())
 
         /**
-         * Prépare le mode solo pour un compte Murena : restaure l'état MLS solo persisté, ou
-         * crée le groupe solo (epoch 0) + l'arborescence WebDAV + config.bin chiffrée.
-         * Renvoie un [SoloSync] prêt à publier/lire. Le moteur solo est aussi exposé via
+         * Prepares solo mode for a Murena account: restores the persisted solo MLS state, or
+         * creates the solo group (epoch 0) + the WebDAV tree + encrypted config.bin.
+         * Returns a ready-to-publish/read [SoloSync]. The solo engine is also exposed via
          * [MlsEngines.soloEngine].
          */
         @Throws(Exception::class)
@@ -80,9 +80,9 @@ class SoloSync private constructor(
                 SecureStore.loadSoloMlsState(context)?.let { state ->
                     try {
                         fresh.importState(state)
-                        LogFile.log(TAG, "état MLS solo restauré (groupe ${fresh.groupId?.take(8)}…)")
+                        LogFile.log(TAG, "solo MLS state restored (group ${fresh.groupId?.take(8)}…)")
                     } catch (e: Exception) {
-                        LogFile.log(TAG, "état MLS solo illisible, recréation: ${e.message}")
+                        LogFile.log(TAG, "solo MLS state unreadable, recreating: ${e.message}")
                         fresh = MlsKmpEngine()
                     }
                 }
@@ -90,7 +90,7 @@ class SoloSync private constructor(
                 fresh
             }
 
-            // Groupe solo déjà créé ? config.bin existe et est déchiffrable → rien à faire.
+            // Solo group already created? config.bin exists and is decryptable → nothing to do.
             val existing = try {
                 val blob = dav.get("$root/config.bin", creds)
                 GroupConfig.fromJson(String(engine.decryptApplicationMessage(blob), Charsets.UTF_8))
@@ -98,10 +98,10 @@ class SoloSync private constructor(
                 null
             }
             if (existing == null) {
-                // Création du groupe MLS solo (local d'abord) + arborescence + config chiffrée.
+                // Creation of the solo MLS group (local first) + tree + encrypted config.
                 val groupId = GroupRepository.newId()
                 val created = engine.createGroup(groupId, memberId)
-                dav.mkcol(GroupRepository.rootBase(webdavBase), creds) // 405 = existe déjà
+                dav.mkcol(GroupRepository.rootBase(webdavBase), creds) // 405 = already exists
                 dav.mkcol(root, creds)
                 dav.mkcol("$root/hist", creds)
                 val now = GroupRepository.isoNow()
@@ -120,46 +120,46 @@ class SoloSync private constructor(
                     creds,
                 )
                 SecureStore.saveSoloMlsState(context, engine.exportState())
-                LogFile.log(TAG, "groupe solo créé côté WebDAV (FindMe/$SOLO_FOLDER/)")
+                LogFile.log(TAG, "solo group created on WebDAV (FindMe/$SOLO_FOLDER/)")
             }
             return SoloSync(dav, engine, creds, root)
         }
     }
 
-    /** Chiffre (MLS) et publie la position courante + l'historique du jour. */
+    /** Encrypts (MLS) and publishes the current position + the day's history. */
     @Throws(Exception::class)
     fun publishPosition(context: Context, geojson: String) {
 
-        // Cache local de notre propre trace en clair : après une restauration d'état MLS,
-        // on ne peut plus déchiffrer nos propres blobs (sentKeys transient côté lib).
+        // Local cache of our own trace in plaintext: after an MLS state restore,
+        // we can no longer decrypt our own blobs (transient sentKeys on the lib side).
         SecureStore.saveOwnLastPosition(context, geojson)
         SecureStore.saveOwnTracePoint(context, geojson, SecureStore.loadUserRetentionDays(context))
         val blob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
 
         dav.put("$root/pos.bin", blob, creds)
 
-        // hist/ contient directement un fichier <jour>.bin (pas de sous-dossier jour en solo).
+        // hist/ directly contains a <day>.bin file (no day subfolder in solo mode).
         val histUrl = "$root/hist/${dayStamp()}.bin"
         val points = try {
             val existing = dav.get(histUrl, creds)
             JSONObject(String(existing, Charsets.UTF_8)).optJSONArray("points") ?: JSONArray()
         } catch (e: Exception) {
-            JSONArray() // 404 = première position du jour
+            JSONArray() // 404 = first position of the day
         }
         points.put(Base64.encodeToString(blob, Base64.NO_WRAP))
         dav.put(histUrl, JSONObject().put("v", 1).put("points", points).toString().toByteArray(Charsets.UTF_8), creds)
 
-        // Re-scelle la trace pour la webapp PC si la phrase est mémorisée sur cet appareil
-        // (sinon keystore.sealed n'est mis à jour que via Paramètres → export manuel).
+        // Re-seals the trace for the PC webapp if the passphrase is remembered on this device
+        // (otherwise keystore.sealed is only updated via Settings → manual export).
         runCatching {
             val pass = SecureStore.loadSealedKeyPassphrase(context)
             if (!pass.isNullOrEmpty()) publishSealedTrace(context, pass)
-        }.onFailure { LogFile.log(TAG, "re-scellage trace: ${it.message}") }
+        }.onFailure { LogFile.log(TAG, "trace re-seal: ${it.message}") }
 
-        LogFile.log(TAG, "position solo publiée (pos.bin + hist/${dayStamp()}.bin)")
+        LogFile.log(TAG, "solo position published (pos.bin + hist/${dayStamp()}.bin)")
     }
 
-    /** Position courante (pos.bin déchiffrée) ; repli sur le cache local si illisible. */
+    /** Current position (decrypted pos.bin); fallback to the local cache if unreadable. */
     fun readCurrentPosition(context: Context): JSONObject? {
         return try {
             val blob = dav.get("$root/pos.bin", creds)
@@ -170,10 +170,10 @@ class SoloSync private constructor(
     }
 
     /**
-     * Trace complète : points de hist/ (jours ≤ maxDays, 0 = illimité) déchiffrés côté serveur
-     * + pos.bin + **cache local en clair** (nos propres blobs deviennent illisibles après une
-     * restauration d'état MLS — sentKeys transient — donc la trace locale est la source fiable
-     * pour les points publiés par cet appareil). Fusion par timestamp, triée, en JSONArray GeoJSON.
+     * Full trace: hist/ points (days ≤ maxDays, 0 = unlimited) decrypted server-side
+     * + pos.bin + **local plaintext cache** (our own blobs become unreadable after a
+     * state restore — transient sentKeys — so the local trace is the reliable source
+     * for points published by this device). Merged by timestamp, sorted, as a GeoJSON JSONArray.
      */
     @Throws(Exception::class)
     fun readTrace(context: Context, maxDays: Int = 0): JSONArray {
@@ -191,7 +191,7 @@ class SoloSync private constructor(
             if (ts.isNotEmpty()) byTs[ts] = feature
         }
 
-        // 1. Cache local en clair (toujours lisible).
+        // 1. Local plaintext cache (always readable).
         val local = SecureStore.loadOwnTrace(context)
         for (i in 0 until local.length()) {
             val f = local.optJSONObject(i) ?: continue
@@ -207,7 +207,7 @@ class SoloSync private constructor(
             add(f)
         }
 
-        // 2. Points serveur déchiffrables (publiés avant la restauration d'état, ou autre appareil).
+        // 2. Decryptable server points (published before the state restore, or another device).
         for (e in dav.list("$root/hist", creds)) {
             if (e.isCollection || !e.href.endsWith(".bin")) continue
             val day = e.href.substringAfterLast('/').removeSuffix(".bin")
@@ -225,13 +225,13 @@ class SoloSync private constructor(
                         val blob = Base64.decode(points.getString(i), Base64.NO_WRAP)
                         add(JSONObject(String(engine.decryptApplicationMessage(blob), Charsets.UTF_8)))
                     } catch (ex: Exception) {
-                        // Point publié par nous après une restauration d'état : déjà dans le
-                        // cache local, on l'ignore ici.
-                        LogFile.log(TAG, "point hist/$day non déchiffrable (cache local utilisé): ${ex.message}")
+                        // Point published by us after a state restore: already in the
+                        // local cache, skipped here.
+                        LogFile.log(TAG, "undecryptable hist/$day point (local cache used): ${ex.message}")
                     }
                 }
             } catch (ex: Exception) {
-                LogFile.log(TAG, "hist/$day illisible: ${ex.message}")
+                LogFile.log(TAG, "hist/$day unreadable: ${ex.message}")
             }
         }
         readCurrentPosition(context)?.let { add(it) }
@@ -240,12 +240,12 @@ class SoloSync private constructor(
     }
 
     /**
-     * Publie la trace personnelle scellée (`keystore.sealed`) : la trace en clair (GeoJSON,
-     * cache local — source fiable car nos propres blobs MLS redeviennent illisibles après
-     * restauration d'état) chiffrée avec la phrase de passe de l'utilisateur
-     * (voir [org.findme.app.mls.SealedKey]). La webapp locale (PC) la déchiffre dans le
-     * navigateur avec la même phrase — modèle Nextcloud E2E : le serveur ne voit que du
-     * chiffré. Enveloppe JSON : { v, kind: "findme-trace", exportedAt, features: [...] }.
+     * Publishes the sealed personal trace (`keystore.sealed`): the plaintext trace (GeoJSON,
+     * local cache — reliable source because our own MLS blobs become unreadable again after
+     * a state restore) encrypted with the user's passphrase
+     * (see [org.findme.app.mls.SealedKey]). The local webapp (PC) decrypts it in the
+     * browser with the same passphrase — Nextcloud E2E model: the server only sees
+     * ciphertext. JSON envelope: { v, kind: "findme-trace", exportedAt, features: [...] }.
      */
     @Throws(Exception::class)
     fun publishSealedTrace(context: Context, passphrase: String) {
@@ -269,10 +269,10 @@ class SoloSync private constructor(
             .put("features", JSONArray(byTs.values.toList()))
         val sealed = org.findme.app.mls.SealedKey.seal(envelope.toString().toByteArray(Charsets.UTF_8), passphrase)
         dav.put("$root/keystore.sealed", sealed, creds)
-        LogFile.log(TAG, "keystore.sealed publié (${sealed.size} octets, ${byTs.size} points)")
+        LogFile.log(TAG, "keystore.sealed published (${sealed.size} bytes, ${byTs.size} points)")
     }
 
-    /** Purge coopérative de l'historique solo (ADR 9) : supprime les hist/ trop vieux. */
+    /** Cooperative purge of the solo history (ADR 9): deletes old hist/ files. */
     @Throws(Exception::class)
     fun purgeRetention(retentionDays: Int) {
 
@@ -289,7 +289,7 @@ class SoloSync private constructor(
             }
             if (dayStart != null && dayStart < cutoff) {
                 dav.delete(e.href, creds)
-                LogFile.log(TAG, "hist/$day purgé (rétention ${retentionDays} j)")
+                LogFile.log(TAG, "hist/$day purged (retention ${retentionDays} d)")
             }
         }
     }

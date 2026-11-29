@@ -3,9 +3,9 @@ package org.findme.app.location
 import java.util.concurrent.ThreadLocalRandom
 
 /**
- * Intervalle d'envoi adaptatif automatique (ADR 10), aucun réglage utilisateur :
- * véhicule 15–30 s, marche 1–2 min, arrêt 5–15 min. Le « véhicule » est détecté à la vitesse
- * (≥ ~11 km/h), la marche/arrêt par l'accéléromètre (MovementDetector).
+ * Automatic adaptive send interval (ADR 10), no user setting:
+ * vehicle 15–30 s, walking 1–2 min, stopped 5–15 min. "Vehicle" is detected by speed
+ * (≥ ~11 km/h), walking/stopped via the accelerometer (MovementDetector).
  */
 object AdaptiveInterval {
 
@@ -17,15 +17,15 @@ object AdaptiveInterval {
     const val STOPPED_MAX_MS = 15 * 60_000L
 
     private const val VEHICLE_SPEED_MPS = 3.0f  // ~11 km/h
-    private const val WALKING_SPEED_MPS = 0.5f  // ~1,8 km/h : vitesse GPS = on marche
+    private const val WALKING_SPEED_MPS = 0.5f  // ~1.8 km/h: GPS speed = walking
 
-    /** Prochain délai avant envoi, tiré au hasard dans la plage de l'état courant. */
+    /** Next delay before sending, drawn at random within the current state's range. */
     fun next(moving: Boolean, lastSpeedMps: Float?): Long {
         val r = ThreadLocalRandom.current()
         return when {
             lastSpeedMps != null && lastSpeedMps >= VEHICLE_SPEED_MPS ->
                 r.nextLong(VEHICLE_MIN_MS, VEHICLE_MAX_MS + 1)
-            // Vitesse GPS fiable même faible (marche) : on ne se fie pas qu'à l'accéléromètre.
+            // Reliable GPS speed even when low (walking): we don't rely on the accelerometer alone.
             lastSpeedMps != null && lastSpeedMps >= WALKING_SPEED_MPS ->
                 r.nextLong(WALKING_MIN_MS, WALKING_MAX_MS + 1)
             moving -> r.nextLong(WALKING_MIN_MS, WALKING_MAX_MS + 1)

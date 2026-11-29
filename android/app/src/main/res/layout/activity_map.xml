@@ -9,7 +9,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- 3 indicateurs d'état en haut : localisation disponible, compte Murena, groupe partagé -->
+    <!-- 3 status indicators at the top: location available, Murena account, shared group -->
     <LinearLayout
         android:id="@+id/llStatusIcons"
         android:layout_width="wrap_content"
@@ -69,7 +69,7 @@
         app:tint="@color/ic_launcher_background"
         app:fabSize="mini" />
 
-    <!-- Panneau trace : heatmap + frise temporelle (visible uniquement en mode « Ma trace ») -->
+    <!-- Trace panel: heatmap + timeline (visible only in "My trace" mode) -->
     <LinearLayout
         android:id="@+id/llTracePanel"
         android:layout_width="match_parent"

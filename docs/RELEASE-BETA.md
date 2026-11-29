@@ -1,23 +1,23 @@
-# Processus de release bêta (Android)
+# Beta release process (Android)
 
-Ce document décrit la procédure exacte pour publier une **version bêta** de FindMe,
-destinée aux testeurs (ex. : deuxième téléphone du développeur) via **GitHub Releases
-+ Obtainium**. La version de production (Google Play, F-Droid) n'est pas concernée ici.
+This document describes the exact procedure for publishing a **beta version** of FindMe,
+intended for testers (e.g. the developer's second phone) via **GitHub Releases
++ Obtainium**. The production version (Google Play, F-Droid) is not covered here.
 
-## Principes
+## Principles
 
-- Le canal bêta = une **pre-release GitHub** (tag `v0.1.0-betaN`) avec l'APK attaché en asset.
-- Les testeurs installent / mettent à jour via **Obtainium** (app FOSS qui surveille les
-  releases GitHub), ou en téléchargeant l'APK à la main.
-- Aucune APK n'est versionnée dans git : seul le tag est poussé, l'APK est uploadé sur la release.
+- The beta channel = a **GitHub pre-release** (tag `v0.1.0-betaN`) with the APK attached as an asset.
+- Testers install / update via **Obtainium** (a FOSS app that watches GitHub
+  releases), or by downloading the APK by hand.
+- No APK is versioned in git: only the tag is pushed, the APK is uploaded to the release.
 
-## Prérequis build (poste du développeur)
+## Build prerequisites (developer workstation)
 
 - JDK 17 (`JAVA_HOME=C:/dev/java/jdk17`), Android SDK (`ANDROID_HOME=C:/android_sdk`,
-  plateformes `android-37` + build-tools installés).
-- `android/local.properties` contient `sdk.dir=C:/android_sdk` (fichier gitignoré).
-- Le script `gradlew` de ce dépôt n'initialise pas `APP_HOME` : lancer gradle avec
-  `APP_HOME` positionné explicitement.
+  platforms `android-37` + build-tools installed).
+- `android/local.properties` contains `sdk.dir=C:/android_sdk` (gitignored file).
+- The `gradlew` script of this repository does not initialize `APP_HOME`: run gradle with
+  `APP_HOME` set explicitly.
 
 ```bash
 cd android
@@ -27,37 +27,37 @@ gradlew.bat assembleDebug
 # APK : app\build\outputs\apk\debug\app-debug.apk
 ```
 
-## Procédure de release bêta
+## Beta release procedure
 
-1. **Versionner** : dans `android/app/build.gradle.kts`, incrémenter `versionCode`
-   (obligatoire à chaque bêta, sinon Android refuse la mise à jour) et passer
-   `versionName` à `0.1.0-betaN`.
-2. **Compiler** : `assembleDebug` → copier l'APK dans `android/.apkbuild/` (gitignoré) :
+1. **Version**: in `android/app/build.gradle.kts`, increment `versionCode`
+   (mandatory for each beta, otherwise Android refuses the update) and set
+   `versionName` to `0.1.0-betaN`.
+2. **Build**: `assembleDebug` → copy the APK into `android/.apkbuild/` (gitignored):
    `findme-0.1.0-betaN.apk`.
-3. **Commiter** : `git add -A && git commit -m "..."`.
-4. **Taguer** : `git tag -a v0.1.0-betaN -m "Bêta 0.1.0-betaN"`.
-5. **Pousser** : `git push origin main && git push origin v0.1.0-betaN`.
-6. **Créer la pre-release GitHub** : github.com/vipemee/findme → Releases →
-   « Draft a new release » → choisir le tag → cocher **« Set as a pre-release »** →
-   joindre l'APK en asset → publier.
-   (Obtainium ne voit que les releases avec un asset APK ; un tag nu ne suffit pas.)
+3. **Commit**: `git add -A && git commit -m "..."`.
+4. **Tag**: `git tag -a v0.1.0-betaN -m "Beta 0.1.0-betaN"`.
+5. **Push**: `git push origin main && git push origin v0.1.0-betaN`.
+6. **Create the GitHub pre-release**: github.com/vipemee/findme → Releases →
+   "Draft a new release" → choose the tag → check **"Set as a pre-release"** →
+   attach the APK as an asset → publish.
+   (Obtainium only sees releases with an APK asset; a bare tag is not enough.)
 
-## Installation côté testeur (Android)
+## Installation on the tester side (Android)
 
-Voir le guide pas à pas dans le [README.md](../README.md) (« Version bêta »).
+See the step-by-step guide in [README.md](../README.md) ("Beta version").
 
-## ⚠️ Points d'attention
+## ⚠️ Points of attention
 
-- **Signature** : toutes les APK bêta doivent être signées avec la même clé (ici la clé
-  debug `~/.android/debug.keystore`). Une bêta sideloadée et une future appli installée
-  depuis le Play Store auront des signatures différentes : elles ne peuvent pas coexister
-  sur le même téléphone (désinstaller l'une avant l'autre).
-- **versionCode croissant** obligatoire à chaque bêta.
-- Une bêta n'est **pas** publiée sur le Play Store : le canal production reste vide tant
-  que la version n'est pas stable. Pour le Play (plus tard) : `targetSdk` ≥ 36,
-  signingConfig release (keystore upload, jamais commité), privacy policy, formulaire
-  Data Safety (localisation partagée, chiffrée E2E), justification de la localisation
-  en arrière-plan.
-- **F-Droid** (version stable uniquement) : licence AGPLv3 OK, aucune dépendance Google ;
-  soumission via MR sur `gitlab.com/fdroid/fdroiddata` (métadonnées
+- **Signature**: all beta APKs must be signed with the same key (here the debug key
+  `~/.android/debug.keystore`). A sideloaded beta and a future app installed from the
+  Play Store will have different signatures: they cannot coexist on the same phone
+  (uninstall one before the other).
+- **Increasing versionCode** mandatory for each beta.
+- A beta is **not** published on the Play Store: the production channel stays empty until
+  the version is stable. For the Play Store (later): `targetSdk` ≥ 36,
+  release signingConfig (keystore upload, never committed), privacy policy,
+  Data Safety form (shared location, E2E encrypted), justification for background
+  location.
+- **F-Droid** (stable version only): AGPLv3 license OK, no Google dependency;
+  submission via MR on `gitlab.com/fdroid/fdroiddata` (metadata
   `metadata/org.findme.app.yml`).

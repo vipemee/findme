@@ -12,20 +12,20 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Arborescence WebDAV du groupe (docs/BACKEND-WEBDAV.md §2) :
+ * WebDAV tree of the group (docs/BACKEND-WEBDAV.md §2):
  *
  * ```
  * FindMe/<groupId>/
- * ├── config.bin                    config chiffrée (message applicatif MLS)
- * ├── keypackages/<memberId>.bin    KeyPackage MLS du membre (publique par conception)
- * ├── mls/<timestamp>-<rand>.bin    messages MLS opaques relayés : Welcome / Commit / Proposal
- * ├── pos/<memberId>.bin            position courante (message MLS chiffré, réécrit à chaque envoi)
- * └── hist/YYYY-MM-DD/<memberId>.bin  historique du jour (réécrit)
+ * ├── config.bin                    encrypted config (MLS application message)
+ * ├── keypackages/<memberId>.bin    member's MLS KeyPackage (public by design)
+ * ├── mls/<timestamp>-<rand>.bin    relayed opaque MLS messages: Welcome / Commit / Proposal
+ * ├── pos/<memberId>.bin            current position (encrypted MLS message, rewritten at each send)
+ * └── hist/YYYY-MM-DD/<memberId>.bin  day's history (rewritten)
  * ```
  *
- * Règle d'or : chaque contenu écrit via [put] est un blob chiffré par [MlsEngine] —
- * le serveur (Murena) ne peut rien lire. Les identifiants (<groupId>, <memberId>) sont
- * aléatoires (128 bits, hex) : les noms de fichiers ne divulguent rien.
+ * Golden rule: every content written via [put] is a blob encrypted by [MlsEngine] —
+ * the server (Murena) can read nothing. The identifiers (<groupId>, <memberId>) are
+ * random (128-bit hex): file names leak nothing.
  */
 class GroupRepository(
     private val dav: WebDavClient,
@@ -36,10 +36,10 @@ class GroupRepository(
         private const val TAG = "GroupRepository"
         const val ROOT_FOLDER = "FindMe"
 
-        /** permissions=15 : lecture 1 + mise à jour 2 + création 4 + suppression 8 (lien public éditable). */
+        /** permissions=15: read 1 + update 2 + create 4 + delete 8 (editable public link). */
         const val SHARE_PERMISSIONS = 15
 
-        /** Identifiant aléatoire 128 bits (hex). */
+        /** Random 128-bit identifier (hex). */
         fun newId(): String {
             val b = ByteArray(16)
             SecureRandom().nextBytes(b)
@@ -52,23 +52,23 @@ class GroupRepository(
             return sdf.format(Date())
         }
 
-        /** URL du dossier racine du groupe dans la base WebDAV résolue (sans double slash). */
+        /** URL of the group root folder in the resolved WebDAV base (no double slash). */
         fun groupBase(webdavBase: String, groupId: String): String =
             webdavBase.trimEnd('/') + "/$ROOT_FOLDER/$groupId"
 
-        /** URL du dossier racine FindMe/ dans la base WebDAV résolue. */
+        /** URL of the FindMe/ root folder in the resolved WebDAV base. */
         fun rootBase(webdavBase: String): String =
             webdavBase.trimEnd('/') + "/$ROOT_FOLDER"
     }
 
     /**
-     * Crée un groupe (admin, compte Murena) — flux docs/BACKEND-WEBDAV.md §3 « Créer un groupe » :
-     * 1. groupe MLS local (epoch 0) via le moteur — AVANT toute écriture côté serveur, pour ne
-     *    jamais créer de dossier utilisable sans chiffrement ;
-     * 2. MKCOL de l'arborescence ;
-     * 3. config.bin (chiffrée MLS) + KeyPackage du créateur publiée ;
-     * 4. partage public éditable (OCS shareType=3, permissions=15) → token du lien
-     *    d'invitation findme://join#...
+     * Creates a group (admin, Murena account) — flow docs/BACKEND-WEBDAV.md §3 "Create a group":
+     * 1. local MLS group (epoch 0) via the engine — BEFORE any server-side write, so as never
+     *    to create a folder usable without encryption;
+     * 2. MKCOL of the tree;
+     * 3. config.bin (MLS-encrypted) + creator's KeyPackage published;
+     * 4. editable public share (OCS shareType=3, permissions=15) → token of the
+     *    invite link findme://join#...
      */
     @Throws(Exception::class)
     fun createGroup(
@@ -82,19 +82,19 @@ class GroupRepository(
     ): GroupSession {
         val groupId = newId()
 
-        // 1. MLS local d'abord : si le moteur n'est pas branché, on ne touche à rien côté serveur.
+        // 1. Local MLS first: if the engine is not plugged in, nothing is touched server-side.
         val created = engine.createGroup(groupId, memberId)
 
-        // 2. Arborescence WebDAV — MKCOL exige que le parent existe : on crée FindMe/ d'abord.
+        // 2. WebDAV tree — MKCOL requires the parent to exist: create FindMe/ first.
         val base = groupBase(webdavBase, groupId)
-        dav.mkcol(rootBase(webdavBase), account) // 405 = existe déjà
+        dav.mkcol(rootBase(webdavBase), account) // 405 = already exists
         dav.mkcol(base, account)
         dav.mkcol("$base/keypackages", account)
         dav.mkcol("$base/mls", account)
         dav.mkcol("$base/pos", account)
         dav.mkcol("$base/hist", account)
 
-        // 3. config chiffrée + KeyPackage publique
+        // 3. encrypted config + public KeyPackage
         val now = isoNow()
         val config = GroupConfig(
             groupId = groupId,
@@ -106,9 +106,9 @@ class GroupRepository(
         )
         dav.put("$base/config.bin", engine.encryptApplicationMessage(config.toJson().toByteArray(Charsets.UTF_8)), account)
         dav.put("$base/keypackages/$memberId.bin", created.keyPackage, account)
-        LogFile.log(TAG, "groupe $groupId créé côté WebDAV (config.bin + keypackage)")
+        LogFile.log(TAG, "group $groupId created on WebDAV (config.bin + keypackage)")
 
-        // 4. Partage public éditable → lien d'invitation
+        // 4. Editable public share → invite link
         val share = dav.createPublicShare(
             serverUrl = server,
             account = account,
@@ -117,7 +117,7 @@ class GroupRepository(
             password = sharePassword,
         )
         val invite = InviteLink.build(server, share.token, groupId, sharePassword)
-        LogFile.log(TAG, "partage public créé (token reçu) -> invite findme://join")
+        LogFile.log(TAG, "public share created (token received) -> invite findme://join")
 
         return GroupSession(
             server = server,
@@ -135,13 +135,13 @@ class GroupRepository(
     }
 
     /**
-     * Rejoint un groupe via un lien findme://join#... (membre, aucun compte requis — le token du
-     * lien public sert d'identifiant Basic Auth sur /public.php/webdav/, dont la racine EST le
-     * dossier du groupe) :
-     * 1. vérifie l'accès au lien public (PROPFIND Depth:0),
-     * 2. publie sa KeyPackage MLS dans keypackages/<memberId>.bin (publique par conception),
-     * 3. attend le Welcome de l'admin relayé dans mls/ et rejoint le groupe,
-     * 4. lit config.bin (chiffré MLS) pour le nom et la rétention du groupe.
+     * Joins a group via a findme://join#... link (member, no account required — the token of the
+     * public link serves as Basic Auth identifier on /public.php/webdav/, whose root IS the
+     * group folder):
+     * 1. checks access to the public link (PROPFIND Depth:0),
+     * 2. publishes its MLS KeyPackage in keypackages/<memberId>.bin (public by design),
+     * 3. waits for the admin's Welcome relayed in mls/ and joins the group,
+     * 4. reads config.bin (MLS-encrypted) for the group name and retention.
      */
     @Throws(Exception::class)
     fun joinGroup(
@@ -151,24 +151,24 @@ class GroupRepository(
         pollIntervalMs: Long = 5000,
     ): GroupSession {
         val creds = DavCredentials.PublicLink(invite.token, invite.password)
-        val root = dav.publicBase(invite.server).trimEnd('/') // racine du partage = dossier du groupe
+        val root = dav.publicBase(invite.server).trimEnd('/') // share root = group folder
 
-        // 1. Vérification de l'accès au lien public
+        // 1. Check access to the public link
         val code = dav.propfind(root, creds, 0)
         if (code == 401 || code == 403) {
-            throw MurenaClient.AuthException("Lien public refusé (token invalide, mot de passe erroné ou lien révoqué ?).")
+            throw MurenaClient.AuthException("Public link rejected (invalid token, wrong password or revoked link?).")
         }
         if (code != 200 && code != 207) {
-            throw IOException("Lien public inaccessible (HTTP $code)")
+            throw IOException("Public link unreachable (HTTP $code)")
         }
 
-        // 2. KeyPackage publiée — AVANT toute attente : si le moteur MLS n'est pas branché,
-        //    on échoue ici, avant d'écrire quoi que ce soit côté serveur.
+        // 2. KeyPackage published — BEFORE any waiting: if the MLS engine is not plugged in,
+        //    we fail here, before writing anything server-side.
         val keyPackage = engine.prepareJoin(memberId)
         dav.put("$root/keypackages/$memberId.bin", keyPackage, creds)
-        LogFile.log(TAG, "KeyPackage publiée dans keypackages/, attente du Welcome de l'admin…")
+        LogFile.log(TAG, "KeyPackage published in keypackages/, waiting for the admin's Welcome…")
 
-        // 3. Attente du Welcome relayé dans mls/ (polling — pas de push en MVP, ADR 14)
+        // 3. Waiting for the Welcome relayed in mls/ (polling — no push in MVP, ADR 14)
         var joined: ByteArray? = null
         outer@ for (i in 0 until pollAttempts) {
             Thread.sleep(pollIntervalMs)
@@ -177,22 +177,22 @@ class GroupRepository(
                 try {
                     val welcome = dav.get(m.href, creds)
                     joined = engine.joinGroup(welcome)
-                    LogFile.log(TAG, "Welcome reçu via mls/, groupe rejoint (epoch ${engine.epoch})")
+                    LogFile.log(TAG, "Welcome received via mls/, group joined (epoch ${engine.epoch})")
                     break@outer
                 } catch (e: Exception) {
-                    // Commit/Proposal ou Welcome destiné à un autre membre : on ignore.
-                    LogFile.log(TAG, "message mls/ ignoré (${m.href.substringAfterLast('/')}): ${e.message}")
+                    // Commit/Proposal or Welcome meant for another member: ignored.
+                    LogFile.log(TAG, "mls/ message ignored (${m.href.substringAfterLast('/')}): ${e.message}")
                 }
             }
         }
         if (joined == null) {
             throw JoinPendingException(
-                "KeyPackage publiée, mais aucun Welcome reçu après ${pollAttempts * pollIntervalMs / 1000} s. " +
-                    "Demandez à l'admin d'ouvrir l'app (bouton « Traiter les demandes d'adhésion »)."
+                "KeyPackage published, but no Welcome received after ${pollAttempts * pollIntervalMs / 1000} s. " +
+                    "Ask the admin to open the app («Process join requests» button)."
             )
         }
 
-        // 4. config.bin déchiffrée (epoch courante) pour nom + rétention
+        // 4. decrypted config.bin (current epoch) for name + retention
         val configBlob = dav.get("$root/config.bin", creds)
         val config = GroupConfig.fromJson(String(engine.decryptApplicationMessage(configBlob), Charsets.UTF_8))
 
@@ -203,7 +203,7 @@ class GroupRepository(
             memberId = memberId,
             role = GroupRole.MEMBER,
             davMode = DavMode.PUBLIC_LINK,
-            webdavBase = root, // racine du partage public = dossier du groupe
+            webdavBase = root, // public share root = group folder
             publicToken = invite.token,
             publicPassword = invite.password,
             retentionDays = config.retentionDays,
@@ -212,12 +212,12 @@ class GroupRepository(
     }
 
     /**
-     * Reprend une demande d'adhésion en attente (KeyPackage déjà publiée, JoinPendingException
-     * levé) : scrute mls/ à la recherche du Welcome de l'admin. Renvoie la session complète si
-     * le Welcome a été trouvé et traité, null sinon (toujours en attente).
+     * Resumes a pending join request (KeyPackage already published, JoinPendingException
+     * raised): scans mls/ for the admin's Welcome. Returns the full session if
+     * the Welcome was found and processed, null otherwise (still pending).
      *
-     * Le bundle de jointure (clés privées du KeyPackage) doit être présent dans le moteur :
-     * l'appelant restaure d'abord celui persisté via SecureStore (MlsKmpEngine.importPendingBundle).
+     * The join bundle (KeyPackage private keys) must be present in the engine:
+     * the caller first restores the one persisted via SecureStore (MlsKmpEngine.importPendingBundle).
      */
     @Throws(Exception::class)
     fun tryCompletePendingJoin(
@@ -233,13 +233,13 @@ class GroupRepository(
             try {
                 val welcome = dav.get(m.href, creds)
                 engine.joinGroup(welcome)
-                LogFile.log(TAG, "Welcome reçu via mls/, groupe rejoint (epoch ${engine.epoch})")
-                // Notre KeyPackage n'a plus lieu d'être : on la supprime (droit 15 du lien public)
-                // pour que l'admin ne la re-traite pas comme une nouvelle demande.
+                LogFile.log(TAG, "Welcome received via mls/, group joined (epoch ${engine.epoch})")
+                // Our KeyPackage is no longer needed: delete it (permission 15 of the public link)
+                // so the admin doesn't process it again as a new request.
                 try {
                     dav.delete("$root/keypackages/$memberId.bin", creds)
                 } catch (e: Exception) {
-                    LogFile.log(TAG, "suppression de notre KeyPackage ignorée: ${e.message}")
+                    LogFile.log(TAG, "deletion of our KeyPackage ignored: ${e.message}")
                 }
                 val configBlob = dav.get("$root/config.bin", creds)
                 val config = GroupConfig.fromJson(String(engine.decryptApplicationMessage(configBlob), Charsets.UTF_8))
@@ -257,17 +257,17 @@ class GroupRepository(
                     inviteLink = InviteLink.build(invite.server, invite.token, invite.groupId, invite.password),
                 )
             } catch (e: Exception) {
-                // Commit/Proposal ou Welcome destiné à un autre membre : on ignore.
-                LogFile.log(TAG, "message mls/ ignoré (${m.href.substringAfterLast('/')}): ${e.message}")
+                // Commit/Proposal or Welcome meant for another member: ignored.
+                LogFile.log(TAG, "mls/ message ignored (${m.href.substringAfterLast('/')}): ${e.message}")
             }
         }
         return null
     }
 
     /**
-     * Admin : traite les demandes d'adhésion — pour chaque KeyPackage publiée dans
-     * keypackages/ (sauf la sienne), émet Welcome + Commit MLS relayés dans mls/.
-     * Renvoie le nombre d'invitations traitées.
+     * Admin: processes join requests — for each KeyPackage published in
+     * keypackages/ (except their own), emits Welcome + Commit MLS relayed in mls/.
+     * Returns the number of invites processed.
      */
     @Throws(Exception::class)
     fun processJoinRequests(session: GroupSession, account: DavCredentials.Account): Int {
@@ -285,19 +285,19 @@ class GroupRepository(
                 dav.put("$root/mls/w-$stamp.bin", result.welcome, account)
                 dav.put("$root/mls/c-$stamp.bin", result.commit, account)
                 count++
-                LogFile.log(TAG, "Welcome + Commit émis pour le membre $kpMember")
+                LogFile.log(TAG, "Welcome + Commit emitted for member $kpMember")
             } catch (ex: Exception) {
-                LogFile.log(TAG, "KeyPackage de $kpMember ignorée: ${ex.message}")
+                LogFile.log(TAG, "KeyPackage of $kpMember ignored: ${ex.message}")
             }
         }
         return count
     }
 
     /**
-     * Exclut un membre (admin, ADR 13) : Commit MLS de retrait → nouvelle époque, l'exclu ne
-     * peut plus rien déchiffrer (révocation propre et immédiate, mieux qu'une « nouvelle clé »),
-     * relayé dans mls/, puis DELETE de ses fichiers (pos/, keypackages/, hist/<jour>/ — droit 15
-     * du lien public éditable).
+     * Excludes a member (admin, ADR 13): removal Commit MLS → new epoch, the excluded member can
+     * no longer decrypt anything (clean and immediate revocation, better than a "new key"),
+     * relayed in mls/, then DELETE of its files (pos/, keypackages/, hist/<day>/ — permission 15
+     * of the editable public link).
      */
     @Throws(Exception::class)
     fun removeMember(session: GroupSession, account: DavCredentials.Account, memberId: String) {
@@ -311,9 +311,9 @@ class GroupRepository(
             if (!day.isCollection) continue
             dav.delete("${day.href.trimEnd('/')}/$memberId.bin", account) // 404 acceptable
         }
-        LogFile.log(TAG, "membre $memberId exclu (commit MLS + DELETE des fichiers)")
+        LogFile.log(TAG, "member $memberId excluded (MLS commit + DELETE of files)")
     }
 }
 
-/** KeyPackage publiée mais Welcome pas encore arrivé (l'admin n'a pas encore ouvert l'app). */
+/** KeyPackage published but Welcome not yet received (the admin has not opened the app yet). */
 class JoinPendingException(message: String) : Exception(message)

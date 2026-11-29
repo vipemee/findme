@@ -1,11 +1,11 @@
 /**
- * Déchiffrement côté navigateur (aucune donnée ne quitte la page).
+ * Decryption in the browser (no data ever leaves the page).
  *
  * keystore.sealed = "FNDMKEY1" || salt(16) || iv(12) || AES-256-GCM(enveloppe JSON)
- *   clé = PBKDF2-HMAC-SHA256(phrase, salt, 600 000 itérations, 32 octets) — WebCrypto.
- * L'enveloppe déchiffrée est la trace en clair exportée par l'app Android :
+ *   key = PBKDF2-HMAC-SHA256(passphrase, salt, 600,000 iterations, 32 bytes) — WebCrypto.
+ * The decrypted envelope is the plaintext trace exported by the Android app:
  *   { v: 1, kind: "findme-trace", exportedAt: "…", features: [GeoJSON Feature, …] }
- * (modèle Nextcloud E2E : le serveur Murena ne stocke que du chiffré).
+ * (Nextcloud E2E model: the Murena server only stores encrypted data).
  */
 
 const MAGIC = 'FNDMKEY1';
@@ -15,11 +15,11 @@ function toU8(x) {
   return x instanceof Uint8Array ? x : new Uint8Array(x);
 }
 
-/** Déchiffre keystore.sealed avec la phrase de passe → enveloppe JSON parsée. */
+/** Decrypts keystore.sealed with the passphrase → parsed JSON envelope. */
 export async function unsealKeystore(sealedBytes, passphrase) {
   const buf = toU8(sealedBytes);
   const magic = new TextDecoder().decode(buf.slice(0, 8));
-  if (magic !== MAGIC) throw new Error('Format de clé scellée inconnu (magic)');
+  if (magic !== MAGIC) throw new Error('Unknown sealed key format (magic)');
   const salt = buf.slice(8, 24);
   const iv = buf.slice(24, 36);
   const ciphertext = buf.slice(36);
@@ -37,13 +37,13 @@ export async function unsealKeystore(sealedBytes, passphrase) {
   try {
     return JSON.parse(text);
   } catch (e) {
-    // Décryption OK (bonne phrase) mais contenu binaire : ancien export (état MLS brut)
-    // produit par une version antérieure de l'app, avant l'enveloppe JSON.
-    throw new Error('Contenu non JSON — ancien format (état MLS brut). Réexportez la clé scellée depuis la version à jour de l\'app Android (Paramètres).');
+    // Decryption OK (correct passphrase) but binary content: old export (raw MLS state)
+    // produced by an earlier version of the app, before the JSON envelope.
+    throw new Error('Non-JSON content — old format (raw MLS state). Re-export the sealed key from the up-to-date Android app (Settings).');
   }
 }
 
-/** Extrait les features GeoJSON de l'enveloppe déchiffrée. */
+/** Extracts the GeoJSON features from the decrypted envelope. */
 export function traceFeatures(envelope) {
   if (!envelope || envelope.kind !== 'findme-trace' || !Array.isArray(envelope.features)) {
     throw new Error('Enveloppe inconnue (kind=' + (envelope && envelope.kind) + ')');

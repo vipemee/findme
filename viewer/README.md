@@ -1,60 +1,64 @@
 # FindMe Viewer
 
-Visionneuse **locale et open source** de la trace et de la position courante FindMe,
-à partir du miroir local du dossier Murena Workspace (`C:\share-murena\FindMe`).
+**Local and open source** viewer for the FindMe trace and current location,
+from the local mirror of the Murena Workspace folder (`C:\share-murena\FindMe`).
 
-- Serveur : Node.js pur, aucune dépendance, écoute sur `127.0.0.1` uniquement.
-- Carte : [Leaflet](https://leafletjs.com) + tuiles [OpenStreetMap](https://www.openstreetmap.org) (les seules requêtes externes).
-- Déchiffrement : 100 % dans le navigateur (WebCrypto : PBKDF2 + AES-256-GCM) — aucune donnée ne quitte la machine.
-- Licence : AGPL-3.0-only.
+- Server: pure Node.js, no dependencies, listens on `127.0.0.1` only.
+- Map: [Leaflet](https://leafletjs.com) + [OpenStreetMap](https://www.openstreetmap.org) tiles (the only external requests).
+- Decryption: 100% in the browser (WebCrypto: PBKDF2 + AES-256-GCM) — no data ever leaves the machine.
+- License: AGPL-3.0-only.
 
-## Lancer
+## Run
 
 ```bash
 cd viewer
-npm install        # dépendances : leaflet, ts-mls (+ noble/hpke)
-npm run build      # bundle navigateur (public/bundle.js)
+npm install        # dependencies: leaflet, ts-mls (+ noble/hpke)
+npm run build      # browser bundle (public/bundle.js)
 npm start          # http://127.0.0.1:8787
 ```
 
-Options : `FINDME_DATA_DIR=/chemin/vers/FindMe FINDME_PORT=8080 npm start`
-(par défaut `C:\share-murena\FindMe`, port `8787`).
+Options: `FINDME_DATA_DIR=/path/to/FindMe FINDME_PORT=8080 npm start`
+(default `C:\share-murena\FindMe`, port `8787`).
 
-## Utilisation
+## Usage
 
-1. Ouvrir http://127.0.0.1:8787 — l'arborescence du dossier apparaît (dossiers `solo/` et groupes, nombre de points par fichier `hist/`).
-2. Cliquer sur un dossier (`solo` ou un id de groupe) pour l'afficher sur la carte.
-3. Entrer la **phrase de passe** choisie dans l'app Android puis « Déverrouiller » :
-   `keystore.sealed` est déchiffré dans le navigateur → la trace (polyligne) et la
-   position courante (marqueur + cercle de précision) s'affichent.
-   (`pos/` et `hist/` restent chiffrés MLS côté serveur — la webapp lit la trace scellée.)
-4. Alternative sans clé : importer un fichier `.geojson` en clair via le panneau de gauche.
+1. Open http://127.0.0.1:8787 — the folder tree appears (`solo/` folders and groups, number of points per `hist/` file).
+2. Click a folder (`solo` or a group id) to display it on the map.
+3. Enter the **passphrase** chosen in the Android app, then "Unlock":
+   `keystore.sealed` is decrypted in the browser → the trace (polyline) and the
+   current location (marker + accuracy circle) are displayed.
+   (`pos/` and `hist/` remain MLS-encrypted server-side — the webapp reads the sealed trace.)
+4. Keyless alternative: import a plaintext `.geojson` file via the left panel.
 
-## Format de la clé scellée (`keystore.sealed`)
+## Sealed key format (`keystore.sealed`)
 
-Produit côté app Android (Paramètres → « Exporter la clé scellée ») : la **trace en clair**
-(enveloppe GeoJSON) chiffrée avec la phrase de passe de l'utilisateur — **jamais** le mot
-de passe WebDAV, qui transite sur le serveur :
+Produced by the Android app (Settings → "Export sealed key"): the **plaintext trace**
+(GeoJSON envelope) encrypted with the user's passphrase — **never** the WebDAV password,
+which transits through the server:
 
 ```
-"FNDMKEY1" (8 octets) || salt (16) || iv (12) || ciphertext AES-256-GCM
-clé = PBKDF2-HMAC-SHA256(phrase, salt, 600 000 itérations, 32 octets)
-clair = JSON { v: 1, kind: "findme-trace", exportedAt: "…", features: [Feature, …] }
+"FNDMKEY1" (8 bytes) || salt (16) || iv (12) || ciphertext AES-256-GCM
+key = PBKDF2-HMAC-SHA256(phrase, salt, 600,000 iterations, 32 bytes)
+plain = JSON { v: 1, kind: "findme-trace", exportedAt: "…", features: [Feature, …] }
 ```
 
-Voir `test/seal-format.test.js` (round-trip vérifié) et `src/decrypt.js`.
+See `test/seal-format.test.js` (verified round-trip) and `src/decrypt.js`.
+
+**Risk (ADR 16, see `docs/ARCHITECTURE.md` §7)**: the sealed blob being hosted on the Murena
+server, an attacker compromising that server can attempt an offline brute-force of the Murena
+password against this file — the same risk as Nextcloud E2E encryption. Use a strong password.
 
 ## Tests
 
 ```bash
-node test/scan.test.js        # scan du dossier de données
-node test/seal-format.test.js # format de la clé scellée
-node test/http.test.js        # API HTTP (avec npm start en cours)
+node test/scan.test.js        # scan of the data folder
+node test/seal-format.test.js # sealed key format
+node test/http.test.js        # HTTP API (with npm start running)
 ```
 
-## Limites connues
+## Known limitations
 
-- Sans `keystore.sealed`, seuls les métadonnées du dossier sont visibles (les blobs
-  `pos/`/`hist/` restent chiffrés MLS indéchiffrables sans les clés du téléphone).
-- La trace scellée est un **export daté** : relancer « Exporter la clé scellée » dans l'app
-  pour publier les positions plus récentes.
+- Without `keystore.sealed`, only folder metadata is visible (the `pos/`/`hist/` blobs remain
+  MLS-encrypted, undecryptable without the phone's keys).
+- The sealed trace is a **dated export**: run "Export sealed key" again in the app
+  to publish more recent locations.

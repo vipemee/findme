@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Politique TLS stricte :
-     - aucun trafic en clair (les identifiants ne transitent jamais en HTTP)
-     - seules les autorités de certification du système sont approuvées
-       (pas de CA utilisateur, pas de CA auto-signée) -->
+<!-- Strict TLS policy:
+     - no cleartext traffic (credentials never transit over HTTP)
+     - only system certificate authorities are trusted
+       (no user CA, no self-signed CA) -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>

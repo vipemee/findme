@@ -30,10 +30,10 @@ import org.findme.app.webdav.DavCredentials
 import org.findme.app.webdav.WebDavClient
 
 /**
- * Écran de configuration : connexion à Murena (Login Flow v2 en WebView isolée, aucun mot de
- * passe de compte saisi dans l'app), création de groupe (dossier WebDAV + partage public +
- * lien d'invitation, config chiffrée MLS) ou rejointe via un lien findme://join#... (aucun
- * compte requis). Après création/rejointe, l'app ouvre la carte (MapActivity, écran d'accueil).
+ * Setup screen: sign in to Murena (Login Flow v2 in an isolated WebView, no account password
+ * entered in the app), group creation (WebDAV folder + public share +
+ * invite link, MLS-encrypted config) or join via a findme://join#... link (no
+ * account required). After creation/join, the app opens the map (MapActivity, home screen).
  */
 class HomeActivity : AppCompatActivity() {
 
@@ -47,7 +47,7 @@ class HomeActivity : AppCompatActivity() {
     private var account: MurenaClient.AppCredentials? = null
     private var webdavBase: String? = null
 
-    // Scope UI propre à l'activité (équivalent de lifecycleScope, sans dépendance lifecycle-ktx).
+    // UI scope owned by the activity (equivalent of lifecycleScope, without the lifecycle-ktx dependency).
     private val uiScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
     override fun onDestroy() {
@@ -63,11 +63,11 @@ class HomeActivity : AppCompatActivity() {
                 val creds = SecureStore.loadAccount(this)
                 if (creds != null) {
                     binding.tvStatus.text =
-                        "Mot de passe d'application reçu pour « ${creds.loginName} ». Vérification…"
+                        "App password received for « ${creds.loginName} ». Verifying…"
                     verifySession(creds)
                 }
             } else {
-                binding.tvStatus.text = "Connexion annulée ou non validée."
+                binding.tvStatus.text = "Sign-in cancelled or not approved."
             }
         }
 
@@ -87,18 +87,20 @@ class HomeActivity : AppCompatActivity() {
         binding.btnCreateGroup.setOnClickListener { createGroup() }
         binding.btnJoin.setOnClickListener { joinGroup(binding.etInvite.text.toString().trim()) }
 
-        // Lien findme://join#... ouvert depuis un navigateur / QR : pré-rempli et lance la rejointe.
+        // findme://join#... link opened from a browser / QR: pre-filled and starts the join.
         handleInviteIntent(intent)
 
-        // Si un mot de passe d'application est déjà enregistré, on vérifie la session.
+        // If an app password is already saved, verify the session.
         val saved = SecureStore.loadAccount(this)
         if (saved != null) {
             try {
                 binding.etServer.setText(MurenaClient.normalizeServerUrl(saved.server))
             } catch (ignored: Exception) {
             }
-            binding.tvStatus.text = "Vérification de la session enregistrée…"
+            binding.tvStatus.text = "Verifying the saved session…"
             verifySession(saved)
+            // ADR 16: if the sealed trace is not yet enabled, offer once.
+            SealedKeyPrompt.maybePrompt(this, uiScope)
         }
     }
 
@@ -110,17 +112,17 @@ class HomeActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Une demande d'adhésion peut avoir été validée par l'admin pendant que l'app était
-        // fermée : on scrute mls/ à chaque reprise de l'écran d'accueil.
+        // A join request may have been approved by the admin while the app was
+        // closed: scan mls/ on every resume of the home screen.
         checkPendingJoin()
     }
 
     private var pendingJoinCheckRunning = false
 
     /**
-     * Si une jointure est en attente (KeyPackage publiée, Welcome pas encore arrivé) et qu'aucune
-     * session n'est active, tente de traiter le Welcome relayé dans mls/ : en cas de succès,
-     * la session est persistée et la carte s'ouvre.
+     * If a join is pending (KeyPackage published, Welcome not yet received) and no
+     * session is active, try to process the Welcome relayed in mls/: on success,
+     * the session is persisted and the map opens.
      */
     private fun checkPendingJoin() {
         if (pendingJoinCheckRunning) return
@@ -128,7 +130,7 @@ class HomeActivity : AppCompatActivity() {
         val pending = SecureStore.loadPendingJoin(this) ?: return
         val invite = InviteLink.parse(pending.inviteLink) ?: return
         pendingJoinCheckRunning = true
-        binding.tvStatus.text = "Vérification de la validation de l'admin…"
+        binding.tvStatus.text = "Checking admin approval…"
         uiScope.launch(Dispatchers.IO) {
             try {
                 val engine = MlsEngines.get()
@@ -139,18 +141,18 @@ class HomeActivity : AppCompatActivity() {
                     SecureStore.saveGroupSession(this@HomeActivity, session)
                     SecureStore.saveMlsState(this@HomeActivity, engine.exportState())
                     SecureStore.clearPendingJoin(this@HomeActivity)
-                    LogFile.log(TAG, "adhésion validée, groupe ${session.groupId} rejoint, session persistée")
+                    LogFile.log(TAG, "join approved, group ${session.groupId} joined, session persisted")
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(this@HomeActivity, "Groupe « ${session.groupName} » rejoint", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@HomeActivity, "Group « ${session.groupName} » joined", Toast.LENGTH_SHORT).show()
                         openMap()
                     }
                 } else {
                     withContext(Dispatchers.Main) {
-                        binding.tvStatus.text = "Toujours en attente de validation par l'admin."
+                        binding.tvStatus.text = "Still waiting for admin approval."
                     }
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "checkPendingJoin erreur: ${e.message}")
+                LogFile.log(TAG, "checkPendingJoin error: ${e.message}")
             } finally {
                 pendingJoinCheckRunning = false
             }
@@ -164,7 +166,7 @@ class HomeActivity : AppCompatActivity() {
         finish()
     }
 
-    /** Lien findme://join#... : pré-remplit le champ et lance la rejointe (aucun compte requis). */
+    /** findme://join#... link: pre-fills the field and starts the join (no account required). */
     private fun handleInviteIntent(intent: Intent?) {
         val data = intent?.data ?: return
         if (data.scheme == InviteLink.SCHEME && data.host == InviteLink.HOST) {
@@ -174,8 +176,8 @@ class HomeActivity : AppCompatActivity() {
     }
 
     /**
-     * Lance le Login Flow v2 : init côté serveur, puis ouverture de la WebView isolée
-     * (LoginFlowActivity) où l'utilisateur saisit ses identifiants Murena — jamais dans l'app.
+     * Starts Login Flow v2: init server-side, then opens the isolated WebView
+     * (LoginFlowActivity) where the user enters their Murena credentials — never in the app.
      */
     private fun startLogin() {
         val server = try {
@@ -187,7 +189,7 @@ class HomeActivity : AppCompatActivity() {
         binding.etServer.setText(server)
 
         binding.btnConnect.isEnabled = false
-        binding.tvStatus.text = "Demande de connexion à $server…"
+        binding.tvStatus.text = "Requesting sign-in to $server…"
 
         uiScope.launch(Dispatchers.IO) {
             try {
@@ -199,13 +201,13 @@ class HomeActivity : AppCompatActivity() {
                     putExtra(LoginFlowActivity.EXTRA_POLL_TOKEN, init.pollToken)
                 }
                 withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = "Validez la connexion dans la fenêtre sécurisée…"
+                    binding.tvStatus.text = "Approve the sign-in in the secure window…"
                     loginLauncher.launch(intent)
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "init login flow erreur: ${e.message}")
+                LogFile.log(TAG, "login flow init error: ${e.message}")
                 withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = "Erreur de connexion : ${e.message}"
+                    binding.tvStatus.text = "Sign-in error: ${e.message}"
                     binding.btnConnect.isEnabled = true
                 }
             }
@@ -213,9 +215,9 @@ class HomeActivity : AppCompatActivity() {
     }
 
     /**
-     * Création de compte Murena (ADR 15) : la page /signup/ du serveur s'ouvre dans la WebView
-     * isolée de LoginFlowActivity ; une fois le compte créé, le Login Flow v2 reprend dans la
-     * même WebView pour obtenir le mot de passe d'application.
+     * Murena account creation (ADR 15): the server's /signup/ page opens in the WebView
+     * isolated from LoginFlowActivity; once the account is created, Login Flow v2 resumes in the
+     * same WebView to obtain the app password.
      */
     private fun startSignup() {
         val server = try {
@@ -226,7 +228,7 @@ class HomeActivity : AppCompatActivity() {
         }
         binding.etServer.setText(server)
         binding.btnSignup.isEnabled = false
-        binding.tvStatus.text = "Création de compte sur $server…"
+        binding.tvStatus.text = "Creating account on $server…"
         val intent = Intent(this, LoginFlowActivity::class.java).apply {
             putExtra(LoginFlowActivity.EXTRA_SERVER, server)
             putExtra(LoginFlowActivity.EXTRA_SIGNUP_MODE, true)
@@ -234,7 +236,7 @@ class HomeActivity : AppCompatActivity() {
         loginLauncher.launch(intent)
     }
 
-    /** Vérifie les identifiants d'application par un PROPFIND WebDAV. */
+    /** Verifies the app credentials with a WebDAV PROPFIND. */
     private fun verifySession(creds: MurenaClient.AppCredentials) {
         uiScope.launch(Dispatchers.IO) {
             try {
@@ -245,23 +247,23 @@ class HomeActivity : AppCompatActivity() {
                 )
                 account = creds
                 webdavBase = base
-                LogFile.log(TAG, "connecté à $server en tant que ${creds.loginName}, webdav=$base")
+                LogFile.log(TAG, "signed in to $server as ${creds.loginName}, webdav=$base")
                 withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = "Connecté à $server en tant que « ${creds.loginName} »."
+                    binding.tvStatus.text = "Signed in to $server as « ${creds.loginName} »."
                     binding.btnConnect.text = getString(R.string.connect_murena)
                     binding.etGroupName.isEnabled = true
                     binding.btnCreateGroup.isEnabled = true
-                    Toast.makeText(this@HomeActivity, "Connexion réussie", Toast.LENGTH_SHORT).show()
-                    // Sans groupe, un compte Murena active le mode solo (ADR 15) : on ouvre la
-                    // carte et on démarre l'enregistrement de la trace personnelle.
+                    Toast.makeText(this@HomeActivity, "Sign-in successful", Toast.LENGTH_SHORT).show()
+                    // Without a group, a Murena account enables solo mode (ADR 15): open the
+                    // map and start recording the personal trace.
                     if (SecureStore.loadGroupSession(this@HomeActivity) == null) {
                         openMap(autoStartSolo = true)
                     }
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "verify erreur: ${e.message}")
+                LogFile.log(TAG, "verify error: ${e.message}")
                 withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = "Session invalide : ${e.message}"
+                    binding.tvStatus.text = "Invalid session: ${e.message}"
                     binding.btnConnect.isEnabled = true
                 }
             }
@@ -269,25 +271,25 @@ class HomeActivity : AppCompatActivity() {
     }
 
     /**
-     * Crée un groupe : MLS local (epoch 0) → arborescence WebDAV → config.bin chiffrée +
-     * KeyPackage → partage public éditable (OCS) → lien d'invitation findme://join#...
-     * La profondeur d'historique vient du réglage utilisateur (Paramètres).
+     * Creates a group: local MLS (epoch 0) → WebDAV tree → encrypted config.bin +
+     * KeyPackage → editable public share (OCS) → findme://join#... invite link.
+     * The history depth comes from the user setting (Settings).
      */
     private fun createGroup() {
         val creds = account
         val base = webdavBase
         if (creds == null || base == null) {
-            Toast.makeText(this, "Connectez-vous d'abord", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Sign in first", Toast.LENGTH_SHORT).show()
             return
         }
         val name = binding.etGroupName.text.toString().trim()
         if (name.isEmpty()) {
-            Toast.makeText(this, "Donnez un nom au groupe", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Give the group a name", Toast.LENGTH_SHORT).show()
             return
         }
         val retentionDays = SecureStore.loadUserRetentionDays(this)
         binding.btnCreateGroup.isEnabled = false
-        binding.tvStatus.text = "Création du groupe « $name »…"
+        binding.tvStatus.text = "Creating group « $name »…"
 
         uiScope.launch(Dispatchers.IO) {
             try {
@@ -303,7 +305,7 @@ class HomeActivity : AppCompatActivity() {
                 )
                 SecureStore.saveGroupSession(this@HomeActivity, session)
                 SecureStore.saveMlsState(this@HomeActivity, engine.exportState())
-                // Config locale chiffrée (config.bin MLS illisible après restauration d'état).
+                // Encrypted local config (config.bin MLS unreadable after a state restore).
                 SecureStore.saveGroupConfig(
                     this@HomeActivity,
                     GroupConfig(
@@ -317,20 +319,20 @@ class HomeActivity : AppCompatActivity() {
                         ),
                     ).toJson(),
                 )
-                LogFile.log(TAG, "groupe ${session.groupId} créé, session persistée")
+                LogFile.log(TAG, "group ${session.groupId} created, session persisted")
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@HomeActivity, "Groupe « $name » créé", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@HomeActivity, "Group « $name » created", Toast.LENGTH_SHORT).show()
                     openMap()
                 }
             } catch (e: MlsEngineUnavailableException) {
-                LogFile.log(TAG, "createGroup: moteur MLS indisponible")
+                LogFile.log(TAG, "createGroup: MLS engine unavailable")
                 withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = "Moteur MLS indisponible : ${e.message}"
+                    binding.tvStatus.text = "MLS engine unavailable: ${e.message}"
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "createGroup erreur: ${e.message}")
+                LogFile.log(TAG, "createGroup error: ${e.message}")
                 withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = "Erreur création de groupe : ${e.message}"
+                    binding.tvStatus.text = "Group creation error: ${e.message}"
                 }
             } finally {
                 withContext(Dispatchers.Main) { binding.btnCreateGroup.isEnabled = true }
@@ -339,24 +341,24 @@ class HomeActivity : AppCompatActivity() {
     }
 
     /**
-     * Rejoint un groupe via un lien findme://join#... : aucun compte requis, le token du lien
-     * public sert d'identifiant WebDAV. Publie la KeyPackage MLS puis attend le Welcome de l'admin.
+     * Joins a group via a findme://join#... link: no account required, the link token
+     * serves as the WebDAV identifier. Publishes the MLS KeyPackage then waits for the admin's Welcome.
      */
     private fun joinGroup(link: String) {
         val invite = InviteLink.parse(link)
         if (invite == null) {
-            Toast.makeText(this, "Lien d'invitation invalide (attendu : findme://join#…)", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Invalid invite link (expected: findme://join#…)", Toast.LENGTH_LONG).show()
             return
         }
-        // Garde-fou : on ne rejoint pas son propre groupe (l'admin est déjà membre).
+        // Guard: don't join your own group (the admin is already a member).
         SecureStore.loadGroupSession(this)?.let { current ->
             if (current.groupId == invite.groupId) {
-                Toast.makeText(this, "Vous êtes déjà membre de ce groupe (${current.role}).", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "You are already a member of this group (${current.role}).", Toast.LENGTH_LONG).show()
                 return
             }
         }
         binding.btnJoin.isEnabled = false
-        binding.tvStatus.text = "Rejointe via le lien public…"
+        binding.tvStatus.text = "Joining via the public link…"
         uiScope.launch(Dispatchers.IO) {
             var engine: MlsEngine? = null
             try {
@@ -365,32 +367,32 @@ class HomeActivity : AppCompatActivity() {
                 val session = GroupRepository(dav, engine).joinGroup(invite, memberId)
                 SecureStore.saveGroupSession(this@HomeActivity, session)
                 SecureStore.saveMlsState(this@HomeActivity, engine.exportState())
-                LogFile.log(TAG, "groupe ${session.groupId} rejoint (membre), session persistée")
+                LogFile.log(TAG, "group ${session.groupId} joined (member), session persisted")
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@HomeActivity, "Groupe « ${session.groupName} » rejoint", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@HomeActivity, "Group « ${session.groupName} » joined", Toast.LENGTH_SHORT).show()
                     openMap()
                 }
             } catch (e: MlsEngineUnavailableException) {
-                LogFile.log(TAG, "joinGroup: moteur MLS indisponible")
+                LogFile.log(TAG, "joinGroup: MLS engine unavailable")
                 withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = "Moteur MLS indisponible : ${e.message}"
+                    binding.tvStatus.text = "MLS engine unavailable: ${e.message}"
                 }
             } catch (e: JoinPendingException) {
-                // KeyPackage publiée mais pas de Welcome pour l'instant : on persiste la demande
-                // (lien + bundle de jointure MLS) pour la reprendre à la prochaine ouverture de
-                // l'app ou au prochain cycle de synchro arrière-plan.
+                // KeyPackage published but no Welcome yet: persist the request
+                // (link + MLS join bundle) to resume on the next app open or background sync cycle.
+                
                 ((engine as? MlsKmpEngine)?.exportPendingBundle())?.let { bundle ->
                     SecureStore.savePendingJoin(this@HomeActivity, link, bundle)
-                    LogFile.log(TAG, "jointure en attente persistée (reprise auto au prochain cycle)")
+                    LogFile.log(TAG, "pending join persisted (auto-resume on next cycle)")
                 }
                 withContext(Dispatchers.Main) {
                     binding.tvStatus.text = e.message
-                    Toast.makeText(this@HomeActivity, "En attente de validation par l'admin", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@HomeActivity, "Waiting for admin approval", Toast.LENGTH_LONG).show()
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "joinGroup erreur: ${e.message}")
+                LogFile.log(TAG, "joinGroup error: ${e.message}")
                 withContext(Dispatchers.Main) {
-                    binding.tvStatus.text = "Erreur rejointe : ${e.message}"
+                    binding.tvStatus.text = "Join error: ${e.message}"
                 }
             } finally {
                 withContext(Dispatchers.Main) { binding.btnJoin.isEnabled = true }

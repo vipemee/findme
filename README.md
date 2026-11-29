@@ -1,124 +1,118 @@
 # FindMe
 
-Partage de position en groupe, **chiffré de bout en bout**, open source (AGPLv3), **sans aucun service Google**.
+Group location sharing, **end-to-end encrypted**, open source (AGPLv3), **with no Google services**.
 
-FindMe permet à un groupe de personnes (famille, amis, équipe) de partager leur position en direct et de
-consulter un **historique des déplacements**, avec un chiffrement de bout en bout : le serveur ne peut
-jamais lire les positions (architecture « zero-knowledge »). Une **web app** (V2) permettra de
-retrouver un téléphone perdu depuis n'importe quel navigateur.
+FindMe lets a group of people (family, friends, team) share their location live and view a **travel
+history**, with end-to-end encryption: the server can never read the locations ("zero-knowledge"
+architecture). A **web app** (V2) will make it possible to find a lost phone from any browser.
 
-## Principes
+## Principles
 
-- **Confidentialité** : chiffrement de bout en bout (MLS, RFC 9420) ; le serveur ne stocke et ne relaie
-  que des blobs chiffrés. Aucune donnée n'est vendue, aucun traceur, aucun SDK d'analytics.
-- **Pas de Google** : pas de Google Play Services, pas de FCM (push via UnifiedPush/ntfy), pas de
-  Google Maps (MapLibre + tuiles OpenStreetMap), localisation via l'API Android standard.
-- **Transparence** : code 100 % open source (AGPLv3), serveur auto-hébergeable, formats ouverts
-  (GeoJSON RFC 7946, export GPX).
-- **Souveraineté** : connexion possible avec un **compte Murena** (Login Flow v2, aucun mot de passe
-  saisi dans l'app), ou avec un compte local sur n'importe quelle instance auto-hébergée.
+- **Privacy**: end-to-end encryption (MLS, RFC 9420); the server only stores and relays encrypted
+  blobs. No data is sold, no trackers, no analytics SDK.
+- **No Google**: no Google Play Services, no FCM (push via UnifiedPush/ntfy), no Google Maps
+  (MapLibre + OpenStreetMap tiles), location via the standard Android API.
+- **Transparency**: 100% open source code (AGPLv3), self-hostable server, open formats
+  (GeoJSON RFC 7946, GPX export).
+- **Sovereignty**: login possible with a **Murena account** (Login Flow v2, no password entered in
+  the app), or with a local account on any self-hosted instance.
 
-> FindMe est un projet indépendant, non affilié à Murena. « Murena » est utilisé uniquement pour
-> désigner le fournisseur d'identité optionnel.
+> FindMe is an independent project, not affiliated with Murena. "Murena" is used only to designate
+> the optional identity provider.
 
-## État du projet
+## Project status
 
-- **MVP (en cours)** : app Android, **backend Murena Workspace** (aucun serveur à héberger, ADR 14) —
-  créateur connecté par compte Murena (Login Flow v2), membres invités par lien/QR **sans compte**,
-  groupes chiffrés MLS, partage de position en direct, historique 30 jours par défaut, carte
-  MapLibre/OSM.
-- **V2** : serveur dédié auto-hébergé (code d'amorçage dans `server/` + `docker/`) apportant
-  WebSocket temps réel, push UnifiedPush/ntfy, purge serveur, comptes locaux, CORS — et donc la
-  **web app « retrouver mon téléphone »**, la visibilité sélective, l'export GPX, les passkeys.
-- **V3** : multi-appareils avancé, montres/wear, mode hors-ligne, intégrations.
+- **MVP (in progress)**: Android app, **Murena Workspace backend** (no server to host, ADR 14) —
+  creator signed in with a Murena account (Login Flow v2), members invited by link/QR **without an
+  account**, MLS-encrypted groups, live location sharing, 30-day history by default, MapLibre/OSM map.
+- **V2**: dedicated self-hosted server (bootstrap code in `server/` + `docker/`) bringing real-time
+  WebSocket, UnifiedPush/ntfy push, server-side purge, local accounts, CORS — and therefore the
+  **"find my phone" web app**, selective visibility, GPX export, passkeys.
+- **V3**: advanced multi-device, watches/wearables, offline mode, integrations.
 
 ## Architecture
 
-Monorepo :
+Monorepo:
 
 ```
 FindMe/
-├── android/   Client Android en Kotlin natif (org.findme.app) — cœur du MVP
-├── docs/      Architecture, backend WebDAV Murena, décisions (ADR)
-├── server/    Serveur dédié Node+TS+PostgreSQL (relais zero-knowledge) — option V2
-├── web/       Web app TypeScript « find my phone » — V2 (nécessite le serveur dédié, CORS)
-└── docker/    Déploiement du serveur dédié (Docker Compose : PostgreSQL + ntfy + serveur) — V2
+├── android/   Native Kotlin Android client (org.findme.app) — core of the MVP
+├── docs/      Architecture, Murena WebDAV backend, decisions (ADR)
+├── server/    Dedicated Node+TS+PostgreSQL server (zero-knowledge relay) — V2 option
+├── web/       TypeScript web app "find my phone" — V2 (requires the dedicated server, CORS)
+└── docker/    Dedicated server deployment (Docker Compose: PostgreSQL + ntfy + server) — V2
 ```
 
-**MVP : aucun serveur à héberger.** Le stockage/relais est assuré par Murena Workspace (Nextcloud)
-via WebDAV et liens publics éditables ; tout le contenu est chiffré de bout en bout (MLS), Murena ne
-voit que des blobs chiffrés. Voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) et
-[docs/BACKEND-WEBDAV.md](docs/BACKEND-WEBDAV.md), et [docs/DECISIONS.md](docs/DECISIONS.md) pour les
-décisions prises (ADR 14 : backend Murena pour le MVP).
+**MVP: no server to host.** Storage/relay is handled by Murena Workspace (Nextcloud)
+via WebDAV and editable public links; all content is end-to-end encrypted (MLS), Murena only
+sees encrypted blobs. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
+[docs/BACKEND-WEBDAV.md](docs/BACKEND-WEBDAV.md), and [docs/DECISIONS.md](docs/DECISIONS.md) for the
+decisions made (ADR 14: Murena backend for the MVP).
 
-## 📦 Version bêta (Android) — installable dès maintenant via Obtainium
+## 📦 Beta version (Android) — installable now via Obtainium
 
-Une **version bêta** de l'app Android est disponible en téléchargement direct. Elle est
-publiée sous forme de **pré-release** sur la page
-[Releases](https://github.com/vipemee/findme/releases) de ce dépôt (ex. : `v0.1.0-beta1`).
+A **beta version** of the Android app is available for direct download. It is published as a
+**pre-release** on the
+[Releases](https://github.com/vipemee/findme/releases) page of this repository (e.g. `v0.1.0-beta1`).
 
-⚠️ C'est une **bêta** : installez-la de préférence sur un appareil de test, et attendez la
-version stable avant un usage critique.
+⚠️ This is a **beta**: preferably install it on a test device, and wait for the stable version
+before any critical use.
 
-### Installation pas à pas (méthode recommandée : Obtainium)
+### Step-by-step installation (recommended method: Obtainium)
 
-**Obtainium** est une petite application open source qui surveille les nouvelles versions
-publiées ici et vous les propose en un appui.
+**Obtainium** is a small open source application that watches for new releases published here and
+offers them to you with one tap.
 
-1. **Installer Obtainium** sur le téléphone Android :
-   - soit depuis **F-Droid** (rechercher « Obtainium »), F-Droid étant un catalogue
-     d'applications open source (lui-même à installer depuis [f-droid.org](https://f-droid.org)) ;
-   - soit en téléchargeant l'APK d'Obtainium sur la page
+1. **Install Obtainium** on the Android phone:
+   - either from **F-Droid** (search for "Obtainium"), F-Droid being a catalog of open source
+     applications (itself to be installed from [f-droid.org](https://f-droid.org));
+   - or by downloading the Obtainium APK from the
      [github.com/ImranR98/Obtainium/releases](https://github.com/ImranR98/Obtainium/releases)
-     (prendre le dernier fichier `.apk`), puis en l'ouvrant depuis le gestionnaire de
-     fichiers du téléphone.
-2. **Autoriser l'installation** : Android demande la permission « Installer des
-   applications inconnues » pour l'application utilisée (F-Droid, le navigateur ou le
-   gestionnaire de fichiers). Ouvrez les **Paramètres → Applications → Accès spécial
-   aux apps → Installer des apps inconnues**, puis autorisez la source concernée.
-3. **Ouvrir Obtainium** → appuyer sur **« Ajouter une app »** (bouton `+`) → choisir la
-   source **« GitHub »** → entrer **`vipemee/findme`** → valider.
-4. Obtainium détecte automatiquement les releases du projet → sélectionner la
-   **pré-release** la plus récente (ex. `v0.1.0-beta1`) qui contient un fichier
-   `findme-...apk` → appuyer sur **Installer**.
-5. Une fois l'installation terminée, ouvrir **FindMe** depuis le lanceur d'applications.
-6. **Mises à jour** : Obtainium vérifie régulièrement les nouvelles pré-releases ;
-   une notification apparaît quand une nouvelle bêta est disponible → **Mettre à jour**.
+     page (take the latest `.apk` file), then opening it from the phone's file manager.
+2. **Allow installation**: Android asks for the "Install unknown apps" permission for the
+   application used (F-Droid, the browser, or the file manager). Open **Settings → Apps → Special
+   app access → Install unknown apps**, then allow the relevant source.
+3. **Open Obtainium** → tap **"Add app"** (the `+` button) → choose the **"GitHub"** source →
+   enter **`vipemee/findme`** → confirm.
+4. Obtainium automatically detects the project's releases → select the most recent
+   **pre-release** (e.g. `v0.1.0-beta1`) that contains a `findme-...apk` file → tap **Install**.
+5. Once installation is complete, open **FindMe** from the app launcher.
+6. **Updates**: Obtainium regularly checks for new pre-releases; a notification appears when a
+   new beta is available → **Update**.
 
-### Alternative sans Obtainium (téléchargement manuel)
+### Alternative without Obtainium (manual download)
 
-1. Sur le téléphone, ouvrir dans le navigateur :
+1. On the phone, open in the browser:
    [github.com/vipemee/findme/releases](https://github.com/vipemee/findme/releases)
-2. Développer la pré-release voulue (ex. `v0.1.0-beta1`) et taper sur le fichier
-   **`findme-0.1.0-beta1.apk`** pour le télécharger.
-3. Ouvrir le fichier téléchargé (notification ou gestionnaire de fichiers) → autoriser
-   l'installation depuis le navigateur si demandé → **Installer**.
-4. Pour une bêta suivante : retélécharger le nouvel APK et l'installer par-dessus
-   (la signature étant identique, la mise à jour est conservée ; sinon Android refusera
-   et il faudra désinstaller l'ancienne version d'abord).
+2. Expand the desired pre-release (e.g. `v0.1.0-beta1`) and tap the
+   **`findme-0.1.0-beta1.apk`** file to download it.
+3. Open the downloaded file (notification or file manager) → allow installation from the browser
+   if asked → **Install**.
+4. For a later beta: download the new APK again and install it over the existing one (the
+   signature being identical, the update is kept; otherwise Android will refuse and you will have
+   to uninstall the old version first).
 
-> Le processus de publication des bêtas (build, tag, pré-release, APK) est documenté dans
+> The beta release process (build, tag, pre-release, APK) is documented in
 > [docs/RELEASE-BETA.md](docs/RELEASE-BETA.md).
 
-## Utilisation (MVP)
+## Usage (MVP)
 
-1. Le créateur du groupe se connecte avec son **compte Murena** dans l'app Android (Login Flow v2 :
-   aucun mot de passe saisi dans l'app) et crée le groupe → l'app crée le dossier WebDAV et le
-   partage public éditable.
-2. Les membres reçoivent un **lien/QR d'invitation** (`findme://join#...`) et rejoignent **sans
-   compte**.
-3. Chacun partage sa position en continu (chiffrée MLS) ; historique 30 j par défaut ; carte
-   MapLibre/OSM.
+1. The group creator signs in with their **Murena account** in the Android app (Login Flow v2:
+   no password entered in the app) and creates the group → the app creates the WebDAV folder and
+   the editable public share.
+2. Members receive an **invitation link/QR** (`findme://join#...`) and join **without an account**.
+3. Everyone shares their location continuously (MLS-encrypted); 30-day history by default;
+   MapLibre/OSM map.
 
-## Développement
+## Development
 
-- Android (MVP) : ouvrir `android/` dans Android Studio (minSdk 24, targetSdk 34).
-- Serveur dédié (V2) : `cd server && npm install && npx prisma migrate dev && npm run dev` ;
-  déploiement : `cd docker && cp .env.example .env && docker compose up -d --build` (derrière un
-  reverse proxy TLS en production — FindMe exige HTTPS).
-- Web (V2) : `cd web && npm install && npm run dev`
+- Android (MVP): open `android/` in Android Studio (minSdk 24, targetSdk 34).
+- Dedicated server (V2): `cd server && npm install && npx prisma migrate dev && npm run dev`;
+  deployment: `cd docker && cp .env.example .env && docker compose up -d --build` (behind a TLS
+  reverse proxy in production — FindMe requires HTTPS).
+- Web (V2): `cd web && npm install && npm run dev`
 
-## Licence
+## License
 
-[AGPLv3](LICENSE) — serveur, web app et client Android. Voir aussi
-[CONTRIBUTING.md](CONTRIBUTING.md) et [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+[AGPLv3](LICENSE) — server, web app and Android client. See also
+[CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
