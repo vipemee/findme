@@ -44,6 +44,18 @@ object LocationProvider {
     private const val LAST_KNOWN_MAX_AGE_MS = 2 * 60 * 1000L
     private const val LOCATION_TIMEOUT_S = 15L
 
+    /** A fix at least this accurate (68% radius, meters) finishes the wait early. */
+    private const val GOOD_ACCURACY_M = 50f
+
+    /** Keeps the most accurate fix seen; returns true when the fix is good enough to stop waiting. */
+    private fun keepBest(box: Array<Location?>, loc: Location): Boolean {
+        val cur = box[0]
+        if (cur == null || !loc.hasAccuracy() || !cur.hasAccuracy() || loc.accuracy <= cur.accuracy) {
+            box[0] = loc
+        }
+        return loc.hasAccuracy() && loc.accuracy <= GOOD_ACCURACY_M
+    }
+
     /** True if the fused provider is available: GMS on stock Android, microG on /e/OS. */
     private fun fusedAvailable(context: Context): Boolean {
         return try {
@@ -72,8 +84,9 @@ object LocationProvider {
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 val loc = result.lastLocation ?: return
-                if (box[0] == null || loc.time > box[0]!!.time) box[0] = loc
-                latch.countDown()
+                // Don't stop at the first (often coarse network) fix: keep the best one
+                // and finish early only once accuracy is good.
+                if (keepBest(box, loc)) latch.countDown()
             }
         }
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5_000L)
@@ -114,7 +127,7 @@ object LocationProvider {
                 }
                 val t0 = System.currentTimeMillis()
                 fusedFreshLocation(context, timeoutS)?.let {
-                    LogFile.log(TAG, "position: fresh fused fix in ${System.currentTimeMillis() - t0} ms, provider=${it.provider}")
+                    LogFile.log(TAG, "position: fresh fused fix in ${System.currentTimeMillis() - t0} ms, provider=${it.provider}, accuracy=${if (it.hasAccuracy()) it.accuracy else -1f} m")
                     return it
                 }
             } catch (e: Exception) {
@@ -135,10 +148,8 @@ object LocationProvider {
         val box = arrayOfNulls<Location>(1)
         val latch = CountDownLatch(1)
         val listener = LocationListener { loc ->
-            if (box[0] == null || loc.time > box[0]!!.time) {
-                box[0] = loc
-            }
-            latch.countDown()
+            // Same rule as the fused path: keep the most accurate fix, stop early only if good.
+            if (keepBest(box, loc)) latch.countDown()
         }
         val providers = mutableListOf<String>()
         if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) providers.add(LocationManager.NETWORK_PROVIDER)
@@ -156,7 +167,7 @@ object LocationProvider {
         latch.await(timeoutS, TimeUnit.SECONDS)
         lm.removeUpdates(listener)
         box[0]?.let {
-            LogFile.log(TAG, "position: fresh fix in ${System.currentTimeMillis() - t0} ms, provider=${it.provider}")
+            LogFile.log(TAG, "position: fresh fix in ${System.currentTimeMillis() - t0} ms, provider=${it.provider}, accuracy=${if (it.hasAccuracy()) it.accuracy else -1f} m")
             return it
         }
         if (best != null) {

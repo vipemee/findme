@@ -32,7 +32,14 @@ export async function unsealKeystore(sealedBytes, passphrase) {
     { name: 'AES-GCM', length: 256 },
     false,
     ['decrypt']);
-  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
+  let plain;
+  try {
+    plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
+  } catch (e) {
+    // AES-GCM tag mismatch = wrong passphrase (or the blob was sealed with an
+    // older Murena password — reset the remembered passphrase in the app Settings).
+    throw new Error('Wrong passphrase. If you recently changed your Murena password, the sealed trace may still use the old one — reset it in the FindMe app (Settings → Reset webapp passphrase) and it will be re-sealed at the next position.');
+  }
   const text = new TextDecoder().decode(plain);
   try {
     return JSON.parse(text);
@@ -43,10 +50,35 @@ export async function unsealKeystore(sealedBytes, passphrase) {
   }
 }
 
-/** Extracts the GeoJSON features from the decrypted envelope. */
+/** Extracts the GeoJSON features from the decrypted envelope (v1: single trace). */
 export function traceFeatures(envelope) {
-  if (!envelope || envelope.kind !== 'findme-trace' || !Array.isArray(envelope.features)) {
+  if (!envelope || envelope.kind !== 'findme-trace') {
     throw new Error('Enveloppe inconnue (kind=' + (envelope && envelope.kind) + ')');
   }
+  if (Array.isArray(envelope.filtered) && Array.isArray(envelope.raw)) {
+    return envelope.filtered; // v2: caller should use traceSets() to get both
+  }
+  if (!Array.isArray(envelope.features)) {
+    throw new Error('Enveloppe inconnue (pas de features)');
+  }
   return envelope.features;
+}
+
+/**
+ * Returns BOTH histories from the decrypted envelope:
+ *  - filtered: the displayed trace (PositionPolicy applied on the app side)
+ *  - raw: every measured point, unfiltered (investigation)
+ * v1 envelopes (single "features") are returned as both filtered and raw.
+ */
+export function traceSets(envelope) {
+  if (!envelope || envelope.kind !== 'findme-trace') {
+    throw new Error('Enveloppe inconnue (kind=' + (envelope && envelope.kind) + ')');
+  }
+  if (Array.isArray(envelope.filtered) && Array.isArray(envelope.raw)) {
+    return { filtered: envelope.filtered, raw: envelope.raw };
+  }
+  if (Array.isArray(envelope.features)) {
+    return { filtered: envelope.features, raw: envelope.features };
+  }
+  throw new Error('Enveloppe inconnue (pas de features)');
 }

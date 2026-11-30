@@ -138,7 +138,9 @@ class SoloSync private constructor(
         // Local cache of our own trace in plaintext: after an MLS state restore,
         // we can no longer decrypt our own blobs (transient sentKeys on the lib side).
         SecureStore.saveOwnLastPosition(context, currentGeojson)
-        SecureStore.saveOwnTracePoint(context, geojson, SecureStore.loadUserRetentionDays(context))
+        // RAW trace only here — the FILTERED trace is written by the caller (service/map)
+        // only when the point passes the PositionPolicy and becomes the displayed position.
+        SecureStore.saveOwnTracePointRaw(context, geojson, SecureStore.loadUserRetentionDays(context))
         val currentBlob = engine.encryptApplicationMessage(currentGeojson.toByteArray(Charsets.UTF_8))
         val histBlob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
 
@@ -273,27 +275,62 @@ class SoloSync private constructor(
      */
     @Throws(Exception::class)
     fun publishSealedTrace(context: Context, passphrase: String) {
-        val byTs = sortedMapOf<String, JSONObject>()
-        val trace = SecureStore.loadOwnTrace(context)
-        for (i in 0 until trace.length()) {
-            val f = trace.optJSONObject(i) ?: continue
-            val ts = f.optJSONObject("properties")?.optString("timestamp", "") ?: ""
-            if (ts.isNotEmpty()) byTs[ts] = f
-        }
-        SecureStore.loadOwnLastPosition(context)?.let {
-            runCatching { JSONObject(it) }.getOrNull()?.let { f ->
+        fun byTs(loader: () -> JSONArray): JSONArray {
+            val map = sortedMapOf<String, JSONObject>()
+            val trace = loader()
+            for (i in 0 until trace.length()) {
+                val f = trace.optJSONObject(i) ?: continue
                 val ts = f.optJSONObject("properties")?.optString("timestamp", "") ?: ""
-                if (ts.isNotEmpty()) byTs[ts] = f
+                if (ts.isNotEmpty()) map[ts] = f
+            }
+            return JSONArray(map.values.toList())
+        }
+        // v2 envelope: BOTH histories — "filtered" (displayed trace, PositionPolicy applied)
+        // and "raw" (every measurement). The current position is folded into "filtered".
+        val filtered = byTs { SecureStore.loadOwnTrace(context) }.also { arr ->
+            SecureStore.loadOwnLastPosition(context)?.let {
+                runCatching { JSONObject(it) }.getOrNull()?.let { f ->
+                    val ts = f.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+                    if (ts.isNotEmpty()) {
+                        val map = sortedMapOf<String, JSONObject>()
+                        for (i in 0 until arr.length()) {
+                            val e = arr.optJSONObject(i) ?: continue
+                            val ets = e.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+                            if (ets.isNotEmpty()) map[ets] = e
+                        }
+                        map[ts] = f
+                        while (arr.length() > 0) arr.remove(0)
+                        for (v in map.values) arr.put(v)
+                    }
+                }
             }
         }
+        val raw = byTs { SecureStore.loadOwnTraceRaw(context) }
         val envelope = JSONObject()
-            .put("v", 1)
+            .put("v", 2)
             .put("kind", "findme-trace")
             .put("exportedAt", GroupRepository.isoNow())
-            .put("features", JSONArray(byTs.values.toList()))
+            .put("filtered", filtered)
+            .put("raw", raw)
         val sealed = org.findme.app.mls.SealedKey.seal(envelope.toString().toByteArray(Charsets.UTF_8), passphrase)
         dav.put("$root/keystore.sealed", sealed, creds)
-        LogFile.log(TAG, "keystore.sealed published (${sealed.size} bytes, ${byTs.size} points)")
+        LogFile.log(TAG, "keystore.sealed published (${sealed.size} bytes, filtered=${filtered.length()}, raw=${raw.length()})")
+    }
+
+    /**
+     * Deletes the ENTIRE server-side solo trace (user-initiated "delete all my trace"):
+     * pos.bin, keystore.sealed and the whole hist/ folder. The local cache is cleared
+     * separately by the caller (SecureStore.clearOwnTrace).
+     */
+    @Throws(Exception::class)
+    fun deleteAllServerSide() {
+        runCatching { dav.delete("$root/pos.bin", creds) }
+        runCatching { dav.delete("$root/keystore.sealed", creds) }
+        for (e in dav.list("$root/hist", creds)) {
+            if (!e.isCollection) runCatching { dav.delete(e.href, creds) }
+        }
+        runCatching { dav.delete("$root/hist", creds) }
+        LogFile.log(TAG, "server-side solo trace fully deleted (pos.bin, keystore.sealed, hist/)")
     }
 
     /** Cooperative purge of the solo history (ADR 9): deletes old hist/ files. */

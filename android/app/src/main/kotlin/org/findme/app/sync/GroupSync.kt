@@ -72,7 +72,9 @@ class GroupSync(
         // Local cache of our own position/trace in plaintext: after an MLS state restore,
         // we can no longer decrypt our own blobs (transient sentKeys on the lib side).
         SecureStore.saveOwnLastPosition(context, currentGeojson)
-        SecureStore.saveOwnTracePoint(context, geojson, SecureStore.loadUserRetentionDays(context))
+        // RAW trace only here — the FILTERED trace is written by the caller (service/map)
+        // only when the point passes the PositionPolicy and becomes the displayed position.
+        SecureStore.saveOwnTracePointRaw(context, geojson, SecureStore.loadUserRetentionDays(context))
         val blob = engine.encryptApplicationMessage(currentGeojson.toByteArray(Charsets.UTF_8))
         val histBlob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
 
@@ -173,7 +175,14 @@ class GroupSync(
         val root = session.webdavBase
         val cutoff = System.currentTimeMillis() - session.retentionDays * 24L * 60 * 60 * 1000
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-        for (e in dav.list("$root/hist", creds)) {
+        // ADR 15 revised: the group folder has NO hist/ — a 404 here just means "nothing to purge".
+        val days = try {
+            dav.list("$root/hist", creds)
+        } catch (e: Exception) {
+            if (e.message?.contains("404") == true) return
+            throw e
+        }
+        for (e in days) {
             if (!e.isCollection) continue
             val day = e.href.substringAfterLast('/', "").removeSuffix("/")
             val dayStart = try {

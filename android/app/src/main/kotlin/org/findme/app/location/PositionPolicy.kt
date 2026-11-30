@@ -42,7 +42,10 @@ object PositionPolicy {
     ): Boolean {
         if (prevAccM == null || newAccM == null) return false
         if (newAccM <= prevAccM) return false // new fix at least as good
-        return distanceM(prevLon, prevLat, newLon, newLat) <= newAccM
+        val d = distanceM(prevLon, prevLat, newLon, newLat)
+        val keep = d <= newAccM
+        org.findme.app.util.LogFile.log("PositionPolicy", "keepPrevious=$keep prevAcc=$prevAccM newAcc=$newAccM dist=${"%.1f".format(d)}m")
+        return keep
     }
 
     private fun coordLon(f: JSONObject) = f.getJSONObject("geometry").getJSONArray("coordinates").getDouble(0)

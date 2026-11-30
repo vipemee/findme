@@ -11,8 +11,8 @@ android {
         applicationId = "org.findme.app"
         minSdk = 26 // requis par mls-android (MLS, ADR 15)
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.1.0-beta6"
+        versionCode = 6
+        versionName = "0.1.0-beta7"
     }
 
     buildTypes {
@@ -74,4 +74,5 @@ dependencies {
 
     // Tests unitaires JVM (round-trip MLS de MlsKmpEngine).
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

@@ -130,7 +130,12 @@ class LocationForegroundService : Service() {
                 // LOCAL STORAGE IS ALWAYS WRITTEN (local-first): works with no account at all;
                 // Murena (when present) is only a backup of this local trace.
                 SecureStore.saveOwnLastPosition(this, current)
-                SecureStore.saveOwnTracePoint(this, geojson, SecureStore.loadUserRetentionDays(this))
+                // RAW trace: every measurement, unfiltered (for investigation).
+                SecureStore.saveOwnTracePointRaw(this, geojson, SecureStore.loadUserRetentionDays(this))
+                // FILTERED trace: only when the point becomes the displayed current position.
+                if (current != previous) {
+                    SecureStore.saveOwnTracePoint(this, current, SecureStore.loadUserRetentionDays(this))
+                }
                 // Revised ADR 15: EVERY position is first recorded in the account's PRIVATE folder
                 // (FindMe/solo/) + the systematic local cache — this is the personal trace,
                 // identical in solo mode and in group mode.

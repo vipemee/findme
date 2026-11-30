@@ -114,6 +114,48 @@ class SettingsActivity : AppCompatActivity() {
         setupFreqSpinner(binding.spinnerFreqVehicle, ranges.vehicleIdx) { savePresets(it, ranges.walkingIdx, ranges.stoppedIdx) }
         setupFreqSpinner(binding.spinnerFreqWalking, ranges.walkingIdx) { savePresets(ranges.vehicleIdx, it, ranges.stoppedIdx) }
         setupFreqSpinner(binding.spinnerFreqStopped, ranges.stoppedIdx) { savePresets(ranges.vehicleIdx, ranges.walkingIdx, it) }
+
+        // --- Danger zone: delete the whole trace (local cache + Murena backup) ---
+        binding.btnDeleteTrace.setOnClickListener { confirmDeleteTrace() }
+    }
+
+    /** Confirmation dialog, then deletion of the local trace and of FindMe/solo/ on Murena. */
+    private fun confirmDeleteTrace() {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.delete_all_trace)
+            .setMessage(R.string.delete_all_trace_confirm)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                binding.btnDeleteTrace.isEnabled = false
+                CoroutineScope(Dispatchers.IO).launch {
+                    var serverNote = ""
+                    try {
+                        val account = SecureStore.loadAccount(this@SettingsActivity)
+                        if (account != null) {
+                            val dav = org.findme.app.webdav.WebDavClient()
+                            val base = dav.findAccountBase(
+                                account.server,
+                                org.findme.app.webdav.DavCredentials.Account(account.loginName, account.appPassword),
+                            )
+                            SoloSync.prepare(
+                                this@SettingsActivity, dav, account, base,
+                                SecureStore.getOrCreateMemberId(this@SettingsActivity),
+                            ).deleteAllServerSide()
+                            serverNote = " (+ Murena backup)"
+                        }
+                    } catch (e: Exception) {
+                        LogFile.log(TAG, "deleteAllServerSide error: ${e.message}")
+                        serverNote = " (Murena backup deletion failed: ${e.message})"
+                    }
+                    SecureStore.clearOwnTrace(this@SettingsActivity)
+                    withContext(Dispatchers.Main) {
+                        binding.btnDeleteTrace.isEnabled = true
+                        binding.tvStatus.text = getString(R.string.delete_all_trace_done) + serverNote
+                        Toast.makeText(this@SettingsActivity, R.string.delete_all_trace_done, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {

@@ -133,6 +133,10 @@ class MapActivity : AppCompatActivity() {
             m.setStyle(Style.Builder().fromJson(styleJson)) { refreshPositions() }
         }
 
+        // One-time migration: rebuild the FILTERED trace by replaying the display policy
+        // over the raw history (older versions wrote every point to the filtered trace).
+        migrateFilteredTraceOnce()
+
         // Startup check of the settings required for background operation.
         OnboardingChecker.maybePrompt(this)
 
@@ -144,13 +148,22 @@ class MapActivity : AppCompatActivity() {
         updateShareUi()
 
         if (freshInstall) {
-            showOwnPositionLocally()
             if (!SecureStore.isWelcomeShown(this)) {
+                // True first launch only: ask permissions and start recording + welcome dialog.
+                showOwnPositionLocally()
                 showWelcomeDialog()
+            } else {
+                // Local-only user who already dismissed the welcome: never auto-start
+                // recording again (an explicit OFF must survive relaunches).
+                drawLastKnownOwnPosition()
             }
         }
         // Fresh Murena sign-in without a group: start recording the solo trace.
-        if (intent.getBooleanExtra(EXTRA_AUTO_START_SOLO, false) &&
+        // The extra is consumed immediately so a restored intent (process death)
+        // cannot re-enable recording after the user turned it OFF.
+        val autoStartSolo = intent.getBooleanExtra(EXTRA_AUTO_START_SOLO, false)
+        intent.removeExtra(EXTRA_AUTO_START_SOLO)
+        if (autoStartSolo &&
             SecureStore.loadAccount(this) != null &&
             SecureStore.loadGroupSession(this) == null &&
             !SecureStore.loadSharingActive(this)
@@ -163,6 +176,36 @@ class MapActivity : AppCompatActivity() {
         SyncScheduler.enqueue(this)
         if (SecureStore.loadSharingActive(this)) {
             LocationForegroundService.start(this)
+        }
+    }
+
+    /**
+     * One-time migration: replays the display policy over the RAW history (time-ordered)
+     * and rebuilds the FILTERED trace = the sequence of points that were the displayed
+     * "current position" at their time.
+     */
+    private fun migrateFilteredTraceOnce() {
+        if (SecureStore.loadFilteredTraceRebuilt(this)) return
+        SecureStore.saveFilteredTraceRebuilt(this, true)
+        try {
+            val raw = SecureStore.loadOwnTraceRaw(this)
+            if (raw.length() == 0) return
+            val pts = (0 until raw.length())
+                .map { raw.optJSONObject(it) ?: return@map null }
+                .filterNotNull()
+                .sortedBy { it.optJSONObject("properties")?.optString("timestamp", "") ?: "" }
+            val filtered = JSONArray()
+            var prev: String? = null
+            for (p in pts) {
+                val gj = p.toString()
+                val cur = if (org.findme.app.location.PositionPolicy.keepPrevious(prev, gj)) prev!! else gj
+                if (cur != prev) filtered.put(JSONObject(cur))
+                prev = cur
+            }
+            SecureStore.saveOwnTrace(this, filtered)
+            LogFile.log(TAG, "filtered trace rebuilt from raw history: ${filtered.length()} / ${pts.size} points kept")
+        } catch (e: Exception) {
+            LogFile.log(TAG, "migrateFilteredTraceOnce error: ${e.message}")
         }
     }
 
@@ -468,6 +511,13 @@ class MapActivity : AppCompatActivity() {
                     // accurate and lies inside the new fix's accuracy circle.
                     val previous = SecureStore.loadOwnLastPosition(this@MapActivity)
                     val current = if (org.findme.app.location.PositionPolicy.keepPrevious(previous, geojson)) previous!! else geojson
+                    // A manual refresh also updates the histories (like the background service):
+                    // raw point always, filtered point only if it becomes the current position.
+                    SecureStore.saveOwnLastPosition(this@MapActivity, current)
+                    SecureStore.saveOwnTracePointRaw(this@MapActivity, geojson, SecureStore.loadUserRetentionDays(this@MapActivity))
+                    if (current != previous) {
+                        SecureStore.saveOwnTracePoint(this@MapActivity, current, SecureStore.loadUserRetentionDays(this@MapActivity))
+                    }
                     val session = SecureStore.loadGroupSession(this@MapActivity)
                     val account = SecureStore.loadAccount(this@MapActivity)
                     // Account private folder: every position is recorded there (trace).
@@ -495,10 +545,17 @@ class MapActivity : AppCompatActivity() {
                 } catch (e: Exception) {
                     LogFile.log(TAG, "refresh: current position unavailable: ${e.message}")
                 }
-                // 2. Full re-sync + redraw.
+                // 2. Full re-sync + redraw. In trace mode, keep the trace view (heatmap +
+                // timeline) — never yank the display back to live points; just refresh the trace.
                 val points = syncOnce()
                 withContext(Dispatchers.Main) {
-                    drawPoints(points)
+                    if (traceMode) {
+                        tracePoints = SecureStore.loadOwnTrace(this@MapActivity)
+                        drawHeatmap(tracePoints)
+                        setupTraceTimeline(tracePoints)
+                    } else {
+                        drawPoints(points)
+                    }
                     updateStatusIcons() // re-check the location switch etc.
                 }
             } catch (e: Exception) {
@@ -584,6 +641,8 @@ class MapActivity : AppCompatActivity() {
                 // identical in solo mode and in group mode (revised ADR 15).
                 val trace = solo.readTrace(this@MapActivity, SecureStore.loadUserRetentionDays(this@MapActivity))
                 withContext(Dispatchers.Main) {
+                    // The user may have switched back to live while the fetch was in flight.
+                    if (!traceMode) return@withContext
                     tracePoints = trace
                     drawHeatmap(trace)
                     setupTraceTimeline(trace)
@@ -750,7 +809,8 @@ class MapActivity : AppCompatActivity() {
 
     /** Timeline: a SeekBar sweeps the trace; the nearest position is highlighted. */
     private fun setupTraceTimeline(points: JSONArray) {
-        if (points.length() == 0) {
+        // The timeline belongs to trace mode only — never leave it visible in live mode.
+        if (!traceMode || points.length() == 0) {
             binding.llTracePanel.visibility = android.view.View.GONE
             return
         }

@@ -127,7 +127,10 @@ const server = http.createServer((req, res) => {
     if (err) {
       res.writeHead(404); res.end('not found'); return;
     }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(abs)] || 'application/octet-stream' });
+    res.writeHead(200, {
+      'Content-Type': MIME[path.extname(abs)] || 'application/octet-stream',
+      'Cache-Control': 'no-cache', // always serve the latest bundle.js after `npm run build`
+    });
     res.end(data);
   });
 });

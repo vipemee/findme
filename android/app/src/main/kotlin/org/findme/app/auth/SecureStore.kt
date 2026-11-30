@@ -73,6 +73,7 @@ object SecureStore {
     // (our own hist/ blobs become unreadable after a state restore), so the solo trace
     // is also kept locally, purged according to the chosen retention (ADR 9/15).
     private const val KEY_OWN_TRACE = "own_trace_json"
+    private const val KEY_OWN_TRACE_RAW = "own_trace_raw_json"
 
     // Offline queue of published positions (plaintext GeoJSON): if the WebDAV server
     // is unavailable (network down…), positions are stored locally and
@@ -324,11 +325,12 @@ object SecureStore {
     }
 
     /** Adds a point (GeoJSON) to the local plaintext trace, purging it according to retention. */
-    fun saveOwnTracePoint(context: Context, geojson: String, retentionDays: Int = 0) {
+    /** Adds a point (GeoJSON) to a local plaintext trace, purging it according to retention. */
+    private fun appendTracePoint(context: Context, key: String, geojson: String, retentionDays: Int = 0) {
         try {
             val p = prefs(context)
             val arr = try {
-                JSONArray(p.getString(KEY_OWN_TRACE, null) ?: "[]")
+                JSONArray(p.getString(key, null) ?: "[]")
             } catch (e: Exception) {
                 JSONArray()
             }
@@ -348,23 +350,40 @@ object SecureStore {
                 val cutoff = System.currentTimeMillis() - retentionDays * 24L * 60 * 60 * 1000
                 val kept = JSONArray()
                 for (i in 0 until deduped.length()) {
-                    val ts = deduped.optJSONObject(i)?.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+                    val ts2 = deduped.optJSONObject(i)?.optJSONObject("properties")?.optString("timestamp", "") ?: ""
                     val t = try {
                         java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
                             .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
-                            .parse(ts)?.time
+                            .parse(ts2)?.time
                     } catch (e: Exception) {
                         null
                     }
                     if (t == null || t >= cutoff) kept.put(deduped.get(i))
                 }
-                p.edit().putString(KEY_OWN_TRACE, kept.toString()).apply()
+                p.edit().putString(key, kept.toString()).apply()
             } else {
-                p.edit().putString(KEY_OWN_TRACE, deduped.toString()).apply()
+                p.edit().putString(key, deduped.toString()).apply()
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to cache local trace", e)
         }
+    }
+
+    /**
+     * FILTERED trace (displayed on the map): a point is added only when it becomes the displayed
+     * "current position" (PositionPolicy) — not when discarded in favor of a previous,
+     * more accurate one.
+     */
+    fun saveOwnTracePoint(context: Context, geojson: String, retentionDays: Int = 0) {
+        appendTracePoint(context, KEY_OWN_TRACE, geojson, retentionDays)
+    }
+
+    /**
+     * RAW trace (unfiltered): EVERY measured point is recorded here, including the inaccurate
+     * ones discarded by the display policy — for investigation/debugging.
+     */
+    fun saveOwnTracePointRaw(context: Context, geojson: String, retentionDays: Int = 0) {
+        appendTracePoint(context, KEY_OWN_TRACE_RAW, geojson, retentionDays)
     }
 
     /** Remembers (or forgets) the sealed key passphrase, encrypted at rest. */
@@ -385,12 +404,52 @@ object SecureStore {
             null
         }
 
-    /** Local plaintext trace (GeoJSON JSONArray of our own published points). */
+    /** Local FILTERED trace (GeoJSON JSONArray) — the one displayed on the map. */
     fun loadOwnTrace(context: Context): JSONArray {
         return try {
             JSONArray(prefs(context).getString(KEY_OWN_TRACE, null) ?: "[]")
         } catch (e: Exception) {
             JSONArray()
+        }
+    }
+
+    /** Local RAW trace (GeoJSON JSONArray) — every measured point, unfiltered. */
+    fun loadOwnTraceRaw(context: Context): JSONArray {
+        return try {
+            JSONArray(prefs(context).getString(KEY_OWN_TRACE_RAW, null) ?: "[]")
+        } catch (e: Exception) {
+            JSONArray()
+        }
+    }
+
+    /** Overwrites the FILTERED trace (used once to rebuild it from the raw history). */
+    fun saveOwnTrace(context: Context, points: JSONArray) {
+        try {
+            prefs(context).edit().putString(KEY_OWN_TRACE, points.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to overwrite local trace", e)
+        }
+    }
+
+    private const val KEY_FILTERED_TRACE_REBUILT = "filtered_trace_rebuilt"
+
+    fun loadFilteredTraceRebuilt(context: Context): Boolean =
+        try { prefs(context).getBoolean(KEY_FILTERED_TRACE_REBUILT, false) } catch (e: Exception) { false }
+
+    fun saveFilteredTraceRebuilt(context: Context, v: Boolean) {
+        try { prefs(context).edit().putBoolean(KEY_FILTERED_TRACE_REBUILT, v).apply() } catch (e: Exception) {}
+    }
+
+    /** Deletes both local traces (and the cached last position) — user-initiated. */
+    fun clearOwnTrace(context: Context) {
+        try {
+            prefs(context).edit()
+                .remove(KEY_OWN_TRACE)
+                .remove(KEY_OWN_TRACE_RAW)
+                .remove(KEY_OWN_LAST_POSITION)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to clear local trace", e)
         }
     }
 

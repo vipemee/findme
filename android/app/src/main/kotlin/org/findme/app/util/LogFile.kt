@@ -26,7 +26,11 @@ object LogFile {
 
     @Synchronized
     fun log(tag: String, msg: String) {
-        Log.d(tag, msg)
+        try {
+            Log.d(tag, msg)
+        } catch (ignored: Exception) {
+            // unit tests: android.util.Log is not mocked
+        }
         val ctx = appContext ?: return
         try {
             val f = File(ctx.filesDir, FILE_NAME)

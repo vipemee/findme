@@ -27,7 +27,12 @@
       false,
       ["decrypt"]
     );
-    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+    let plain;
+    try {
+      plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+    } catch (e) {
+      throw new Error("Wrong passphrase. If you recently changed your Murena password, the sealed trace may still use the old one \u2014 reset it in the FindMe app (Settings \u2192 Reset webapp passphrase) and it will be re-sealed at the next position.");
+    }
     const text = new TextDecoder().decode(plain);
     try {
       return JSON.parse(text);
@@ -35,11 +40,17 @@
       throw new Error("Non-JSON content \u2014 old format (raw MLS state). Re-export the sealed key from the up-to-date Android app (Settings).");
     }
   }
-  function traceFeatures(envelope) {
-    if (!envelope || envelope.kind !== "findme-trace" || !Array.isArray(envelope.features)) {
+  function traceSets(envelope) {
+    if (!envelope || envelope.kind !== "findme-trace") {
       throw new Error("Enveloppe inconnue (kind=" + (envelope && envelope.kind) + ")");
     }
-    return envelope.features;
+    if (Array.isArray(envelope.filtered) && Array.isArray(envelope.raw)) {
+      return { filtered: envelope.filtered, raw: envelope.raw };
+    }
+    if (Array.isArray(envelope.features)) {
+      return { filtered: envelope.features, raw: envelope.features };
+    }
+    throw new Error("Enveloppe inconnue (pas de features)");
   }
 
   // src/main.js
@@ -59,7 +70,7 @@
       b.classList.toggle("on", followPosition);
   }
   var traceLayer = null;
-  var sealedTrace = null;
+  var sealedSets = null;
   var passphrase = null;
   var sealedMtime = null;
   var followPosition = true;
@@ -74,10 +85,10 @@
       const sealed = findFile(scanData.tree, "keystore.sealed");
       if (sealed && sealed.mtime !== sealedMtime) {
         try {
-          sealedTrace = traceFeatures(await unsealKeystore(await fetchFile(sealed.path), passphrase));
+          sealedSets = traceSets(await unsealKeystore(await fetchFile(sealed.path), passphrase));
           sealedMtime = sealed.mtime;
-          drawFeatures(sealedTrace);
-          setStatus(`Unlocked \u2714 \u2014 ${sealedTrace.length} point(s) (trace updated ${fmtTs(sealedMtime)})`, "ok");
+          drawTraceSets(sealedSets);
+          setStatus(`Unlocked \u2714 \u2014 trace ${sealedSets.filtered.length} pt(s), raw ${sealedSets.raw.length} pt(s) (updated ${fmtTs(sealedMtime)})`, "ok");
         } catch (e) {
           setStatus("Unlock failed: " + e.message, "err");
         }
@@ -142,12 +153,12 @@
     const storeNode = findNode(scanData.tree, storePath);
     if (!storeNode)
       return;
-    if (!sealedTrace) {
+    if (!sealedSets) {
       setStatus("Folder " + storePath + ": MLS-encrypted blobs \u2014 sign in with your Murena password to read the trace.", "err");
       return;
     }
-    drawFeatures(sealedTrace);
-    setStatus(`${sealedTrace.length} point(s) from the sealed trace \u2014 folder ${storePath}`, "ok");
+    drawTraceSets(sealedSets);
+    setStatus(`Trace ${sealedSets.filtered.length} pt(s) / raw ${sealedSets.raw.length} pt(s) from the sealed trace \u2014 folder ${storePath}`, "ok");
   }
   function findNode(node, p) {
     if (node.path === p)
@@ -159,11 +170,20 @@
     }
     return null;
   }
+  var rawLayerRef = null;
   function clearTrace() {
     stopReplay();
     if (traceLayer) {
       map.removeLayer(traceLayer);
       traceLayer = null;
+    }
+    if (rawLayerRef) {
+      map.removeLayer(rawLayerRef);
+      rawLayerRef = null;
+    }
+    if (window._traceLayerControl) {
+      map.removeControl(window._traceLayerControl);
+      window._traceLayerControl = null;
     }
   }
   var replay = null;
@@ -299,6 +319,54 @@
       map.fitBounds(L.polyline(latlngs).getBounds().pad(0.2));
     }
   }
+  function drawTraceSets(sets) {
+    clearTrace();
+    const sec = $("geojsonSection");
+    if (sec) {
+      sec.hidden = false;
+      $("geojsonRaw").textContent = JSON.stringify(
+        { filtered: sets.filtered, raw: sets.raw },
+        null,
+        2
+      );
+    }
+    const toPts = (features) => features.filter((f) => f.geometry && f.geometry.type === "Point" && Array.isArray(f.geometry.coordinates)).map((f) => ({ f, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], ts: f.properties?.timestamp || "", t: Date.parse(f.properties?.timestamp || "") || 0 })).sort((a, b) => a.ts.localeCompare(b.ts));
+    const filteredPts = toPts(sets.filtered);
+    const rawPts = toPts(sets.raw);
+    const rawLayer = L.layerGroup();
+    for (const p of rawPts) {
+      L.circleMarker([p.lat, p.lon], { radius: 3, color: "#d97706", fillOpacity: 0.7 }).bindTooltip(`raw ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : ""), { direction: "top", offset: [0, -6] }).addTo(rawLayer);
+    }
+    const filteredLayer = L.layerGroup();
+    if (filteredPts.length) {
+      const latlngs = filteredPts.map((p) => [p.lat, p.lon]);
+      L.polyline(latlngs, { color: "#3b82f6", weight: 4, opacity: 0.8 }).addTo(filteredLayer);
+      for (const p of filteredPts) {
+        L.circleMarker([p.lat, p.lon], { radius: 4, color: "#1d4ed8", fillOpacity: 0.9 }).bindTooltip(p.ts ? fmtTs(p.ts) : "", { direction: "top", offset: [0, -6] }).addTo(filteredLayer);
+      }
+      const last = filteredPts[filteredPts.length - 1];
+      const acc = last.f.properties?.accuracy_m;
+      const marker = L.marker([last.lat, last.lon]).addTo(filteredLayer);
+      marker.bindPopup(`<b>Current position</b><br>${fmtTs(last.ts)}` + (acc ? `<br>accuracy \xB1${Math.round(acc)} m` : ""));
+      if (acc)
+        L.circle([last.lat, last.lon], { radius: acc, color: "#3b82f6", opacity: 0.3, fillOpacity: 0.05 }).addTo(filteredLayer);
+      if (followPosition) {
+        const zoom = Math.max(map.getZoom(), 14);
+        map.setView([last.lat, last.lon], zoom);
+      } else {
+        const all = [...latlngs, ...rawPts.map((p) => [p.lat, p.lon])];
+        map.fitBounds(L.polyline(all).getBounds().pad(0.2));
+      }
+    }
+    window._traceLayerControl = L.control.layers(null, {
+      "Trace (filtered)": filteredLayer,
+      "Raw measurements": rawLayer
+    }, { collapsed: false }).addTo(map);
+    filteredLayer.addTo(map);
+    rawLayer.addTo(map);
+    traceLayer = filteredLayer;
+    rawLayerRef = rawLayer;
+  }
   async function unlock() {
     const pass = $("passphrase").value;
     if (!pass)
@@ -309,11 +377,11 @@
       if (!sealed)
         throw new Error("keystore.sealed not found in " + scanData.root + " \u2014 export it from the Android app (Settings)");
       const bytes = await fetchFile(sealed.path);
-      sealedTrace = traceFeatures(await unsealKeystore(bytes, pass));
+      sealedSets = traceSets(await unsealKeystore(bytes, pass));
       passphrase = pass;
       sealedMtime = sealed.mtime;
-      setStatus(`Unlocked \u2714 \u2014 ${sealedTrace.length} point(s) in the sealed trace (${sealed.path})`, "ok");
-      drawFeatures(sealedTrace);
+      setStatus(`Unlocked \u2714 \u2014 trace ${sealedSets.filtered.length} pt(s), raw ${sealedSets.raw.length} pt(s) (${sealed.path})`, "ok");
+      drawTraceSets(sealedSets);
     } catch (e) {
       setStatus("Unlock failed: " + e.message, "err");
     } finally {
@@ -348,8 +416,8 @@
   $("followBtn").onclick = () => {
     followPosition = true;
     updateFollowBtn();
-    if (sealedTrace)
-      drawFeatures(sealedTrace);
+    if (sealedSets)
+      drawTraceSets(sealedSets);
   };
   refreshScan();
   setInterval(refreshScan, 3e4);

@@ -61,6 +61,9 @@
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
+    <string name="delete_all_trace">Delete all my trace</string>
+    <string name="delete_all_trace_confirm">Delete ALL your recorded positions — on this device AND in your Murena backup (FindMe/solo/)? This cannot be undone.</string>
+    <string name="delete_all_trace_done">All trace deleted (local + Murena backup).</string>
     <string name="section_general">General</string>
     <string name="history_depth">Position history kept</string>
     <string name="history_depth_summary">Older positions are deleted from the server (WebDAV).</string>

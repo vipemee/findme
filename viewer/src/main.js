@@ -3,7 +3,7 @@
  * Scans the local server API, decrypts (if unlocked) the MLS blobs
  * in pos/ and hist/, and displays the trace + current position on an OSM map.
  */
-import { unsealKeystore, traceFeatures } from './decrypt.js';
+import { unsealKeystore, traceSets } from './decrypt.js';
 
 const $ = (id) => document.getElementById(id);
 const map = L.map('map').setView([48.8566, 2.3522], 5);
@@ -20,7 +20,7 @@ function updateFollowBtn() {
 }
 
 let traceLayer = null;   // polyline + marqueurs
-let sealedTrace = null;  // GeoJSON features decrypted from keystore.sealed
+let sealedSets = null;   // {filtered, raw} decrypted from keystore.sealed
 let passphrase = null;   // entered passphrase (kept in memory only)
 let sealedMtime = null;  // mtime of the already-decrypted keystore.sealed
 let followPosition = true; // auto-recenter on the latest position (disabled if the user moves the map)
@@ -40,10 +40,10 @@ async function refreshScan() {
     const sealed = findFile(scanData.tree, 'keystore.sealed');
     if (sealed && sealed.mtime !== sealedMtime) {
       try {
-        sealedTrace = traceFeatures(await unsealKeystore(await fetchFile(sealed.path), passphrase));
+        sealedSets = traceSets(await unsealKeystore(await fetchFile(sealed.path), passphrase));
         sealedMtime = sealed.mtime;
-        drawFeatures(sealedTrace);
-        setStatus(`Unlocked ✔ — ${sealedTrace.length} point(s) (trace updated ${fmtTs(sealedMtime)})`, 'ok');
+        drawTraceSets(sealedSets);
+        setStatus(`Unlocked ✔ — trace ${sealedSets.filtered.length} pt(s), raw ${sealedSets.raw.length} pt(s) (updated ${fmtTs(sealedMtime)})`, 'ok');
       } catch (e) { setStatus('Unlock failed: ' + e.message, 'err'); }
     }
   }
@@ -112,12 +112,12 @@ async function showStore(storePath) {
   if (!scanData) return;
   const storeNode = findNode(scanData.tree, storePath);
   if (!storeNode) return;
-  if (!sealedTrace) {
+  if (!sealedSets) {
     setStatus('Folder ' + storePath + ': MLS-encrypted blobs — sign in with your Murena password to read the trace.', 'err');
     return;
   }
-  drawFeatures(sealedTrace);
-  setStatus(`${sealedTrace.length} point(s) from the sealed trace — folder ${storePath}`, 'ok');
+  drawTraceSets(sealedSets);
+  setStatus(`Trace ${sealedSets.filtered.length} pt(s) / raw ${sealedSets.raw.length} pt(s) from the sealed trace — folder ${storePath}`, 'ok');
 }
 
 function findNode(node, p) {
@@ -131,9 +131,13 @@ function findNode(node, p) {
 
 /* ---------- map ---------- */
 
+let rawLayerRef = null; // raw-measurements layer of the dual view
+
 function clearTrace() {
   stopReplay();
   if (traceLayer) { map.removeLayer(traceLayer); traceLayer = null; }
+  if (rawLayerRef) { map.removeLayer(rawLayerRef); rawLayerRef = null; }
+  if (window._traceLayerControl) { map.removeControl(window._traceLayerControl); window._traceLayerControl = null; }
 }
 
 /* ---------- trace replay ---------- */
@@ -263,6 +267,69 @@ function drawFeatures(features) {
   }
 }
 
+/**
+ * Draws BOTH histories from the sealed trace:
+ *  - filtered (blue): the displayed trace, PositionPolicy applied in the app;
+ *  - raw (orange): every measured point, unfiltered.
+ * A Leaflet layer control (top right) toggles each. The GeoJSON text view shows both.
+ */
+function drawTraceSets(sets) {
+  clearTrace();
+  const sec = $('geojsonSection');
+  if (sec) {
+    sec.hidden = false;
+    $('geojsonRaw').textContent = JSON.stringify(
+      { filtered: sets.filtered, raw: sets.raw }, null, 2);
+  }
+  const toPts = (features) => features
+    .filter((f) => f.geometry && f.geometry.type === 'Point' && Array.isArray(f.geometry.coordinates))
+    .map((f) => ({ f, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], ts: f.properties?.timestamp || '', t: Date.parse(f.properties?.timestamp || '') || 0 }))
+    .sort((a, b) => a.ts.localeCompare(b.ts));
+  const filteredPts = toPts(sets.filtered);
+  const rawPts = toPts(sets.raw);
+
+  // Raw layer (drawn under the filtered one).
+  const rawLayer = L.layerGroup();
+  for (const p of rawPts) {
+    L.circleMarker([p.lat, p.lon], { radius: 3, color: '#d97706', fillOpacity: 0.7 })
+      .bindTooltip(`raw ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : ''), { direction: 'top', offset: [0, -6] })
+      .addTo(rawLayer);
+  }
+
+  // Filtered layer: polyline + markers + current position (same as drawFeatures).
+  const filteredLayer = L.layerGroup();
+  if (filteredPts.length) {
+    const latlngs = filteredPts.map((p) => [p.lat, p.lon]);
+    L.polyline(latlngs, { color: '#3b82f6', weight: 4, opacity: 0.8 }).addTo(filteredLayer);
+    for (const p of filteredPts) {
+      L.circleMarker([p.lat, p.lon], { radius: 4, color: '#1d4ed8', fillOpacity: 0.9 })
+        .bindTooltip(p.ts ? fmtTs(p.ts) : '', { direction: 'top', offset: [0, -6] })
+        .addTo(filteredLayer);
+    }
+    const last = filteredPts[filteredPts.length - 1];
+    const acc = last.f.properties?.accuracy_m;
+    const marker = L.marker([last.lat, last.lon]).addTo(filteredLayer);
+    marker.bindPopup(`<b>Current position</b><br>${fmtTs(last.ts)}` + (acc ? `<br>accuracy ±${Math.round(acc)} m` : ''));
+    if (acc) L.circle([last.lat, last.lon], { radius: acc, color: '#3b82f6', opacity: 0.3, fillOpacity: 0.05 }).addTo(filteredLayer);
+    if (followPosition) {
+      const zoom = Math.max(map.getZoom(), 14);
+      map.setView([last.lat, last.lon], zoom);
+    } else {
+      const all = [...latlngs, ...rawPts.map((p) => [p.lat, p.lon])];
+      map.fitBounds(L.polyline(all).getBounds().pad(0.2));
+    }
+  }
+
+  window._traceLayerControl = L.control.layers(null, {
+    'Trace (filtered)': filteredLayer,
+    'Raw measurements': rawLayer,
+  }, { collapsed: false }).addTo(map);
+  filteredLayer.addTo(map);
+  rawLayer.addTo(map);
+  traceLayer = filteredLayer;
+  rawLayerRef = rawLayer;
+}
+
 /* ---------- unlock ---------- */
 
 async function unlock() {
@@ -274,11 +341,11 @@ async function unlock() {
     const sealed = findFile(scanData.tree, 'keystore.sealed');
     if (!sealed) throw new Error('keystore.sealed not found in ' + scanData.root + ' — export it from the Android app (Settings)');
     const bytes = await fetchFile(sealed.path);
-    sealedTrace = traceFeatures(await unsealKeystore(bytes, pass));
+    sealedSets = traceSets(await unsealKeystore(bytes, pass));
     passphrase = pass;   // in memory only: enables auto-update
     sealedMtime = sealed.mtime;
-    setStatus(`Unlocked ✔ — ${sealedTrace.length} point(s) in the sealed trace (${sealed.path})`, 'ok');
-    drawFeatures(sealedTrace);
+    setStatus(`Unlocked ✔ — trace ${sealedSets.filtered.length} pt(s), raw ${sealedSets.raw.length} pt(s) (${sealed.path})`, 'ok');
+    drawTraceSets(sealedSets);
   } catch (e) {
     setStatus('Unlock failed: ' + e.message, 'err');
   } finally {
@@ -316,7 +383,7 @@ function setStatus(msg, cls) {
 $('unlockBtn').onclick = unlock;
 $('refreshBtn').onclick = refreshScan;
 $('geojsonFile').onchange = (e) => e.target.files[0] && importGeojson(e.target.files[0]);
-$('followBtn').onclick = () => { followPosition = true; updateFollowBtn(); if (sealedTrace) drawFeatures(sealedTrace); };
+$('followBtn').onclick = () => { followPosition = true; updateFollowBtn(); if (sealedSets) drawTraceSets(sealedSets); };
 
 refreshScan();
 setInterval(refreshScan, 30000);
