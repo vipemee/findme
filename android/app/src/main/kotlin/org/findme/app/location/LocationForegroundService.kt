@@ -22,6 +22,7 @@ import org.findme.app.mls.MlsEngines
 import org.findme.app.sync.GroupSync
 import org.findme.app.sync.PositionOutbox
 import org.findme.app.sync.SoloSync
+import org.findme.app.sync.SyncScheduler
 import org.findme.app.util.LogFile
 import org.findme.app.webdav.DavCredentials
 import org.findme.app.webdav.WebDavClient
@@ -126,7 +127,7 @@ class LocationForegroundService : Service() {
                 // previous point is inside the new accuracy circle, the new point still goes to
                 // the history but the previous position stays the displayed current one.
                 val previous = SecureStore.loadOwnLastPosition(this)
-                val current = if (PositionPolicy.keepPrevious(previous, geojson)) previous!! else geojson
+                val current = if (PositionPolicy.keepPrevious(previous, geojson, moving = detector?.moving ?: true)) previous!! else geojson
                 // LOCAL STORAGE IS ALWAYS WRITTEN (local-first): works with no account at all;
                 // Murena (when present) is only a backup of this local trace.
                 SecureStore.saveOwnLastPosition(this, current)
@@ -170,8 +171,7 @@ class LocationForegroundService : Service() {
                     LogFile.log(TAG, "cycle OK (solo, trace in the private folder)")
                 }
             } catch (e: Exception) {
-                // Network unavailable (or server down): the position goes to the local queue
-                // and will be re-sent as soon as Murena is reachable again.
+                // Network unavailable: the position goes to the local queue, re-sent later.
                 LogFile.log(TAG, "cycle error (position queued): ${e.message}")
                 val gj = geojson ?: try {
                     LocationProvider.buildGeoJson(LocationProvider.getFreshLocation(this))
@@ -184,6 +184,9 @@ class LocationForegroundService : Service() {
                     LogFile.log(TAG, "cannot queue: no position available")
                 }
             }
+            // Re-arm the 5-min wake-up alarm at every cycle: even if it was lost (Doze, kill),
+            // the foreground loop keeps the daemon alive while the app process lives.
+            SyncScheduler.enqueue(this)
             delay(AdaptiveInterval.next(detector?.moving ?: true, lastSpeed, SecureStore.loadIntervalPresets(this)))
         }
     }

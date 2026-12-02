@@ -10,57 +10,63 @@
 <body>
   <aside id="sidebar">
     <h1>FindMe Viewer</h1>
-    <p class="root" id="rootPath">loading…</p>
+    <div class="tabs">
+      <button id="tabImport" class="tab on">Import</button>
+      <button id="tabMurena" class="tab">Murena account</button>
+    </div>
 
-    <details open>
-      <summary>Sign in (end-to-end encrypted)</summary>
-      <p class="hint">Enter your <b>Murena password</b>: the sealed-trace key
-      (<code>keystore.sealed</code>) is derived from it <b>locally</b> in your browser —
-      no network request, the password never leaves this page (Nextcloud E2E model).</p>
-      <input type="text" id="accountEmail" placeholder="Murena e-mail" autocomplete="off">
-      <input type="password" id="passphrase" placeholder="Murena password" autocomplete="off">
-      <button id="unlockBtn">Sign in</button>
-      <span id="unlockStatus" class="status"></span>
+    <div id="viewImport">
+      <details open>
+        <summary>Import phone backup</summary>
+        <p class="hint">Load a <code>findme-backup-*.json</code> export from the Android app (Settings → Export). If it contains a trace, it is displayed on the map (filtered + raw layers, ← → to step through points).</p>
+        <input type="file" id="backupFile" accept=".json,application/json">
+      </details>
+
+      <details>
+        <summary>Import plain GeoJSON</summary>
+        <p class="hint">Alternative: load a <code>.geojson</code> file exported in plain text.</p>
+        <input type="file" id="geojsonFile" accept=".geojson,.json,application/geo+json,application/json">
+      </details>
+
+    </div>
+
+    <div id="viewMurena" hidden>
+      <p class="root" id="rootPath">loading…</p>
+
+      <details open>
+        <summary>Sign in (end-to-end encrypted)</summary>
+        <p class="hint">Enter your <b>Murena password</b>: the sealed-trace key
+        (<code>keystore.sealed</code>) is derived from it <b>locally</b> in your browser —
+        no network request, the password never leaves this page (Nextcloud E2E model).</p>
+        <input type="text" id="accountEmail" placeholder="Murena e-mail" autocomplete="off">
+        <input type="password" id="passphrase" placeholder="Murena password" autocomplete="off">
+        <button id="unlockBtn">Sign in</button>
+        <span id="unlockStatus" class="status"></span>
+      </details>
+
+      <h2>Folders</h2>
+      <div id="tree" class="tree">loading…</div>
+      <p class="hint">Auto-refresh every 30 s. <button id="refreshBtn" class="mini">Refresh</button></p>
+    </div>
+
+    <details id="timingSection" hidden>
+      <summary>Trace timing (Δt &amp; gaps)</summary>
+      <pre id="timingReport" class="raw"></pre>
     </details>
-
-    <details>
-      <summary>Import plain GeoJSON</summary>
-      <p class="hint">Alternative: load a <code>.geojson</code> file exported in plain text.</p>
-      <input type="file" id="geojsonFile" accept=".geojson,.json,application/geo+json,application/json">
-    </details>
-
-    <details>
-      <summary>Import phone backup</summary>
-      <p class="hint">Load a <code>findme-backup-*.json</code> diagnostic export from the Android app (share sheet).</p>
-      <input type="file" id="backupFile" accept=".json,application/json">
-    </details>
-
-    <details id="backupSection" hidden>
-      <summary>Phone backup report</summary>
-      <pre id="backupReport" class="raw"></pre>
-    </details>
-
-    <details id="analysisSection" hidden>
-      <summary>Backup analysis (impact on FindMe results)</summary>
-      <pre id="analysisReport" class="raw"></pre>
-    </details>
-
-    <details id="compareSection" hidden>
-      <summary>Compare with reference phone</summary>
-      <p class="hint">Reference: <select id="refSelect"></select> · Compared: <select id="backupSelect"></select></p>
-      <pre id="compareReport" class="raw"></pre>
-    </details>
-
-    <h2>Folders</h2>
-    <div id="tree" class="tree">loading…</div>
-    <p class="hint">Auto-refresh every 30 s. <button id="refreshBtn" class="mini">Refresh</button></p>
 
     <details id="geojsonSection" hidden>
       <summary>GeoJSON (trace parcourable avec ← →)</summary>
       <pre id="geojsonRaw" class="raw"></pre>
     </details>
   </aside>
-  <main id="map">
+  <main id="main">
+    <div class="tabs viewtabs">
+      <button id="viewMap" class="tab on">🗺 Map</button>
+      <button id="viewAnalysis" class="tab">📋 Backup analysis</button>
+      <button id="viewCompare" class="tab">⚖️ Compare phones</button>
+    </div>
+    <div id="mapWrap">
+    <div id="map">
     <button id="followBtn" class="on" title="Back to auto-centering on the latest position">🎯</button>
     <div id="replayBar" hidden>
       <button id="playBtn" title="Play / pause">▶</button>
@@ -72,6 +78,13 @@
         <option value="60" selected>60×</option>
         <option value="300">300×</option>
       </select>
+    </div>
+    </div><!-- /#map -->
+    </div><!-- /#mapWrap -->
+    <div id="reportView" class="page" hidden></div>
+    <div id="compareView" class="page" hidden>
+      <p class="hint">Reference (dev phone): <select id="refSelect"></select> · Compared: <select id="backupSelect"></select></p>
+      <div id="compareTable"></div>
     </div>
   </main>
   <script src="/vendor/leaflet.js"></script>

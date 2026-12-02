@@ -201,9 +201,11 @@ object SyncScheduler {
         )
         val interval = INTERVAL_SHARING_MS
         val firstTrigger = System.currentTimeMillis() + interval
-        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, firstTrigger, pending)
-        // setAndAllowWhileIdle is not a repeating alarm: rescheduled in the receiver.
-        LogFile.log("SyncScheduler", "sync alarm scheduled (${interval / 60_000} min, setAndAllowWhileIdle)")
+        // setAlarmClock: fires even in Doze (unlike setAndAllowWhileIdle, which deep-Doze can
+        // defer by tens of minutes — that caused long recording gaps). One-shot: rescheduled
+        // by the receiver and by every foreground-service cycle.
+        alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(firstTrigger, pending), pending)
+        LogFile.log("SyncScheduler", "sync alarm scheduled (${interval / 60_000} min, setAlarmClock)")
     }
 
     fun cancel(context: Context) {

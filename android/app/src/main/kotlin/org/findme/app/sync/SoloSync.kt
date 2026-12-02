@@ -49,8 +49,13 @@ class SoloSync private constructor(
         private const val TAG = "SoloSync"
         const val SOLO_FOLDER = "solo"
 
-        fun soloBase(webdavBase: String): String =
-            webdavBase.trimEnd('/') + "/${GroupRepository.ROOT_FOLDER}/$SOLO_FOLDER"
+        /**
+         * Dossier privé d'un appareil : FindMe/solo/<memberId>/ — un sous-dossier par appareil
+         * pour éviter les 423 (Locked) quand plusieurs téléphones partagent le même compte
+         * Murena et écriraient sinon le même pos.bin.
+         */
+        fun soloBase(webdavBase: String, memberId: String): String =
+            webdavBase.trimEnd('/') + "/${GroupRepository.ROOT_FOLDER}/$SOLO_FOLDER/$memberId"
 
         private fun dayStamp(): String =
             SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -73,7 +78,7 @@ class SoloSync private constructor(
         ): SoloSync {
 
             val creds = DavCredentials.Account(account.loginName, account.appPassword)
-            val root = soloBase(webdavBase)
+            val root = soloBase(webdavBase, memberId)
 
             val engine: MlsEngine = MlsEngines.soloEngine ?: run {
                 var fresh = MlsKmpEngine()
@@ -102,6 +107,7 @@ class SoloSync private constructor(
                 val groupId = GroupRepository.newId()
                 val created = engine.createGroup(groupId, memberId)
                 dav.mkcol(GroupRepository.rootBase(webdavBase), creds) // 405 = already exists
+                dav.mkcol(webdavBase.trimEnd('/') + "/${GroupRepository.ROOT_FOLDER}/$SOLO_FOLDER", creds) // parent solo/
                 dav.mkcol(root, creds)
                 dav.mkcol("$root/hist", creds)
                 val now = GroupRepository.isoNow()

@@ -140,6 +140,7 @@ function clearTrace() {
   stopReplay();
   if (traceLayer) { map.removeLayer(traceLayer); traceLayer = null; }
   if (rawLayerRef) { map.removeLayer(rawLayerRef); rawLayerRef = null; }
+  if (window._rejectedLayer) { map.removeLayer(window._rejectedLayer); window._rejectedLayer = null; }
   if (stepMarker) { map.removeLayer(stepMarker); stepMarker = null; }
   if (window._traceLayerControl) { map.removeControl(window._traceLayerControl); window._traceLayerControl = null; }
 }
@@ -244,19 +245,39 @@ function toPtsLocal(features) {
     .sort((a, b) => a.ts.localeCompare(b.ts));
 }
 
-/** Renders the GeoJSON text view: filtered trace as per-point blocks (highlightable), raw below. */
+/** Renders the GeoJSON text view: filtered + raw traces as per-point blocks (highlightable). */
 function renderGeojsonBrowsable(filtered, raw) {
   const el = $('geojsonRaw');
   const sec = $('geojsonSection');
   if (!el || !sec) return;
   sec.hidden = false;
-  const blocks = (filtered || []).map((f, i) =>
+  const fBlocks = (filtered || []).map((f, i) =>
     `<span class="gj-point" data-idx="${i}">${escHtml(JSON.stringify(f, null, 2))}</span>`);
+  const rBlocks = (raw || []).map((f, i) =>
+    `<span class="gj-point raw-pt" data-ridx="${i}">${escHtml(JSON.stringify(f, null, 2))}</span>`);
   el.innerHTML =
-    `<span class="gj-label">// filtered trace — ${(filtered || []).length} pt(s), step with ← →</span>\n` +
-    `{\n  "type": "FeatureCollection",\n  "features": [\n${blocks.join(',\n')}\n  ]\n}\n\n` +
-    `<span class="gj-label">// raw measurements — ${(raw || []).length} pt(s)</span>\n` +
-    escHtml(JSON.stringify(raw || [], null, 2));
+    `<span class="gj-label">// filtered trace — ${(filtered || []).length} pt(s), step with ← → (click a map point to jump here)</span>\n` +
+    `{\n  "type": "FeatureCollection",\n  "features": [\n${fBlocks.join(',\n')}\n  ]\n}\n\n` +
+    `<span class="gj-label">// raw measurements — ${(raw || []).length} pt(s) (includes rejected points)</span>\n` +
+    `[\n${rBlocks.join(',\n')}\n]`;
+}
+
+/** Highlights a raw point in the GeoJSON view and moves the map to it. */
+function selectRaw(i) {
+  const rawPts = toPtsLocal(lastRawFeatures || []);
+  if (!rawPts.length || !map) return;
+  const idx = Math.max(0, Math.min(rawPts.length - 1, i));
+  const p = rawPts[idx];
+  document.querySelectorAll('.gj-point.active').forEach((e) => e.classList.remove('active'));
+  const el = document.querySelector(`.gj-point[data-ridx="${idx}"]`);
+  if (el) { el.classList.add('active'); el.scrollIntoView({ block: 'center' }); }
+  if (stepMarker) { map.removeLayer(stepMarker); stepMarker = null; }
+  const rejected = !stepPts.some((q) => q.ts === p.ts);
+  stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: rejected ? '#dc2626' : '#f59e0b', weight: 3, fillColor: rejected ? '#dc2626' : '#f59e0b', fillOpacity: 0.9 })
+    .addTo(map)
+    .bindTooltip(`${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : '') + (rejected ? ' — REJECTED by the filter' : ''), { direction: 'top' });
+  setStatus(`Raw point ${idx + 1}/${rawPts.length} — ${fmtTs(p.ts)}` + (rejected ? ' — rejected by the filter (not in the filtered trace)' : ' — kept in the filtered trace'), rejected ? 'err' : 'ok');
+  map.setView([p.lat, p.lon], Math.max(map.getZoom(), 15));
 }
 
 /** Moves the ← → cursor to point i: map marker + highlight + scroll in the GeoJSON view. */
@@ -322,31 +343,48 @@ function drawFeatures(features) {
  *  - raw (orange): every measured point, unfiltered.
  * A Leaflet layer control (top right) toggles each. The GeoJSON text view shows both.
  */
+let lastRawFeatures = []; // raw features of the current view (for click → GeoJSON highlight)
+
 function drawTraceSets(sets) {
   clearTrace();
   stepPts = toPtsLocal(sets.filtered);
+  lastRawFeatures = sets.raw || [];
   renderGeojsonBrowsable(sets.filtered, sets.raw);
+  renderTiming(stepPts);
   const filteredPts = stepPts;
   const rawPts = toPtsLocal(sets.raw);
+  const filteredTs = new Set(filteredPts.map((p) => p.ts));
 
-  // Raw layer (drawn under the filtered one).
+  // Raw layer (drawn under the filtered one); click → highlight in the GeoJSON view.
   const rawLayer = L.layerGroup();
-  for (const p of rawPts) {
+  rawPts.forEach((p, i) => {
     L.circleMarker([p.lat, p.lon], { radius: 3, color: '#d97706', fillOpacity: 0.7 })
       .bindTooltip(`raw ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : ''), { direction: 'top', offset: [0, -6] })
+      .on('click', () => selectRaw(i))
       .addTo(rawLayer);
-  }
+  });
 
-  // Filtered layer: polyline + markers + current position (same as drawFeatures).
+  // Rejected layer: raw points NOT in the filtered trace (discarded by the accuracy filter).
+  const rejectedLayer = L.layerGroup();
+  rawPts.forEach((p) => {
+    if (!filteredTs.has(p.ts)) {
+      L.circleMarker([p.lat, p.lon], { radius: 4, color: '#dc2626', fillOpacity: 0.8 })
+        .bindTooltip(`rejected ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : ''), { direction: 'top', offset: [0, -6] })
+        .addTo(rejectedLayer);
+    }
+  });
+
+  // Filtered layer: polyline + markers + current position; click → ← → cursor + GeoJSON highlight.
   const filteredLayer = L.layerGroup();
   if (filteredPts.length) {
     const latlngs = filteredPts.map((p) => [p.lat, p.lon]);
     L.polyline(latlngs, { color: '#3b82f6', weight: 4, opacity: 0.8 }).addTo(filteredLayer);
-    for (const p of filteredPts) {
+    filteredPts.forEach((p, i) => {
       L.circleMarker([p.lat, p.lon], { radius: 4, color: '#1d4ed8', fillOpacity: 0.9 })
         .bindTooltip(p.ts ? fmtTs(p.ts) : '', { direction: 'top', offset: [0, -6] })
+        .on('click', () => stepTo(i))
         .addTo(filteredLayer);
-    }
+    });
     const last = filteredPts[filteredPts.length - 1];
     const acc = last.f.properties?.accuracy_m;
     const marker = L.marker([last.lat, last.lon]).addTo(filteredLayer);
@@ -364,11 +402,14 @@ function drawTraceSets(sets) {
   window._traceLayerControl = L.control.layers(null, {
     'Trace (filtered)': filteredLayer,
     'Raw measurements': rawLayer,
+    'Rejected (filtered out)': rejectedLayer,
   }, { collapsed: false }).addTo(map);
   filteredLayer.addTo(map);
   rawLayer.addTo(map);
+  rejectedLayer.addTo(map);
   traceLayer = filteredLayer;
   rawLayerRef = rawLayer;
+  window._rejectedLayer = rejectedLayer;
   if (filteredPts.length) stepTo(filteredPts.length - 1); // ← → cursor starts on the latest point
 }
 
@@ -429,34 +470,67 @@ async function importBackup(file) {
     setStatus('Backup import failed: not a FindMe backup (missing app.name/exportedAt)', 'err');
     return;
   }
-  const d = j.device || {};
-  const s = j.settings || {};
-  const providers = (j.locationProviders || []).map(p => `${p.name}${p.enabled ? ' (on)' : ' (off)'}`).join(', ');
   const events = j.events || [];
-  const evLines = events.slice(-50).map(e => `  ${e.timestamp || e.ts || '?'} — ${e.type || e.event || JSON.stringify(e)}`);
-  const log = j.diagnosticLog || '';
-  const logTail = log ? log.split('\n').slice(-30).join('\n') : '(empty)';
-  const report =
-`FindMe backup — ${file.name}
-app: ${j.app.name} ${j.app.version} (code ${j.app.versionCode}) — exported ${j.exportedAt}
-device: ${d.manufacturer || '?'} ${d.model || '?'} (${d.device || '?'}, Android ${d.android || '?'} API ${d.sdkInt || '?'})
-  cores: ${d.cores ?? '?'} · RAM: ${d.totalRamMb ?? '?'} MB · abi: ${d.abi || '?'}
-sensors: ${j.sensors?.count ?? 0} (${(j.sensors?.names || []).slice(0, 8).join(', ')}${(j.sensors?.names || []).length > 8 ? ', …' : ''})
-location providers: ${providers || '(none)'}
-settings: retention=${s.retentionDays} j · vehicle=${s.intervalVehicle} · walking=${s.intervalWalking} · stopped=${s.intervalStopped}
-  recordingActive=${s.recordingActive} · hasMurenaAccount=${s.hasMurenaAccount} · hasGroup=${s.hasGroup}
-events: ${events.length} total (last 50 shown)
-${evLines.join('\n') || '  (none)'}
-diagnostic log (last 30 lines, ${log.length} chars total):
-${logTail}`;
-  const sec = $('backupSection');
-  const pre = $('backupReport');
-  if (sec && pre) { sec.hidden = false; pre.textContent = report; sec.open = true; }
   backups[file.name] = j;
   refreshBackupSelectors();
   renderAnalysis(file.name);
   if (Object.keys(backups).length >= 2) renderCompare();
-  setStatus(`Backup imported: ${file.name} (${j.app.version}, ${events.length} events)`, 'ok');
+  // If the backup contains a trace (opt-in category in the app), display it on the map.
+  const filtered = j.traceFiltered || [];
+  const raw = j.traceRaw || [];
+  if (filtered.length || raw.length) {
+    drawTraceSets({ filtered, raw });
+    setStatus(`Backup imported: ${file.name} — trace displayed (${filtered.length} filtered / ${raw.length} raw pts), ${events.length} events`, 'ok');
+  } else {
+    setStatus(`Backup imported: ${file.name} (${j.app.version}, ${events.length} events) — no trace in this export`, 'ok');
+  }
+}
+
+/* ---------- sidebar tabs: Import vs Murena account ---------- */
+
+function setupTabs() {
+  const ti = $('tabImport'); const tm = $('tabMurena');
+  const vi = $('viewImport'); const vm = $('viewMurena');
+  if (!ti || !tm || !vi || !vm) return;
+  ti.onclick = () => {
+    ti.classList.add('on'); tm.classList.remove('on');
+    vi.hidden = false; vm.hidden = true;
+  };
+  tm.onclick = () => {
+    tm.classList.add('on'); ti.classList.remove('on');
+    vm.hidden = false; vi.hidden = true;
+  };
+}
+
+/**
+ * Timing analysis of the displayed (filtered) trace: delta-time stats vs the expected
+ * interval, and the list of gaps (e.g. device did not wake up → straight line on the map).
+ */
+function renderTiming(pts) {
+  const sec = $('timingSection'), pre = $('timingReport');
+  if (!sec || !pre) return;
+  if (!pts || pts.length < 2) { sec.hidden = true; return; }
+  sec.hidden = false;
+  const dts = [];
+  for (let i = 1; i < pts.length; i++) {
+    const dt = (pts[i].t - pts[i - 1].t) / 1000;
+    if (dt > 0) dts.push(dt);
+  }
+  dts.sort((a, b) => a - b);
+  const q = (p) => dts.length ? dts[Math.min(dts.length - 1, Math.floor(dts.length * p))] : 0;
+  const mean = dts.length ? dts.reduce((a, b) => a + b, 0) / dts.length : 0;
+  const gaps = [];
+  for (let i = 1; i < pts.length; i++) {
+    const dt = (pts[i].t - pts[i - 1].t) / 1000;
+    if (dt > 300) gaps.push({ from: pts[i - 1].ts, to: pts[i].ts, dt });
+  }
+  gaps.sort((a, b) => b.dt - a.dt);
+  const fmt = (s) => s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`;
+  pre.textContent =
+`Timing — ${pts.length} filtered points, ${dts.length} intervals
+Δt: min ${fmt(q(0))} · p50 ${fmt(q(0.5))} · p90 ${fmt(q(0.9))} · max ${fmt(q(1))} · mean ${fmt(mean)}
+(gaps > 5 min mean the device did not record/wake during that period)
+gaps > 5 min: ${gaps.length}${gaps.length ? '\n' + gaps.slice(0, 10).map(g => `  ${fmt(g.dt)}  ${g.from} → ${g.to}`).join('\n') : ''}`;
 }
 
 /* ---------- backup analysis & comparison ---------- */
@@ -496,7 +570,7 @@ function analyzeBackup(j) {
     evByType[t] = (evByType[t] || 0) + 1;
   }
   const sensorNames = (j.sensors?.names || []).map(s => String(s).toLowerCase());
-  const hasAccel = sensorNames.some(s => s.includes('accelerometer'));
+  const hasAccel = sensorNames.some(s => s.includes('accelerometer') || s.includes('acceleration'));
   const providers = (j.locationProviders || []);
   const gpsOn = providers.some(p => /gps/.test(p.name) && p.enabled);
   const netOn = providers.some(p => /network/.test(p.name) && p.enabled);
@@ -510,39 +584,73 @@ function analyzeBackup(j) {
 function fmtMs(x) { return x >= 1000 ? (x / 1000).toFixed(1) + ' s' : Math.round(x) + ' ms'; }
 
 /** Human-readable analysis: what the backup implies for FindMe results. */
+/** Switches the main area between Map / Backup analysis / Compare views. */
+function showView(v) {
+  const mapWrap = $('mapWrap'), rv = $('reportView'), cv = $('compareView');
+  const bMap = $('viewMap'), bAna = $('viewAnalysis'), bCmp = $('viewCompare');
+  if (!mapWrap || !rv || !cv) return;
+  mapWrap.hidden = v !== 'map';
+  rv.hidden = v !== 'analysis';
+  cv.hidden = v !== 'compare';
+  bMap && bMap.classList.toggle('on', v === 'map');
+  bAna && bAna.classList.toggle('on', v === 'analysis');
+  bCmp && bCmp.classList.toggle('on', v === 'compare');
+  if (v === 'map' && map) setTimeout(() => map.invalidateSize(), 50);
+}
+
+function setupViewTabs() {
+  $('viewMap') && ($('viewMap').onclick = () => showView('map'));
+  $('viewAnalysis') && ($('viewAnalysis').onclick = () => showView('analysis'));
+  $('viewCompare') && ($('viewCompare').onclick = () => showView('compare'));
+}
+
+const kv = (k, v) => `<div><b>${escHtml(k)}</b></div><div>${escHtml(String(v))}</div>`;
+
 function renderAnalysis(name) {
   const j = backups[name];
-  if (!j) return;
+  const rv = $('reportView');
+  if (!j || !rv) return;
   const a = analyzeBackup(j);
-  const sec = $('analysisSection'), pre = $('analysisReport');
-  if (!sec || !pre) return;
-  sec.hidden = false; sec.open = true;
   const avgFix = a.fix.count ? a.fix.sumMs / a.fix.count : 0;
   const avgAcc = a.fix.accCount ? a.fix.sumAcc / a.fix.accCount : 0;
   const avgReuse = a.reused.count ? a.reused.sumAge / a.reused.count : 0;
   const reusePct = (a.fix.count + a.reused.count) ? Math.round(100 * a.reused.count / (a.fix.count + a.reused.count)) : 0;
   const implications = [];
-  if (avgFix > 5000) implications.push(`slow fixes (avg ${fmtMs(avgFix)}): the map updates late after each refresh`);
-  if (reusePct > 30) implications.push(`${reusePct}% of positions are reused last-known (avg age ${Math.round(avgReuse)} s): markers can lag behind the real position`);
-  if (avgAcc > 100) implications.push(`low accuracy (avg ±${Math.round(avgAcc)} m): wide uncertainty circles, noisy trace`);
-  if (!a.gpsOn && a.netOn) implications.push('GPS off: network-only fixes → few km accuracy at cold start');
-  if (!a.hasAccel) implications.push('no accelerometer: movement detection falls back to GPS speed only → coarser adaptive intervals');
-  if (a.offline > 0) implications.push(`${a.offline} offline cycle(s): positions were queued locally and sent later (gaps if the queue was lost)`);
-  if (a.daemon > 0) implications.push(`${a.daemon} daemon publish(es): recording worked with the app closed`);
-  if (a.errors > 0) implications.push(`${a.errors} error line(s) in the log`);
-  if (a.settings.recordingActive === false) implications.push('recording was OFF at export time');
-  const provStr = Object.entries(a.fix.byProvider).map(([p, c]) => `${p}:${c}`).join(' ') || '(none)';
-  pre.textContent =
-`Analysis — ${name} (${a.app?.version || '?'} @ ${a.exportedAt})
-device: ${a.device.model || '?'} (Android ${a.device.android || '?'}, ${a.device.totalRamMb ?? '?'} MB RAM, ${a.device.cores ?? '?'} cores, ${a.sensorCount} sensors, accelerometer=${a.hasAccel ? 'yes' : 'NO'})
-providers: GPS=${a.gpsOn ? 'on' : 'OFF'} · network=${a.netOn ? 'on' : 'OFF'}
-fixes: ${a.fix.count} fresh (avg ${fmtMs(avgFix)}, max ${fmtMs(a.fix.maxMs)}, avg ±${Math.round(avgAcc)} m) [${provStr}] · ${a.reused.count} reused (avg age ${Math.round(avgReuse)} s, max ${a.reused.maxAge} s)
-offline cycles: ${a.offline} · daemon publishes: ${a.daemon} · log errors: ${a.errors}
-events: ${a.eventCount} (${Object.entries(a.evByType).map(([t, c]) => `${t}:${c}`).join(' ') || 'none'})
-settings: retention=${a.settings.retentionDays} j · intervals vehicle=${a.settings.intervalVehicle} / walking=${a.settings.intervalWalking} / stopped=${a.settings.intervalStopped} · recordingActive=${a.settings.recordingActive}
-
-→ Implications for FindMe results:
-${implications.length ? implications.map(s => '  • ' + s).join('\n') : '  • nothing abnormal detected'}`;
+  if (avgFix > 5000) implications.push(`Slow fixes (avg ${fmtMs(avgFix)}): the map updates late after each refresh.`);
+  if (reusePct > 30) implications.push(`${reusePct}% of positions are reused last-known (avg age ${Math.round(avgReuse)} s): markers can lag behind the real position.`);
+  if (avgAcc > 100) implications.push(`Low accuracy (avg ±${Math.round(avgAcc)} m): wide uncertainty circles, noisy trace.`);
+  if (!a.gpsOn && a.netOn) implications.push('GPS off: network-only fixes → accuracy of several km at cold start.');
+  if (!a.hasAccel) implications.push('No accelerometer: movement detection falls back to GPS speed only → coarser adaptive intervals.');
+  if (a.offline > 0) implications.push(`${a.offline} offline cycle(s): positions were queued locally and sent later (possible gaps).`);
+  if (a.daemon > 0) implications.push(`${a.daemon} daemon publish(es): recording worked with the app closed.`);
+  if (a.errors > 0) implications.push(`${a.errors} error line(s) in the log.`);
+  if (a.settings.recordingActive === false) implications.push('Recording was OFF at export time.');
+  const provStr = Object.entries(a.fix.byProvider).map(([p, c]) => `${p}: ${c}`).join(', ') || 'none';
+  rv.innerHTML = `
+    <h2>📋 Backup analysis — ${escHtml(name)}</h2>
+    <div class="card"><h3>Device &amp; app</h3><div class="kv">
+      ${kv('App', `${a.app?.name || 'FindMe'} ${a.app?.version || '?'} (build ${a.app?.versionCode ?? '?'})`)}
+      ${kv('Exported at', a.exportedAt)}
+      ${kv('Phone', `${a.device.manufacturer || '?'} ${a.device.model || '?'} — Android ${a.device.android || '?'} (API ${a.device.sdkInt ?? '?'})`)}
+      ${kv('Performance', `${a.device.totalRamMb ?? '?'} MB RAM · ${a.device.cores ?? '?'} cores · ${a.sensorCount} sensors · accelerometer ${a.hasAccel ? 'yes' : 'NO'}`)}
+      ${kv('Location providers', `GPS ${a.gpsOn ? 'on' : 'OFF'} · network ${a.netOn ? 'on' : 'OFF'}`)}
+    </div></div>
+    <div class="card"><h3>Measured positions (from the diagnostic log)</h3><div class="kv">
+      ${kv('Fresh fixes', `${a.fix.count} — avg latency ${fmtMs(avgFix)} (max ${fmtMs(a.fix.maxMs)}), avg accuracy ±${Math.round(avgAcc)} m`)}
+      ${kv('Fix providers', provStr)}
+      ${kv('Reused last-known', `${a.reused.count} (avg age ${Math.round(avgReuse)} s, max ${a.reused.maxAge} s)`)}
+      ${kv('Offline cycles / daemon / errors', `${a.offline} / ${a.daemon} / ${a.errors}`)}
+      ${kv('Events', `${a.eventCount} (${Object.entries(a.evByType).map(([t, c]) => `${t}×${c}`).join(', ') || 'none'})`)}
+    </div></div>
+    <div class="card"><h3>App settings at export</h3><div class="kv">
+      ${kv('Retention', `${a.settings.retentionDays} days`)}
+      ${kv('Refresh intervals', `vehicle ${a.settings.intervalVehicle} · walking ${a.settings.intervalWalking} · stopped ${a.settings.intervalStopped}`)}
+      ${kv('Recording active', a.settings.recordingActive)}
+    </div></div>
+    <div class="card implications"><h3>→ What this means for FindMe results</h3><ul>
+      ${implications.length ? implications.map(s => `<li>${escHtml(s)}</li>`).join('') : '<li>Nothing abnormal detected.</li>'}
+    </ul></div>`;
+  showView('analysis');
 }
 
 function refreshBackupSelectors() {
@@ -552,47 +660,48 @@ function refreshBackupSelectors() {
     if (!sel) continue;
     sel.innerHTML = names.map(n => `<option>${escHtml(n)}</option>`).join('');
   }
-  const cmp = $('compareSection');
-  if (cmp) cmp.hidden = names.length < 2;
   if (names.length >= 2 && $('refSelect')) $('refSelect').value = names[0]; // first import = reference (dev phone)
   if (names.length && $('backupSelect')) $('backupSelect').value = names[names.length - 1];
 }
 
-/** Side-by-side comparison of a backup vs the reference phone (dev phone). */
+/** Side-by-side HTML comparison of a backup vs the reference phone (dev phone). */
 function renderCompare() {
   const refName = $('refSelect')?.value;
   const cmpName = $('backupSelect')?.value;
-  const pre = $('compareReport');
-  if (!pre || !refName || !cmpName || !backups[refName] || !backups[cmpName]) return;
+  const host = $('compareTable');
+  if (!host || !refName || !cmpName || !backups[refName] || !backups[cmpName]) return;
   const r = analyzeBackup(backups[refName]);
   const c = analyzeBackup(backups[cmpName]);
-  const row = (label, rv, cv) => {
-    const diff = rv !== cv ? '  ← differs' : '';
-    return `${label.padEnd(28)} ${String(rv).padEnd(24)} ${String(cv)}${diff}`;
-  };
-  const avgFix = a => a.fix.count ? Math.round(a.fix.sumMs / a.fix.count) : 0;
+  const avgFix = a => a.fix.count ? a.fix.sumMs / a.fix.count : 0;
   const avgAcc = a => a.fix.accCount ? Math.round(a.fix.sumAcc / a.fix.accCount) : 0;
-  pre.textContent =
-`Comparison — reference vs compared
-${'metric'.padEnd(28)} ${'REFERENCE'.padEnd(24)} COMPARED
-${row('backup file', refName, cmpName)}
-${row('app version', r.app?.version, c.app?.version)}
-${row('device', `${r.device.manufacturer} ${r.device.model}`, `${c.device.manufacturer} ${c.device.model}`)}
-${row('Android / API', `${r.device.android}/${r.device.sdkInt}`, `${c.device.android}/${c.device.sdkInt}`)}
-${row('RAM (MB)', r.device.totalRamMb, c.device.totalRamMb)}
-${row('sensors', r.sensorCount, c.sensorCount)}
-${row('accelerometer', r.hasAccel, c.hasAccel)}
-${row('GPS on', r.gpsOn, c.gpsOn)}
-${row('fresh fixes', r.fix.count, c.fix.count)}
-${row('avg fix latency', fmtMs(avgFix(r)), fmtMs(avgFix(c)))}
-${row('avg accuracy (m)', avgAcc(r), avgAcc(c))}
-${row('reused last-known', r.reused.count, c.reused.count)}
-${row('offline cycles', r.offline, c.offline)}
-${row('daemon publishes', r.daemon, c.daemon)}
-${row('log errors', r.errors, c.errors)}
-${row('events', r.eventCount, c.eventCount)}
-${row('retention (d)', r.settings.retentionDays, c.settings.retentionDays)}
-${row('intervals v/w/s', `${r.settings.intervalVehicle}/${r.settings.intervalWalking}/${r.settings.intervalStopped}`, `${c.settings.intervalVehicle}/${c.settings.intervalWalking}/${c.settings.intervalStopped}`)}`;
+  const row = (label, rv, cv) => {
+    const diff = String(rv) !== String(cv);
+    return `<tr><td>${escHtml(label)}</td><td class="${diff ? 'diff' : ''}">${escHtml(String(rv))}</td><td class="${diff ? 'diff' : ''}">${escHtml(String(cv))}</td></tr>`;
+  };
+  host.innerHTML = `
+    <h2>⚖️ Compare: ${escHtml(refName)} (reference) vs ${escHtml(cmpName)}</h2>
+    <p class="hint">Cells highlighted in yellow differ between the two phones — these are the likely causes of different FindMe behavior.</p>
+    <table class="cmp">
+      <tr><th>Metric</th><th>Reference (${escHtml(refName)})</th><th>Compared (${escHtml(cmpName)})</th></tr>
+      ${row('App version', r.app?.version, c.app?.version)}
+      ${row('Device', `${r.device.manufacturer} ${r.device.model}`, `${c.device.manufacturer} ${c.device.model}`)}
+      ${row('Android / API', `${r.device.android}/${r.device.sdkInt}`, `${c.device.android}/${c.device.sdkInt}`)}
+      ${row('RAM (MB)', r.device.totalRamMb, c.device.totalRamMb)}
+      ${row('CPU cores', r.device.cores, c.device.cores)}
+      ${row('Sensors', r.sensorCount, c.sensorCount)}
+      ${row('Accelerometer', r.hasAccel, c.hasAccel)}
+      ${row('GPS provider on', r.gpsOn, c.gpsOn)}
+      ${row('Fresh fixes', r.fix.count, c.fix.count)}
+      ${row('Avg fix latency', fmtMs(avgFix(r)), fmtMs(avgFix(c)))}
+      ${row('Avg accuracy (m)', avgAcc(r), avgAcc(c))}
+      ${row('Reused last-known', r.reused.count, c.reused.count)}
+      ${row('Offline cycles', r.offline, c.offline)}
+      ${row('Daemon publishes', r.daemon, c.daemon)}
+      ${row('Log errors', r.errors, c.errors)}
+      ${row('Events', r.eventCount, c.eventCount)}
+      ${row('Retention (days)', r.settings.retentionDays, c.settings.retentionDays)}
+      ${row('Intervals vehicle/walk/stop', `${r.settings.intervalVehicle}/${r.settings.intervalWalking}/${r.settings.intervalStopped}`, `${c.settings.intervalVehicle}/${c.settings.intervalWalking}/${c.settings.intervalStopped}`)}
+    </table>`;
 }
 
 /* ---------- misc ---------- */
@@ -607,6 +716,8 @@ $('unlockBtn').onclick = unlock;
 $('refreshBtn').onclick = refreshScan;
 $('geojsonFile').onchange = (e) => e.target.files[0] && importGeojson(e.target.files[0]);
 $('backupFile').onchange = (e) => e.target.files[0] && importBackup(e.target.files[0]);
+setupTabs();
+setupViewTabs();
 $('backupSelect').onchange = () => { renderAnalysis($('backupSelect').value); renderCompare(); };
 $('refSelect').onchange = () => renderCompare();
 $('followBtn').onclick = () => { followPosition = true; updateFollowBtn(); if (sealedSets) drawTraceSets(sealedSets); };
