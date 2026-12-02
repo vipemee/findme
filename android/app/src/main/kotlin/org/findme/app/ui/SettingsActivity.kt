@@ -3,6 +3,7 @@ package org.findme.app.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.view.MenuItem
 import android.widget.ArrayAdapter
@@ -15,6 +16,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.findme.app.R
+import org.json.JSONArray
+import org.json.JSONObject
 import org.findme.app.auth.MurenaClient
 import org.findme.app.auth.SecureStore
 import org.findme.app.databinding.ActivitySettingsBinding
@@ -117,6 +120,120 @@ class SettingsActivity : AppCompatActivity() {
 
         // --- Danger zone: delete the whole trace (local cache + Murena backup) ---
         binding.btnDeleteTrace.setOnClickListener { confirmDeleteTrace() }
+
+        // --- Diagnostic backup export (share sheet: LocalSend, mail, …) ---
+        binding.btnExportBackup.setOnClickListener { exportBackupWithConsent() }
+    }
+
+    /**
+     * Builds the diagnostic report (device, sensors, performance, app settings, event log,
+     * diagnostic log — NO positions), shows it to the user for consent, then shares the
+     * file via the system share sheet (ACTION_SEND + FileProvider).
+     */
+    private fun exportBackupWithConsent() {
+        val report = buildDiagnosticReport()
+        val tv = android.widget.TextView(this).apply {
+            text = report
+            textSize = 10f
+            setTypeface(android.graphics.Typeface.MONOSPACE)
+            setPadding(24, 12, 24, 12)
+        }
+        val scroll = android.widget.ScrollView(this).apply { addView(tv) }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.export_backup_title)
+            .setMessage(R.string.export_backup_consent)
+            .setView(scroll)
+            .setPositiveButton(R.string.export_backup_share) { _, _ -> shareBackup(report) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun buildDiagnosticReport(): String {
+        val pm = packageManager
+        val pi = try { pm.getPackageInfo(packageName, 0) } catch (e: Exception) { null }
+        val versionName = pi?.versionName ?: "?"
+        val versionCode = pi?.longVersionCode ?: 0L
+
+        // Device + performance
+        val am = getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val mem = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        val device = JSONObject().apply {
+            put("manufacturer", android.os.Build.MANUFACTURER)
+            put("model", android.os.Build.MODEL)
+            put("device", android.os.Build.DEVICE)
+            put("android", android.os.Build.VERSION.RELEASE)
+            put("sdkInt", android.os.Build.VERSION.SDK_INT)
+            put("abi", android.os.Build.SUPPORTED_ABIS.joinToString(","))
+            put("cores", Runtime.getRuntime().availableProcessors())
+            put("totalRamMb", mem.totalMem / (1024 * 1024))
+        }
+
+        // Sensors (count + names, capped) + location providers
+        val sm = getSystemService(android.content.Context.SENSOR_SERVICE) as android.hardware.SensorManager
+        val sensors = sm.getSensorList(android.hardware.Sensor.TYPE_ALL)
+        val sensorInfo = JSONObject().apply {
+            put("count", sensors.size)
+            put("names", JSONArray(sensors.take(60).map { it.name }))
+        }
+        val lm = getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
+        val providers = JSONArray(lm.getProviders(true).map { p ->
+            JSONObject().apply {
+                put("name", p)
+                put("enabled", lm.isProviderEnabled(p))
+            }
+        })
+
+        // App settings + state
+        val ranges = SecureStore.loadIntervalPresets(this)
+        val presetLabels = resources.getStringArray(R.array.interval_preset_labels)
+        val settings = JSONObject().apply {
+            put("retentionDays", SecureStore.loadUserRetentionDays(this@SettingsActivity))
+            put("intervalVehicle", presetLabels[ranges.vehicleIdx.coerceIn(presetLabels.indices)])
+            put("intervalWalking", presetLabels[ranges.walkingIdx.coerceIn(presetLabels.indices)])
+            put("intervalStopped", presetLabels[ranges.stoppedIdx.coerceIn(presetLabels.indices)])
+            put("recordingActive", SecureStore.loadSharingActive(this@SettingsActivity))
+            put("hasMurenaAccount", SecureStore.loadAccount(this@SettingsActivity) != null)
+            put("hasGroup", SecureStore.loadGroupSession(this@SettingsActivity) != null)
+        }
+
+        // Diagnostic log (capped)
+        val logText = try {
+            val f = java.io.File(filesDir, "findme.log")
+            if (f.exists()) f.readText().takeLast(200_000) else ""
+        } catch (e: Exception) {
+            ""
+        }
+
+        return JSONObject().apply {
+            put("app", JSONObject().put("name", "FindMe").put("version", versionName).put("versionCode", versionCode))
+            put("exportedAt", GroupRepository.isoNow())
+            put("device", device)
+            put("sensors", sensorInfo)
+            put("locationProviders", providers)
+            put("settings", settings)
+            put("events", SecureStore.loadEvents(this@SettingsActivity)) // recording on/off, manual refreshes, with timestamps
+            put("diagnosticLog", logText)
+        }.toString(2)
+    }
+
+    /** Writes the report to the cache and opens the system share sheet (LocalSend, mail, …). */
+    private fun shareBackup(report: String) {
+        try {
+            val dir = java.io.File(cacheDir, "exports").apply { mkdirs() }
+            val f = java.io.File(dir, "findme-backup-${System.currentTimeMillis()}.json")
+            f.writeText(report)
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "org.findme.app.fileprovider", f)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "application/json"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send, getString(R.string.export_backup)))
+            binding.tvStatus.text = getString(R.string.export_backup_done, f.name)
+        } catch (e: Exception) {
+            LogFile.log(TAG, "shareBackup error: ${e.message}")
+            Toast.makeText(this, "Export failed: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     /** Confirmation dialog, then deletion of the local trace and of FindMe/solo/ on Murena. */

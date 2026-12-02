@@ -312,6 +312,24 @@ class MapActivity : AppCompatActivity() {
                 startActivity(Intent(this, SettingsActivity::class.java))
                 true
             }
+            R.id.action_about -> {
+                val versionName = try {
+                    packageManager.getPackageInfo(packageName, 0).versionName
+                } catch (e: Exception) {
+                    "?"
+                }
+                val versionCode = try {
+                    packageManager.getPackageInfo(packageName, 0).longVersionCode
+                } catch (e: Exception) {
+                    0L
+                }
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle(R.string.menu_about)
+                    .setMessage(getString(R.string.about_message, versionName, versionCode))
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+                true
+            }
             else -> super.onOptionsItemSelected(item)
         }
     }
@@ -329,6 +347,7 @@ class MapActivity : AppCompatActivity() {
                     reqBackgroundLocation.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
                 }
                 SecureStore.saveSharingActive(this, true)
+                SecureStore.logEvent(this, "recording_on")
                 LocationForegroundService.start(this)
                 SyncScheduler.enqueue(this) // intervalle 5 min tant que le partage est actif
                 updateShareUi()
@@ -344,6 +363,7 @@ class MapActivity : AppCompatActivity() {
     private fun toggleSharing() {
         if (SecureStore.loadSharingActive(this)) {
             SecureStore.saveSharingActive(this, false)
+            SecureStore.logEvent(this, "recording_off")
             LocationForegroundService.stop(this)
             SyncScheduler.enqueue(this) // repasse en intervalle 15 min (hors partage)
             updateShareUi()
@@ -486,6 +506,7 @@ class MapActivity : AppCompatActivity() {
      * positions and redraws.
      */
     private fun refreshPositions() {
+        SecureStore.logEvent(this, "manual_refresh")
         // Show the last known position right away: the map zooms immediately
         // without waiting for the fresh GPS fix + the network sync below.
         drawLastKnownOwnPosition()

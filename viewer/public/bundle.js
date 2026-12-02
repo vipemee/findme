@@ -171,6 +171,9 @@
     return null;
   }
   var rawLayerRef = null;
+  var stepPts = [];
+  var stepIdx = -1;
+  var stepMarker = null;
   function clearTrace() {
     stopReplay();
     if (traceLayer) {
@@ -180,6 +183,10 @@
     if (rawLayerRef) {
       map.removeLayer(rawLayerRef);
       rawLayerRef = null;
+    }
+    if (stepMarker) {
+      map.removeLayer(stepMarker);
+      stepMarker = null;
     }
     if (window._traceLayerControl) {
       map.removeControl(window._traceLayerControl);
@@ -284,18 +291,65 @@
     const utc = d.toISOString().slice(0, 19).replace("T", " ") + " UTC";
     return d.toLocaleString(void 0, { hour12: false }) + "  (" + utc + ")";
   }
+  function escHtml(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  function toPtsLocal(features) {
+    return (features || []).filter((f) => f.geometry && f.geometry.type === "Point" && Array.isArray(f.geometry.coordinates)).map((f) => ({ f, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], ts: f.properties?.timestamp || "", t: Date.parse(f.properties?.timestamp || "") || 0 })).sort((a, b) => a.ts.localeCompare(b.ts));
+  }
+  function renderGeojsonBrowsable(filtered, raw) {
+    const el = $("geojsonRaw");
+    const sec = $("geojsonSection");
+    if (!el || !sec)
+      return;
+    sec.hidden = false;
+    const blocks = (filtered || []).map((f, i) => `<span class="gj-point" data-idx="${i}">${escHtml(JSON.stringify(f, null, 2))}</span>`);
+    el.innerHTML = `<span class="gj-label">// filtered trace \u2014 ${(filtered || []).length} pt(s), step with \u2190 \u2192</span>
+{
+  "type": "FeatureCollection",
+  "features": [
+${blocks.join(",\n")}
+  ]
+}
+
+<span class="gj-label">// raw measurements \u2014 ${(raw || []).length} pt(s)</span>
+` + escHtml(JSON.stringify(raw || [], null, 2));
+  }
+  function stepTo(i) {
+    if (!stepPts.length || !map)
+      return;
+    stepIdx = Math.max(0, Math.min(stepPts.length - 1, i));
+    const p = stepPts[stepIdx];
+    if (stepMarker) {
+      map.removeLayer(stepMarker);
+      stepMarker = null;
+    }
+    stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: "#f59e0b", weight: 3, fillColor: "#f59e0b", fillOpacity: 0.9 }).addTo(map).bindTooltip(`${stepIdx + 1}/${stepPts.length} \u2014 ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : ""), { direction: "top" });
+    document.querySelectorAll(".gj-point.active").forEach((e) => e.classList.remove("active"));
+    const el = document.querySelector(`.gj-point[data-idx="${stepIdx}"]`);
+    if (el) {
+      el.classList.add("active");
+      el.scrollIntoView({ block: "center" });
+    }
+    setStatus(`Point ${stepIdx + 1}/${stepPts.length} \u2014 ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? `, accuracy \xB1${Math.round(p.f.properties.accuracy_m)} m` : ""), "ok");
+    map.setView([p.lat, p.lon], Math.max(map.getZoom(), 15));
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA"))
+      return;
+    if (e.key === "ArrowRight") {
+      stepTo(stepIdx + 1);
+      e.preventDefault();
+    } else if (e.key === "ArrowLeft") {
+      stepTo(stepIdx - 1);
+      e.preventDefault();
+    }
+  });
   function drawFeatures(features) {
     clearTrace();
-    const sec = $("geojsonSection");
-    if (sec) {
-      sec.hidden = false;
-      $("geojsonRaw").textContent = JSON.stringify(
-        features.length === 1 ? features[0] : { type: "FeatureCollection", features },
-        null,
-        2
-      );
-    }
-    const pts = features.filter((f) => f.geometry && f.geometry.type === "Point" && Array.isArray(f.geometry.coordinates)).map((f) => ({ f, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], ts: f.properties?.timestamp || "", t: Date.parse(f.properties?.timestamp || "") || 0 })).sort((a, b) => a.ts.localeCompare(b.ts));
+    stepPts = toPtsLocal(features);
+    renderGeojsonBrowsable(features, []);
+    const pts = stepPts;
     if (!pts.length)
       return;
     startReplay(pts);
@@ -321,18 +375,10 @@
   }
   function drawTraceSets(sets) {
     clearTrace();
-    const sec = $("geojsonSection");
-    if (sec) {
-      sec.hidden = false;
-      $("geojsonRaw").textContent = JSON.stringify(
-        { filtered: sets.filtered, raw: sets.raw },
-        null,
-        2
-      );
-    }
-    const toPts = (features) => features.filter((f) => f.geometry && f.geometry.type === "Point" && Array.isArray(f.geometry.coordinates)).map((f) => ({ f, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], ts: f.properties?.timestamp || "", t: Date.parse(f.properties?.timestamp || "") || 0 })).sort((a, b) => a.ts.localeCompare(b.ts));
-    const filteredPts = toPts(sets.filtered);
-    const rawPts = toPts(sets.raw);
+    stepPts = toPtsLocal(sets.filtered);
+    renderGeojsonBrowsable(sets.filtered, sets.raw);
+    const filteredPts = stepPts;
+    const rawPts = toPtsLocal(sets.raw);
     const rawLayer = L.layerGroup();
     for (const p of rawPts) {
       L.circleMarker([p.lat, p.lon], { radius: 3, color: "#d97706", fillOpacity: 0.7 }).bindTooltip(`raw ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : ""), { direction: "top", offset: [0, -6] }).addTo(rawLayer);
@@ -366,6 +412,8 @@
     rawLayer.addTo(map);
     traceLayer = filteredLayer;
     rawLayerRef = rawLayer;
+    if (filteredPts.length)
+      stepTo(filteredPts.length - 1);
   }
   async function unlock() {
     const pass = $("passphrase").value;

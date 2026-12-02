@@ -132,11 +132,15 @@ function findNode(node, p) {
 /* ---------- map ---------- */
 
 let rawLayerRef = null; // raw-measurements layer of the dual view
+let stepPts = [];        // points currently browsable with ← → (the filtered trace)
+let stepIdx = -1;
+let stepMarker = null;   // map marker of the point selected with ← →
 
 function clearTrace() {
   stopReplay();
   if (traceLayer) { map.removeLayer(traceLayer); traceLayer = null; }
   if (rawLayerRef) { map.removeLayer(rawLayerRef); rawLayerRef = null; }
+  if (stepMarker) { map.removeLayer(stepMarker); stepMarker = null; }
   if (window._traceLayerControl) { map.removeControl(window._traceLayerControl); window._traceLayerControl = null; }
 }
 
@@ -227,19 +231,64 @@ function fmtTs(ts) {
   return d.toLocaleString(undefined, { hour12: false }) + '  (' + utc + ')';
 }
 
-function drawFeatures(features) {
-  clearTrace();
-  // Raw GeoJSON text view (pretty-printed)
-  const sec = $('geojsonSection');
-  if (sec) {
-    sec.hidden = false;
-    $('geojsonRaw').textContent = JSON.stringify(
-      features.length === 1 ? features[0] : { type: 'FeatureCollection', features }, null, 2);
-  }
-  const pts = features
+/* ---------- keyboard step-through (← →) over the filtered trace ---------- */
+
+function escHtml(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function toPtsLocal(features) {
+  return (features || [])
     .filter((f) => f.geometry && f.geometry.type === 'Point' && Array.isArray(f.geometry.coordinates))
     .map((f) => ({ f, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], ts: f.properties?.timestamp || '', t: Date.parse(f.properties?.timestamp || '') || 0 }))
     .sort((a, b) => a.ts.localeCompare(b.ts));
+}
+
+/** Renders the GeoJSON text view: filtered trace as per-point blocks (highlightable), raw below. */
+function renderGeojsonBrowsable(filtered, raw) {
+  const el = $('geojsonRaw');
+  const sec = $('geojsonSection');
+  if (!el || !sec) return;
+  sec.hidden = false;
+  const blocks = (filtered || []).map((f, i) =>
+    `<span class="gj-point" data-idx="${i}">${escHtml(JSON.stringify(f, null, 2))}</span>`);
+  el.innerHTML =
+    `<span class="gj-label">// filtered trace — ${(filtered || []).length} pt(s), step with ← →</span>\n` +
+    `{\n  "type": "FeatureCollection",\n  "features": [\n${blocks.join(',\n')}\n  ]\n}\n\n` +
+    `<span class="gj-label">// raw measurements — ${(raw || []).length} pt(s)</span>\n` +
+    escHtml(JSON.stringify(raw || [], null, 2));
+}
+
+/** Moves the ← → cursor to point i: map marker + highlight + scroll in the GeoJSON view. */
+function stepTo(i) {
+  if (!stepPts.length || !map) return;
+  stepIdx = Math.max(0, Math.min(stepPts.length - 1, i));
+  const p = stepPts[stepIdx];
+  if (stepMarker) { map.removeLayer(stepMarker); stepMarker = null; }
+  stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: '#f59e0b', weight: 3, fillColor: '#f59e0b', fillOpacity: 0.9 })
+    .addTo(map)
+    .bindTooltip(`${stepIdx + 1}/${stepPts.length} — ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : ''), { direction: 'top' });
+  document.querySelectorAll('.gj-point.active').forEach((e) => e.classList.remove('active'));
+  const el = document.querySelector(`.gj-point[data-idx="${stepIdx}"]`);
+  if (el) {
+    el.classList.add('active');
+    el.scrollIntoView({ block: 'center' });
+  }
+  setStatus(`Point ${stepIdx + 1}/${stepPts.length} — ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? `, accuracy ±${Math.round(p.f.properties.accuracy_m)} m` : ''), 'ok');
+  map.setView([p.lat, p.lon], Math.max(map.getZoom(), 15));
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+  if (e.key === 'ArrowRight') { stepTo(stepIdx + 1); e.preventDefault(); }
+  else if (e.key === 'ArrowLeft') { stepTo(stepIdx - 1); e.preventDefault(); }
+});
+
+function drawFeatures(features) {
+  clearTrace();
+  stepPts = toPtsLocal(features);
+  renderGeojsonBrowsable(features, []);
+  const pts = stepPts;
   if (!pts.length) return;
   startReplay(pts);
 
@@ -275,18 +324,10 @@ function drawFeatures(features) {
  */
 function drawTraceSets(sets) {
   clearTrace();
-  const sec = $('geojsonSection');
-  if (sec) {
-    sec.hidden = false;
-    $('geojsonRaw').textContent = JSON.stringify(
-      { filtered: sets.filtered, raw: sets.raw }, null, 2);
-  }
-  const toPts = (features) => features
-    .filter((f) => f.geometry && f.geometry.type === 'Point' && Array.isArray(f.geometry.coordinates))
-    .map((f) => ({ f, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], ts: f.properties?.timestamp || '', t: Date.parse(f.properties?.timestamp || '') || 0 }))
-    .sort((a, b) => a.ts.localeCompare(b.ts));
-  const filteredPts = toPts(sets.filtered);
-  const rawPts = toPts(sets.raw);
+  stepPts = toPtsLocal(sets.filtered);
+  renderGeojsonBrowsable(sets.filtered, sets.raw);
+  const filteredPts = stepPts;
+  const rawPts = toPtsLocal(sets.raw);
 
   // Raw layer (drawn under the filtered one).
   const rawLayer = L.layerGroup();
@@ -328,6 +369,7 @@ function drawTraceSets(sets) {
   rawLayer.addTo(map);
   traceLayer = filteredLayer;
   rawLayerRef = rawLayer;
+  if (filteredPts.length) stepTo(filteredPts.length - 1); // ← → cursor starts on the latest point
 }
 
 /* ---------- unlock ---------- */
@@ -372,6 +414,47 @@ async function importGeojson(file) {
   setStatus(`${features.length} point(s) imported from ${file.name}`, 'ok');
 }
 
+/**
+ * Imports a diagnostic backup exported by the Android app (findme-backup-*.json,
+ * share sheet): renders device, settings, location providers, events and log tail.
+ */
+async function importBackup(file) {
+  const text = await file.text();
+  let j;
+  try { j = JSON.parse(text); } catch (e) {
+    setStatus('Backup import failed: not valid JSON (' + e.message + ')', 'err');
+    return;
+  }
+  if (!j || j.app?.name !== 'FindMe' || !j.exportedAt) {
+    setStatus('Backup import failed: not a FindMe backup (missing app.name/exportedAt)', 'err');
+    return;
+  }
+  const d = j.device || {};
+  const s = j.settings || {};
+  const providers = (j.locationProviders || []).map(p => `${p.name}${p.enabled ? ' (on)' : ' (off)'}`).join(', ');
+  const events = j.events || [];
+  const evLines = events.slice(-50).map(e => `  ${e.timestamp || e.ts || '?'} — ${e.type || e.event || JSON.stringify(e)}`);
+  const log = j.diagnosticLog || '';
+  const logTail = log ? log.split('\n').slice(-30).join('\n') : '(empty)';
+  const report =
+`FindMe backup — ${file.name}
+app: ${j.app.name} ${j.app.version} (code ${j.app.versionCode}) — exported ${j.exportedAt}
+device: ${d.manufacturer || '?'} ${d.model || '?'} (${d.device || '?'}, Android ${d.android || '?'} API ${d.sdkInt || '?'})
+  cores: ${d.cores ?? '?'} · RAM: ${d.totalRamMb ?? '?'} MB · abi: ${d.abi || '?'}
+sensors: ${j.sensors?.count ?? 0} (${(j.sensors?.names || []).slice(0, 8).join(', ')}${(j.sensors?.names || []).length > 8 ? ', …' : ''})
+location providers: ${providers || '(none)'}
+settings: retention=${s.retentionDays} j · vehicle=${s.intervalVehicle} · walking=${s.intervalWalking} · stopped=${s.intervalStopped}
+  recordingActive=${s.recordingActive} · hasMurenaAccount=${s.hasMurenaAccount} · hasGroup=${s.hasGroup}
+events: ${events.length} total (last 50 shown)
+${evLines.join('\n') || '  (none)'}
+diagnostic log (last 30 lines, ${log.length} chars total):
+${logTail}`;
+  const sec = $('backupSection');
+  const pre = $('backupReport');
+  if (sec && pre) { sec.hidden = false; pre.textContent = report; sec.open = true; }
+  setStatus(`Backup imported: ${file.name} (${j.app.version}, ${events.length} events)`, 'ok');
+}
+
 /* ---------- misc ---------- */
 
 function setStatus(msg, cls) {
@@ -383,6 +466,7 @@ function setStatus(msg, cls) {
 $('unlockBtn').onclick = unlock;
 $('refreshBtn').onclick = refreshScan;
 $('geojsonFile').onchange = (e) => e.target.files[0] && importGeojson(e.target.files[0]);
+$('backupFile').onchange = (e) => e.target.files[0] && importBackup(e.target.files[0]);
 $('followBtn').onclick = () => { followPosition = true; updateFollowBtn(); if (sealedSets) drawTraceSets(sealedSets); };
 
 refreshScan();

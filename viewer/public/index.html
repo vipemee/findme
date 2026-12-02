@@ -29,12 +29,23 @@
       <input type="file" id="geojsonFile" accept=".geojson,.json,application/geo+json,application/json">
     </details>
 
+    <details>
+      <summary>Import phone backup</summary>
+      <p class="hint">Load a <code>findme-backup-*.json</code> diagnostic export from the Android app (share sheet).</p>
+      <input type="file" id="backupFile" accept=".json,application/json">
+    </details>
+
+    <details id="backupSection" hidden>
+      <summary>Phone backup report</summary>
+      <pre id="backupReport" class="raw"></pre>
+    </details>
+
     <h2>Folders</h2>
     <div id="tree" class="tree">loading…</div>
     <p class="hint">Auto-refresh every 30 s. <button id="refreshBtn" class="mini">Refresh</button></p>
 
     <details id="geojsonSection" hidden>
-      <summary>Raw GeoJSON (text)</summary>
+      <summary>GeoJSON (trace parcourable avec ← →)</summary>
       <pre id="geojsonRaw" class="raw"></pre>
     </details>
   </aside>

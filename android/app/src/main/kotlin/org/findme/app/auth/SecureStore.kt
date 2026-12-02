@@ -440,6 +440,41 @@ object SecureStore {
         try { prefs(context).edit().putBoolean(KEY_FILTERED_TRACE_REBUILT, v).apply() } catch (e: Exception) {}
     }
 
+    // Event log for the diagnostic export: recording on/off, manual refreshes, etc.
+    private const val KEY_EVENT_LOG = "event_log_json"
+    private const val EVENT_LOG_MAX = 500
+
+    /** Appends a timestamped event to the diagnostic event log (capped). */
+    fun logEvent(context: Context, type: String, detail: String = "") {
+        try {
+            val p = prefs(context)
+            val arr = try {
+                JSONArray(p.getString(KEY_EVENT_LOG, null) ?: "[]")
+            } catch (e: Exception) {
+                JSONArray()
+            }
+            arr.put(JSONObject()
+                .put("ts", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+                    .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                    .format(java.util.Date()))
+                .put("type", type)
+                .put("detail", detail))
+            while (arr.length() > EVENT_LOG_MAX) arr.remove(0)
+            p.edit().putString(KEY_EVENT_LOG, arr.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to log event", e)
+        }
+    }
+
+    /** The diagnostic event log (oldest first). */
+    fun loadEvents(context: Context): JSONArray {
+        return try {
+            JSONArray(prefs(context).getString(KEY_EVENT_LOG, null) ?: "[]")
+        } catch (e: Exception) {
+            JSONArray()
+        }
+    }
+
     /** Deletes both local traces (and the cached last position) — user-initiated. */
     fun clearOwnTrace(context: Context) {
         try {
