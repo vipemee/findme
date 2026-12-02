@@ -65,8 +65,14 @@
     <string name="about_message">FindMe — end-to-end encrypted location sharing (MLS) on your Murena Workspace.\n\nVersion: %1$s (build %2$d)\nLicense: AGPLv3 — source: github.com/vipemee/findme</string>
     <string name="delete_all_trace">Delete all my trace</string>
     <string name="export_backup">Export diagnostic backup (share…)</string>
-    <string name="export_backup_title">Share diagnostic backup?</string>
-    <string name="export_backup_consent">The following report will be shared — it contains NO positions/trace, only device info, app settings, event timestamps and the diagnostic log. Scroll to review it:</string>
+    <string name="export_backup_title">Export diagnostic backup</string>
+    <string name="export_backup_consent">Choose what to include in the export. The trace (your positions) is only exported if you tick its box.</string>
+    <string name="export_cat_device">Device: Android version, phone model, RAM, CPU cores</string>
+    <string name="export_cat_sensors">Sensors &amp; location providers</string>
+    <string name="export_cat_settings">App settings: retention, refresh intervals, recording state</string>
+    <string name="export_cat_events">Events with date/time: recording on/off, manual refreshes</string>
+    <string name="export_cat_log">Diagnostic log (app activity, no positions)</string>
+    <string name="export_cat_trace">Trace: my positions (filtered + raw) — sensitive</string>
     <string name="export_backup_share">Share</string>
     <string name="export_backup_done">Backup exported: %1$s</string>
     <string name="delete_all_trace_confirm">Delete ALL your recorded positions — on this device AND in your Murena backup (FindMe/solo/)? This cannot be undone.</string>

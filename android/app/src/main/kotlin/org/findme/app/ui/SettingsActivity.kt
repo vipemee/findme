@@ -126,29 +126,45 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     /**
-     * Builds the diagnostic report (device, sensors, performance, app settings, event log,
-     * diagnostic log — NO positions), shows it to the user for consent, then shares the
-     * file via the system share sheet (ACTION_SEND + FileProvider).
+     * Consent dialog: one checkbox per data category (trace OFF by default), then the
+     * selected categories are exported and shared via the system share sheet.
      */
     private fun exportBackupWithConsent() {
-        val report = buildDiagnosticReport()
-        val tv = android.widget.TextView(this).apply {
-            text = report
-            textSize = 10f
-            setTypeface(android.graphics.Typeface.MONOSPACE)
-            setPadding(24, 12, 24, 12)
+        val categories = listOf(
+            R.string.export_cat_device to "device",
+            R.string.export_cat_sensors to "sensors",
+            R.string.export_cat_settings to "settings",
+            R.string.export_cat_events to "events",
+            R.string.export_cat_log to "log",
+            R.string.export_cat_trace to "trace",
+        )
+        val boxes = mutableListOf<android.widget.CheckBox>()
+        val layout = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(48, 16, 48, 0)
         }
-        val scroll = android.widget.ScrollView(this).apply { addView(tv) }
+        for ((labelRes, key) in categories) {
+            val cb = android.widget.CheckBox(this).apply {
+                text = getString(labelRes)
+                isChecked = key != "trace" // trace is opt-in (privacy)
+                tag = key
+            }
+            boxes.add(cb)
+            layout.addView(cb)
+        }
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.export_backup_title)
             .setMessage(R.string.export_backup_consent)
-            .setView(scroll)
-            .setPositiveButton(R.string.export_backup_share) { _, _ -> shareBackup(report) }
+            .setView(layout)
+            .setPositiveButton(R.string.export_backup_share) { _, _ ->
+                val selected = boxes.filter { it.isChecked }.map { it.tag as String }.toSet()
+                shareBackup(buildDiagnosticReport(selected))
+            }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
-    private fun buildDiagnosticReport(): String {
+    private fun buildDiagnosticReport(selected: Set<String>): String {
         val pm = packageManager
         val pi = try { pm.getPackageInfo(packageName, 0) } catch (e: Exception) { null }
         val versionName = pi?.versionName ?: "?"
@@ -207,12 +223,19 @@ class SettingsActivity : AppCompatActivity() {
         return JSONObject().apply {
             put("app", JSONObject().put("name", "FindMe").put("version", versionName).put("versionCode", versionCode))
             put("exportedAt", GroupRepository.isoNow())
-            put("device", device)
-            put("sensors", sensorInfo)
-            put("locationProviders", providers)
-            put("settings", settings)
-            put("events", SecureStore.loadEvents(this@SettingsActivity)) // recording on/off, manual refreshes, with timestamps
-            put("diagnosticLog", logText)
+            if ("device" in selected) put("device", device)
+            if ("sensors" in selected) {
+                put("sensors", sensorInfo)
+                put("locationProviders", providers)
+            }
+            if ("settings" in selected) put("settings", settings)
+            if ("events" in selected) put("events", SecureStore.loadEvents(this@SettingsActivity)) // recording on/off, manual refreshes, with timestamps
+            if ("log" in selected) put("diagnosticLog", logText)
+            if ("trace" in selected) {
+                // Opt-in only: the actual positions (filtered trace + raw measurements).
+                put("traceFiltered", SecureStore.loadOwnTrace(this@SettingsActivity))
+                put("traceRaw", SecureStore.loadOwnTraceRaw(this@SettingsActivity))
+            }
         }.toString(2)
     }
 

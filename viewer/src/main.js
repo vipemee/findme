@@ -452,7 +452,147 @@ ${logTail}`;
   const sec = $('backupSection');
   const pre = $('backupReport');
   if (sec && pre) { sec.hidden = false; pre.textContent = report; sec.open = true; }
+  backups[file.name] = j;
+  refreshBackupSelectors();
+  renderAnalysis(file.name);
+  if (Object.keys(backups).length >= 2) renderCompare();
   setStatus(`Backup imported: ${file.name} (${j.app.version}, ${events.length} events)`, 'ok');
+}
+
+/* ---------- backup analysis & comparison ---------- */
+
+const backups = {}; // file name -> parsed backup JSON
+
+/** Derives metrics from a backup that explain FindMe's observed behavior. */
+function analyzeBackup(j) {
+  const log = j.diagnosticLog || '';
+  const lines = log.split('\n');
+  const fix = { count: 0, sumMs: 0, maxMs: 0, sumAcc: 0, accCount: 0, byProvider: {} };
+  const reused = { count: 0, sumAge: 0, maxAge: 0 };
+  let offline = 0, daemon = 0, errors = 0;
+  for (const ln of lines) {
+    let m = ln.match(/fresh (?:fused )?fix in (\d+) ms, provider=(\w+), accuracy=(-?[\d.]+) m/);
+    if (m) {
+      const ms = +m[1], prov = m[2], acc = +m[3];
+      fix.count++; fix.sumMs += ms; fix.maxMs = Math.max(fix.maxMs, ms);
+      if (acc >= 0) { fix.sumAcc += acc; fix.accCount++; }
+      fix.byProvider[prov] = (fix.byProvider[prov] || 0) + 1;
+      continue;
+    }
+    m = ln.match(/reused (?:fused )?last known \(age (\d+) s\)|fallback to last known \(age (\d+) s\)/);
+    if (m) {
+      const age = +(m[1] || m[2]);
+      reused.count++; reused.sumAge += age; reused.maxAge = Math.max(reused.maxAge, age);
+      continue;
+    }
+    if (/cycle error \(position queued\)/.test(ln)) offline++;
+    if (/daemon: position published/.test(ln)) daemon++;
+    if (/error|erreur/i.test(ln)) errors++;
+  }
+  const events = j.events || [];
+  const evByType = {};
+  for (const e of events) {
+    const t = e.type || e.event || 'unknown';
+    evByType[t] = (evByType[t] || 0) + 1;
+  }
+  const sensorNames = (j.sensors?.names || []).map(s => String(s).toLowerCase());
+  const hasAccel = sensorNames.some(s => s.includes('accelerometer'));
+  const providers = (j.locationProviders || []);
+  const gpsOn = providers.some(p => /gps/.test(p.name) && p.enabled);
+  const netOn = providers.some(p => /network/.test(p.name) && p.enabled);
+  return {
+    app: j.app, exportedAt: j.exportedAt, device: j.device || {}, settings: j.settings || {},
+    fix, reused, offline, daemon, errors, evByType, eventCount: events.length,
+    sensorCount: j.sensors?.count ?? 0, hasAccel, gpsOn, netOn,
+  };
+}
+
+function fmtMs(x) { return x >= 1000 ? (x / 1000).toFixed(1) + ' s' : Math.round(x) + ' ms'; }
+
+/** Human-readable analysis: what the backup implies for FindMe results. */
+function renderAnalysis(name) {
+  const j = backups[name];
+  if (!j) return;
+  const a = analyzeBackup(j);
+  const sec = $('analysisSection'), pre = $('analysisReport');
+  if (!sec || !pre) return;
+  sec.hidden = false; sec.open = true;
+  const avgFix = a.fix.count ? a.fix.sumMs / a.fix.count : 0;
+  const avgAcc = a.fix.accCount ? a.fix.sumAcc / a.fix.accCount : 0;
+  const avgReuse = a.reused.count ? a.reused.sumAge / a.reused.count : 0;
+  const reusePct = (a.fix.count + a.reused.count) ? Math.round(100 * a.reused.count / (a.fix.count + a.reused.count)) : 0;
+  const implications = [];
+  if (avgFix > 5000) implications.push(`slow fixes (avg ${fmtMs(avgFix)}): the map updates late after each refresh`);
+  if (reusePct > 30) implications.push(`${reusePct}% of positions are reused last-known (avg age ${Math.round(avgReuse)} s): markers can lag behind the real position`);
+  if (avgAcc > 100) implications.push(`low accuracy (avg ±${Math.round(avgAcc)} m): wide uncertainty circles, noisy trace`);
+  if (!a.gpsOn && a.netOn) implications.push('GPS off: network-only fixes → few km accuracy at cold start');
+  if (!a.hasAccel) implications.push('no accelerometer: movement detection falls back to GPS speed only → coarser adaptive intervals');
+  if (a.offline > 0) implications.push(`${a.offline} offline cycle(s): positions were queued locally and sent later (gaps if the queue was lost)`);
+  if (a.daemon > 0) implications.push(`${a.daemon} daemon publish(es): recording worked with the app closed`);
+  if (a.errors > 0) implications.push(`${a.errors} error line(s) in the log`);
+  if (a.settings.recordingActive === false) implications.push('recording was OFF at export time');
+  const provStr = Object.entries(a.fix.byProvider).map(([p, c]) => `${p}:${c}`).join(' ') || '(none)';
+  pre.textContent =
+`Analysis — ${name} (${a.app?.version || '?'} @ ${a.exportedAt})
+device: ${a.device.model || '?'} (Android ${a.device.android || '?'}, ${a.device.totalRamMb ?? '?'} MB RAM, ${a.device.cores ?? '?'} cores, ${a.sensorCount} sensors, accelerometer=${a.hasAccel ? 'yes' : 'NO'})
+providers: GPS=${a.gpsOn ? 'on' : 'OFF'} · network=${a.netOn ? 'on' : 'OFF'}
+fixes: ${a.fix.count} fresh (avg ${fmtMs(avgFix)}, max ${fmtMs(a.fix.maxMs)}, avg ±${Math.round(avgAcc)} m) [${provStr}] · ${a.reused.count} reused (avg age ${Math.round(avgReuse)} s, max ${a.reused.maxAge} s)
+offline cycles: ${a.offline} · daemon publishes: ${a.daemon} · log errors: ${a.errors}
+events: ${a.eventCount} (${Object.entries(a.evByType).map(([t, c]) => `${t}:${c}`).join(' ') || 'none'})
+settings: retention=${a.settings.retentionDays} j · intervals vehicle=${a.settings.intervalVehicle} / walking=${a.settings.intervalWalking} / stopped=${a.settings.intervalStopped} · recordingActive=${a.settings.recordingActive}
+
+→ Implications for FindMe results:
+${implications.length ? implications.map(s => '  • ' + s).join('\n') : '  • nothing abnormal detected'}`;
+}
+
+function refreshBackupSelectors() {
+  const names = Object.keys(backups);
+  for (const id of ['backupSelect', 'refSelect']) {
+    const sel = $(id);
+    if (!sel) continue;
+    sel.innerHTML = names.map(n => `<option>${escHtml(n)}</option>`).join('');
+  }
+  const cmp = $('compareSection');
+  if (cmp) cmp.hidden = names.length < 2;
+  if (names.length >= 2 && $('refSelect')) $('refSelect').value = names[0]; // first import = reference (dev phone)
+  if (names.length && $('backupSelect')) $('backupSelect').value = names[names.length - 1];
+}
+
+/** Side-by-side comparison of a backup vs the reference phone (dev phone). */
+function renderCompare() {
+  const refName = $('refSelect')?.value;
+  const cmpName = $('backupSelect')?.value;
+  const pre = $('compareReport');
+  if (!pre || !refName || !cmpName || !backups[refName] || !backups[cmpName]) return;
+  const r = analyzeBackup(backups[refName]);
+  const c = analyzeBackup(backups[cmpName]);
+  const row = (label, rv, cv) => {
+    const diff = rv !== cv ? '  ← differs' : '';
+    return `${label.padEnd(28)} ${String(rv).padEnd(24)} ${String(cv)}${diff}`;
+  };
+  const avgFix = a => a.fix.count ? Math.round(a.fix.sumMs / a.fix.count) : 0;
+  const avgAcc = a => a.fix.accCount ? Math.round(a.fix.sumAcc / a.fix.accCount) : 0;
+  pre.textContent =
+`Comparison — reference vs compared
+${'metric'.padEnd(28)} ${'REFERENCE'.padEnd(24)} COMPARED
+${row('backup file', refName, cmpName)}
+${row('app version', r.app?.version, c.app?.version)}
+${row('device', `${r.device.manufacturer} ${r.device.model}`, `${c.device.manufacturer} ${c.device.model}`)}
+${row('Android / API', `${r.device.android}/${r.device.sdkInt}`, `${c.device.android}/${c.device.sdkInt}`)}
+${row('RAM (MB)', r.device.totalRamMb, c.device.totalRamMb)}
+${row('sensors', r.sensorCount, c.sensorCount)}
+${row('accelerometer', r.hasAccel, c.hasAccel)}
+${row('GPS on', r.gpsOn, c.gpsOn)}
+${row('fresh fixes', r.fix.count, c.fix.count)}
+${row('avg fix latency', fmtMs(avgFix(r)), fmtMs(avgFix(c)))}
+${row('avg accuracy (m)', avgAcc(r), avgAcc(c))}
+${row('reused last-known', r.reused.count, c.reused.count)}
+${row('offline cycles', r.offline, c.offline)}
+${row('daemon publishes', r.daemon, c.daemon)}
+${row('log errors', r.errors, c.errors)}
+${row('events', r.eventCount, c.eventCount)}
+${row('retention (d)', r.settings.retentionDays, c.settings.retentionDays)}
+${row('intervals v/w/s', `${r.settings.intervalVehicle}/${r.settings.intervalWalking}/${r.settings.intervalStopped}`, `${c.settings.intervalVehicle}/${c.settings.intervalWalking}/${c.settings.intervalStopped}`)}`;
 }
 
 /* ---------- misc ---------- */
@@ -467,6 +607,8 @@ $('unlockBtn').onclick = unlock;
 $('refreshBtn').onclick = refreshScan;
 $('geojsonFile').onchange = (e) => e.target.files[0] && importGeojson(e.target.files[0]);
 $('backupFile').onchange = (e) => e.target.files[0] && importBackup(e.target.files[0]);
+$('backupSelect').onchange = () => { renderAnalysis($('backupSelect').value); renderCompare(); };
+$('refSelect').onchange = () => renderCompare();
 $('followBtn').onclick = () => { followPosition = true; updateFollowBtn(); if (sealedSets) drawTraceSets(sealedSets); };
 
 refreshScan();
