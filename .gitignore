@@ -21,3 +21,6 @@ coverage/
 
 # Build manuel hors-ligne (APK debug) : dist Gradle locale + logs
 android/.apkbuild/
+
+# Local agent instructions - never publish
+AGENTS.md
