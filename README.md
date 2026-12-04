@@ -43,6 +43,9 @@ FindMe/
 └── docker/    Dedicated server deployment (Docker Compose: PostgreSQL + ntfy + server) — V2
 ```
 
+The local **viewer** (webapp on 127.0.0.1 + Electron desktop app with release builds) lives in the
+separate repository [`vipemee/findme-viewer`](https://github.com/vipemee/findme-viewer).
+
 **MVP: no server to host.** Storage/relay is handled by Murena Workspace (Nextcloud)
 via WebDAV and editable public links; all content is end-to-end encrypted (MLS), Murena only
 sees encrypted blobs. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
@@ -111,6 +114,7 @@ offers them to you with one tap.
   deployment: `cd docker && cp .env.example .env && docker compose up -d --build` (behind a TLS
   reverse proxy in production — FindMe requires HTTPS).
 - Web (V2): `cd web && npm install && npm run dev`
+- Viewer (local webapp / Electron desktop app): separate repo [`vipemee/findme-viewer`](https://github.com/vipemee/findme-viewer) — `npm start` (web), `npm run electron` (desktop), `npm run dist` (release builds).
 
 ## License
 

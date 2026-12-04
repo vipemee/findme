@@ -7,7 +7,7 @@ import org.junit.Test
 
 /**
  * Sealed key seal/unseal round-trip — the format must stay identical to the one
- * expected by the webapp (viewer/src/decrypt.js + viewer/test/seal-format.test.js):
+ * expected by the webapp (src/decrypt.js + test/seal-format.test.js in the vipemee/findme-viewer repo):
  * "FNDMKEY1" || salt(16) || iv(12) || AES-256-GCM, PBKDF2-HMAC-SHA256 600,000 iterations.
  */
 class SealedKeyTest {

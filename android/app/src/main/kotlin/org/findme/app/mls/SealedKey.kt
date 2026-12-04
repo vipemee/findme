@@ -13,7 +13,7 @@ import javax.crypto.spec.SecretKeySpec
  * in the WebDAV folder (`FindMe/solo/keystore.sealed`). The passphrase is never transmitted
  * or stored: it is re-entered on each device (e.g. the local webapp on PC).
  *
- * Format (identical in the browser, see viewer/src/decrypt.js):
+ * Format (identical in the browser, see src/decrypt.js in the vipemee/findme-viewer repo):
  * ```
  * "FNDMKEY1" (8 bytes) || salt (16) || iv (12) || ciphertext AES-256-GCM (tag en suffixe)
  * key = PBKDF2-HMAC-SHA256(passphrase, salt, 600,000 iterations, 32 bytes)
