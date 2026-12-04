@@ -14,14 +14,31 @@ import kotlin.math.sqrt
  */
 object PositionPolicy {
 
-    /** Fixes with a declared accuracy worse than this are network-grade artefacts (8–10 km). */
-    const val MAX_ACCURACY_M = 100.0
-
-    /** Above ~144 km/h between two fixes, it is a teleport artefact, not a real move. */
-    const val MAX_SPEED_MPS = 40.0
+    /**
+     * Runtime variant: reads the thresholds from the user settings (AGENTS.md rule:
+     * never hardcoded constants) and delegates to the pure GeoJSON variant.
+     */
+    fun keepPrevious(
+        context: android.content.Context,
+        previousGeoJson: String?,
+        freshGeoJson: String,
+        moving: Boolean = true,
+    ): Boolean = keepPrevious(
+        previousGeoJson, freshGeoJson, moving,
+        maxAccuracyM = org.findme.app.auth.SecureStore.loadMaxAccuracyM(context).toDouble(),
+        maxSpeedMps = org.findme.app.auth.SecureStore.loadMaxSpeedMps(context).toDouble(),
+        stationaryMarginM = org.findme.app.auth.SecureStore.loadStationaryMarginM(context).toDouble(),
+    )
 
     /** GeoJSON variant used at runtime (org.json is available on Android). */
-    fun keepPrevious(previousGeoJson: String?, freshGeoJson: String, moving: Boolean = true): Boolean {
+    fun keepPrevious(
+        previousGeoJson: String?,
+        freshGeoJson: String,
+        moving: Boolean = true,
+        maxAccuracyM: Double,
+        maxSpeedMps: Double,
+        stationaryMarginM: Double,
+    ): Boolean {
         if (previousGeoJson.isNullOrEmpty()) return false
         return try {
             val prev = JSONObject(previousGeoJson)
@@ -34,6 +51,9 @@ object PositionPolicy {
                 newLon = coordLon(fresh), newLat = coordLat(fresh),
                 newTimeMs = timeMs(fresh),
                 moving = moving,
+                maxAccuracyM = maxAccuracyM,
+                maxSpeedMps = maxSpeedMps,
+                stationaryMarginM = stationaryMarginM,
             )
         } catch (e: Exception) {
             false
@@ -44,14 +64,19 @@ object PositionPolicy {
      * Pure variant (unit-testable, no org.json):
      * true if the previous position should stay the displayed one — previous accuracy
      * strictly better AND previous point within the new fix's accuracy circle.
+     * The AGE of the previous point is irrelevant to this decision.
+     * All thresholds are user settings passed by the caller (AGENTS.md rule).
      */
     fun keepPrevious(
         prevAccM: Double?, prevLon: Double, prevLat: Double, prevTimeMs: Long,
         newAccM: Double?, newLon: Double, newLat: Double, newTimeMs: Long,
         moving: Boolean = true,
+        maxAccuracyM: Double,
+        maxSpeedMps: Double,
+        stationaryMarginM: Double,
     ): Boolean {
-        if (newAccM != null && newAccM > MAX_ACCURACY_M) {
-            org.findme.app.util.LogFile.log("PositionPolicy", "reject: newAcc=$newAccM > $MAX_ACCURACY_M m")
+        if (newAccM != null && newAccM > maxAccuracyM) {
+            org.findme.app.util.LogFile.log("PositionPolicy", "reject: newAcc=$newAccM > $maxAccuracyM m")
             return true
         }
         if (prevAccM == null || newAccM == null) return false
@@ -59,7 +84,7 @@ object PositionPolicy {
         // Stationary phone (accelerometer): a jump beyond both accuracy circles is an artefact
         // of the fused provider with a capped/wrong accuracy — navigation apps filter these via
         // sensor fusion; we use the movement detector as the fusion signal.
-        if (!moving && d > prevAccM + newAccM + 10) {
+        if (!moving && d > prevAccM + newAccM + stationaryMarginM) {
             org.findme.app.util.LogFile.log("PositionPolicy", "reject stationary jump: dist=${"%.0f".format(d)}m acc=${prevAccM}+${newAccM}")
             return true
         }
@@ -67,7 +92,7 @@ object PositionPolicy {
         if (newTimeMs > prevTimeMs) {
             val dt = (newTimeMs - prevTimeMs) / 1000.0
             val speed = d / dt
-            if (speed > MAX_SPEED_MPS && d > prevAccM + newAccM) {
+            if (speed > maxSpeedMps && d > prevAccM + newAccM) {
                 org.findme.app.util.LogFile.log("PositionPolicy", "reject teleport: dist=${"%.0f".format(d)}m speed=${"%.0f".format(speed)}m/s")
                 return true
             }

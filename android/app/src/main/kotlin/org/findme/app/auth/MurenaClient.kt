@@ -28,15 +28,21 @@ import java.util.concurrent.TimeUnit
 object MurenaClient {
 
     private const val TAG = "MurenaClient"
-    private const val TIMEOUT_MS = 15000L
     private const val USER_AGENT = "FindMe/0.1 (Android; LoginFlowV2)"
     private val JSON = "application/json; charset=utf-8".toMediaType()
 
+    /** App context set at startup (FindMeApp) so the HTTP timeout can be a user setting. */
+    var appContext: android.content.Context? = null
+
+    private fun timeoutMs(): Long =
+        appContext?.let { SecureStore.loadMurenaHttpTimeoutMs(it) } ?: 15_000L
+
     private val HTTP: OkHttpClient by lazy {
+        val t = timeoutMs()
         OkHttpClient.Builder()
-            .connectTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            .writeTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .connectTimeout(t, TimeUnit.MILLISECONDS)
+            .readTimeout(t, TimeUnit.MILLISECONDS)
+            .writeTimeout(t, TimeUnit.MILLISECONDS)
             .build()
     }
 

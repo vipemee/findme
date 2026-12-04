@@ -118,6 +118,9 @@ class SettingsActivity : AppCompatActivity() {
         setupFreqSpinner(binding.spinnerFreqWalking, ranges.walkingIdx) { savePresets(ranges.vehicleIdx, it, ranges.stoppedIdx) }
         setupFreqSpinner(binding.spinnerFreqStopped, ranges.stoppedIdx) { savePresets(ranges.vehicleIdx, ranges.walkingIdx, it) }
 
+        // --- Location & map reference values (AGENTS.md rule: settings, never constants) ---
+        setupLocationSettings()
+
         // --- Danger zone: delete the whole trace (local cache + Murena backup) ---
         binding.btnDeleteTrace.setOnClickListener { confirmDeleteTrace() }
 
@@ -207,6 +210,24 @@ class SettingsActivity : AppCompatActivity() {
             put("intervalVehicle", presetLabels[ranges.vehicleIdx.coerceIn(presetLabels.indices)])
             put("intervalWalking", presetLabels[ranges.walkingIdx.coerceIn(presetLabels.indices)])
             put("intervalStopped", presetLabels[ranges.stoppedIdx.coerceIn(presetLabels.indices)])
+            put("locationTimeoutS", SecureStore.loadLocationTimeoutS(this@SettingsActivity))
+            put("locationMaxWaitMs", SecureStore.loadLocationMaxWaitMs(this@SettingsActivity))
+            put("goodAccuracyM", SecureStore.loadGoodAccuracyM(this@SettingsActivity))
+            put("fusedIntervalMs", SecureStore.loadFusedIntervalMs(this@SettingsActivity))
+            put("fusedMinIntervalMs", SecureStore.loadFusedMinIntervalMs(this@SettingsActivity))
+            put("maxAccuracyM", SecureStore.loadMaxAccuracyM(this@SettingsActivity))
+            put("maxSpeedMps", SecureStore.loadMaxSpeedMps(this@SettingsActivity))
+            put("stationaryMarginM", SecureStore.loadStationaryMarginM(this@SettingsActivity))
+            put("vehicleSpeedMps", SecureStore.loadVehicleSpeedMps(this@SettingsActivity))
+            put("walkingSpeedMps", SecureStore.loadWalkingSpeedMps(this@SettingsActivity))
+            put("stillThresholdMps2", SecureStore.loadStillThresholdMps2(this@SettingsActivity))
+            put("stillAfterMs", SecureStore.loadStillAfterMs(this@SettingsActivity))
+            put("mapPollMs", SecureStore.loadMapPollMs(this@SettingsActivity))
+            put("traceMinWidthM", SecureStore.loadTraceMinWidthM(this@SettingsActivity))
+            put("murenaHttpTimeoutMs", SecureStore.loadMurenaHttpTimeoutMs(this@SettingsActivity))
+            put("davHttpTimeoutMs", SecureStore.loadDavHttpTimeoutMs(this@SettingsActivity))
+            put("loginPollIntervalMs", SecureStore.loadLoginPollIntervalMs(this@SettingsActivity))
+            put("loginPollMaxAttempts", SecureStore.loadLoginPollMaxAttempts(this@SettingsActivity))
             put("recordingActive", SecureStore.loadSharingActive(this@SettingsActivity))
             put("hasMurenaAccount", SecureStore.loadAccount(this@SettingsActivity) != null)
             put("hasGroup", SecureStore.loadGroupSession(this@SettingsActivity) != null)
@@ -308,6 +329,88 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun savePresets(vehicleIdx: Int, walkingIdx: Int, stoppedIdx: Int) {
         SecureStore.saveIntervalPresets(this, vehicleIdx, walkingIdx, stoppedIdx)
+    }
+
+    /**
+     * Builds the numeric rows of the "Location & map" section: each row is a label + an
+     * editable field pre-filled with the current setting, saved as soon as it parses to a
+     * positive number.
+     */
+    private fun setupLocationSettings() {
+        val container = binding.llLocationSettings
+        fun numRow(labelRes: Int, current: Double, save: (Double) -> Unit) {
+            val tv = android.widget.TextView(this).apply {
+                text = getString(labelRes)
+                textSize = 14f
+                setPadding(0, 12, 0, 2)
+            }
+            val et = android.widget.EditText(this).apply {
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                setText(String.format(java.util.Locale.US, "%.6g", current))
+                setSingleLine(true)
+            }
+            et.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    val v = s?.toString()?.trim()?.toDoubleOrNull() ?: return
+                    if (v > 0) save(v)
+                }
+            })
+            container.addView(tv)
+            container.addView(et)
+        }
+        numRow(R.string.set_location_timeout, SecureStore.loadLocationTimeoutS(this).toDouble()) {
+            SecureStore.saveLocationTimeoutS(this, it.toLong())
+        }
+        numRow(R.string.set_max_wait, SecureStore.loadLocationMaxWaitMs(this) / 1000.0) {
+            SecureStore.saveLocationMaxWaitMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_good_accuracy, SecureStore.loadGoodAccuracyM(this).toDouble()) {
+            SecureStore.saveGoodAccuracyM(this, it.toFloat())
+        }
+        numRow(R.string.set_fused_interval, SecureStore.loadFusedIntervalMs(this) / 1000.0) {
+            SecureStore.saveFusedIntervalMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_fused_min_interval, SecureStore.loadFusedMinIntervalMs(this) / 1000.0) {
+            SecureStore.saveFusedMinIntervalMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_max_accuracy, SecureStore.loadMaxAccuracyM(this).toDouble()) {
+            SecureStore.saveMaxAccuracyM(this, it.toFloat())
+        }
+        numRow(R.string.set_max_speed, SecureStore.loadMaxSpeedMps(this).toDouble()) {
+            SecureStore.saveMaxSpeedMps(this, it.toFloat())
+        }
+        numRow(R.string.set_vehicle_speed, SecureStore.loadVehicleSpeedMps(this).toDouble()) {
+            SecureStore.saveVehicleSpeedMps(this, it.toFloat())
+        }
+        numRow(R.string.set_walking_speed, SecureStore.loadWalkingSpeedMps(this).toDouble()) {
+            SecureStore.saveWalkingSpeedMps(this, it.toFloat())
+        }
+        numRow(R.string.set_still_threshold, SecureStore.loadStillThresholdMps2(this).toDouble()) {
+            SecureStore.saveStillThresholdMps2(this, it.toFloat())
+        }
+        numRow(R.string.set_still_after, SecureStore.loadStillAfterMs(this) / 1000.0) {
+            SecureStore.saveStillAfterMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_map_poll, SecureStore.loadMapPollMs(this) / 1000.0) {
+            SecureStore.saveMapPollMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_trace_min_width, SecureStore.loadTraceMinWidthM(this).toDouble()) {
+            SecureStore.saveTraceMinWidthM(this, it.toFloat())
+        }
+        numRow(R.string.set_murena_http_timeout, SecureStore.loadMurenaHttpTimeoutMs(this) / 1000.0) {
+            SecureStore.saveMurenaHttpTimeoutMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_dav_http_timeout, SecureStore.loadDavHttpTimeoutMs(this) / 1000.0) {
+            SecureStore.saveDavHttpTimeoutMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_login_poll_interval, SecureStore.loadLoginPollIntervalMs(this) / 1000.0) {
+            SecureStore.saveLoginPollIntervalMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_login_poll_attempts, SecureStore.loadLoginPollMaxAttempts(this).toDouble()) {
+            SecureStore.saveLoginPollMaxAttempts(this, it.toInt())
+        }
     }
 
     /** Applies the history depth to the active group session (server-side purge). */

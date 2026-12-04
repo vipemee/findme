@@ -120,22 +120,35 @@ class LocationForegroundService : Service() {
             }
             var geojson: String? = null
             try {
-                val loc = LocationProvider.getFreshLocation(this)
+                val retention = SecureStore.loadUserRetentionDays(this)
+                val loc = LocationProvider.getFreshLocation(this) { provisional ->
+                    // Coarse provisional fixes received while waiting for a refined one go to
+                    // the RAW trace verbatim — only the qualified fix can reach the filtered trace.
+                    try {
+                        SecureStore.saveOwnTracePointRaw(this, LocationProvider.buildGeoJson(provisional), retention)
+                    } catch (e: Exception) {
+                        LogFile.log(TAG, "raw provisional point: ${e.message}")
+                    }
+                }
                 lastSpeed = if (loc.hasSpeed()) loc.speed else null
+                // Persist the movement state so the daemon (app closed) uses the same
+                // interval rule as this foreground loop.
+                SecureStore.saveMovementState(this, detector?.moving ?: true, lastSpeed)
                 geojson = LocationProvider.buildGeoJson(loc)
                 // Display policy: if the new fix is less accurate than the previous one and the
                 // previous point is inside the new accuracy circle, the new point still goes to
                 // the history but the previous position stays the displayed current one.
+                // (The AGE of the previous point plays no role in this decision.)
                 val previous = SecureStore.loadOwnLastPosition(this)
-                val current = if (PositionPolicy.keepPrevious(previous, geojson, moving = detector?.moving ?: true)) previous!! else geojson
+                val current = if (PositionPolicy.keepPrevious(this, previous, geojson, moving = detector?.moving ?: true)) previous!! else geojson
                 // LOCAL STORAGE IS ALWAYS WRITTEN (local-first): works with no account at all;
                 // Murena (when present) is only a backup of this local trace.
                 SecureStore.saveOwnLastPosition(this, current)
-                // RAW trace: every measurement, unfiltered (for investigation).
-                SecureStore.saveOwnTracePointRaw(this, geojson, SecureStore.loadUserRetentionDays(this))
+                // RAW trace: every measurement, unfiltered (for investigation) — always the fresh fix.
+                SecureStore.saveOwnTracePointRaw(this, geojson, retention)
                 // FILTERED trace: only when the point becomes the displayed current position.
                 if (current != previous) {
-                    SecureStore.saveOwnTracePoint(this, current, SecureStore.loadUserRetentionDays(this))
+                    SecureStore.saveOwnTracePoint(this, current, retention)
                 }
                 // Revised ADR 15: EVERY position is first recorded in the account's PRIVATE folder
                 // (FindMe/solo/) + the systematic local cache — this is the personal trace,
@@ -184,10 +197,11 @@ class LocationForegroundService : Service() {
                     LogFile.log(TAG, "cannot queue: no position available")
                 }
             }
-            // Re-arm the 5-min wake-up alarm at every cycle: even if it was lost (Doze, kill),
+            // Re-arm the wake-up alarm at every cycle: even if it was lost (Doze, kill),
             // the foreground loop keeps the daemon alive while the app process lives.
+            // The alarm interval follows the same movement-based rule as this loop.
             SyncScheduler.enqueue(this)
-            delay(AdaptiveInterval.next(detector?.moving ?: true, lastSpeed, SecureStore.loadIntervalPresets(this)))
+            delay(AdaptiveInterval.next(this, detector?.moving ?: true, lastSpeed, SecureStore.loadIntervalPresets(this)))
         }
     }
 

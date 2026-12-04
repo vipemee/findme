@@ -50,17 +50,25 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
 
     companion object {
         private const val TAG = "WebDavClient"
-        private const val TIMEOUT_MS = 20000L
         private const val USER_AGENT = "FindMe/0.1 (Android; WebDAV)"
+
+        /** App context set at startup (FindMeApp) so the HTTP timeout can be a user setting. */
+        var appContext: android.content.Context? = null
+
+        private fun timeoutMs(): Long =
+            appContext?.let { org.findme.app.auth.SecureStore.loadDavHttpTimeoutMs(it) } ?: 20_000L
 
         /** Mounted group share in a member's tree: …/files/<login>/<128-bit hex groupId>/… */
         private val GROUP_MOUNT_P = Pattern.compile("/files/[^/]+/[0-9a-f]{32}(/.*)?/?")
 
-        fun defaultHttp(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            .writeTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            .build()
+        fun defaultHttp(): OkHttpClient {
+            val t = timeoutMs()
+            return OkHttpClient.Builder()
+                .connectTimeout(t, TimeUnit.MILLISECONDS)
+                .readTimeout(t, TimeUnit.MILLISECONDS)
+                .writeTimeout(t, TimeUnit.MILLISECONDS)
+                .build()
+        }
     }
 
     /** Entry of a PROPFIND Depth:1 (file or folder). */

@@ -2,24 +2,26 @@ package org.findme.app.location
 
 /**
  * Filtre de plausibilité des positions publiées (anti-spikes) :
- * - rejette les fixes dont la précision déclarée dépasse MAX_ACCURACY_M (ex. fix réseau à 8–10 km) ;
- * - rejette les « téléportations » : vitesse implicite entre deux points > MAX_SPEED_MPS alors que
+ * - rejette les fixes dont la précision déclarée dépasse maxAccuracyM (ex. fix réseau à 8–10 km) ;
+ * - rejette les « téléportations » : vitesse implicite entre deux points > maxSpeedMps alors que
  *   la distance dépasse la somme des rayons de précision (artefact du provider fusionné, vu sur
  *   certains appareils où l'accuracy reste bloquée à ±50 m).
  */
 object PositionFilter {
 
-    const val MAX_ACCURACY_M = 100f
-    const val MAX_SPEED_MPS = 40f // ~144 km/h : au-delà, c'est un artefact
-
     data class Pt(val lat: Double, val lon: Double, val timeMs: Long, val accM: Float)
 
-    fun accept(prev: Pt?, cur: Pt): Boolean {
-        if (cur.accM > MAX_ACCURACY_M) return false
+    /**
+     * Thresholds are user settings passed by the caller (AGENTS.md rule: never hardcoded
+     * constants): maxAccuracyM rejects network-grade artefacts, maxSpeedMps (~144 km/h at
+     * 40 m/s) rejects teleport artefacts beyond the combined accuracy circles.
+     */
+    fun accept(prev: Pt?, cur: Pt, maxAccuracyM: Float, maxSpeedMps: Float): Boolean {
+        if (cur.accM > maxAccuracyM) return false
         if (prev != null && cur.timeMs > prev.timeMs) {
             val dt = (cur.timeMs - prev.timeMs) / 1000.0
             val d = distanceM(prev.lat, prev.lon, cur.lat, cur.lon)
-            if (d / dt > MAX_SPEED_MPS && d > prev.accM + cur.accM) return false
+            if (d / dt > maxSpeedMps && d > prev.accM + cur.accM) return false
         }
         return true
     }

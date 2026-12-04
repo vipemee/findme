@@ -16,9 +16,6 @@ object AdaptiveInterval {
     const val STOPPED_MIN_MS = 5 * 60_000L
     const val STOPPED_MAX_MS = 15 * 60_000L
 
-    private const val VEHICLE_SPEED_MPS = 3.0f  // ~11 km/h
-    private const val WALKING_SPEED_MPS = 0.5f  // ~1.8 km/h: GPS speed = walking
-
     /** Selectable frequency presets (label resource + min/max delay). */
     val PRESETS: List<Triple<Int, Long, Long>> = listOf(
         Triple(org.findme.app.R.string.interval_preset_15_30s, 15_000L, 30_000L),
@@ -38,17 +35,38 @@ object AdaptiveInterval {
 
     val DEFAULT_RANGES = Ranges(vehicleIdx = 0, walkingIdx = 2, stoppedIdx = 4)
 
-    /** Next delay before sending, drawn at random within the current state's range. */
-    fun next(moving: Boolean, lastSpeedMps: Float?, ranges: Ranges = DEFAULT_RANGES): Long {
+    /**
+     * Next delay before sending, drawn at random within the current state's range.
+     * Speed thresholds are user settings passed by the caller (AGENTS.md rule).
+     */
+    fun next(
+        moving: Boolean,
+        lastSpeedMps: Float?,
+        ranges: Ranges = DEFAULT_RANGES,
+        vehicleSpeedMps: Float,
+        walkingSpeedMps: Float,
+    ): Long {
         val r = ThreadLocalRandom.current()
         return when {
-            lastSpeedMps != null && lastSpeedMps >= VEHICLE_SPEED_MPS ->
+            lastSpeedMps != null && lastSpeedMps >= vehicleSpeedMps ->
                 r.nextLong(ranges.vehicle().second, ranges.vehicle().third + 1)
             // Reliable GPS speed even when low (walking): we don't rely on the accelerometer alone.
-            lastSpeedMps != null && lastSpeedMps >= WALKING_SPEED_MPS ->
+            lastSpeedMps != null && lastSpeedMps >= walkingSpeedMps ->
                 r.nextLong(ranges.walking().second, ranges.walking().third + 1)
             moving -> r.nextLong(ranges.walking().second, ranges.walking().third + 1)
             else -> r.nextLong(ranges.stopped().second, ranges.stopped().third + 1)
         }
     }
+
+    /** Runtime variant: speed thresholds read from the user settings (AGENTS.md rule). */
+    fun next(
+        context: android.content.Context,
+        moving: Boolean,
+        lastSpeedMps: Float?,
+        ranges: Ranges = DEFAULT_RANGES,
+    ): Long = next(
+        moving, lastSpeedMps, ranges,
+        vehicleSpeedMps = org.findme.app.auth.SecureStore.loadVehicleSpeedMps(context),
+        walkingSpeedMps = org.findme.app.auth.SecureStore.loadWalkingSpeedMps(context),
+    )
 }

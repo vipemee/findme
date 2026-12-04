@@ -66,10 +66,6 @@ class MapActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "MapActivity"
-        private const val POLL_MS = 45_000L
-
-        /** Minimum visible width in trace mode (m): avoids excessive zoom when points are close. */
-        private const val MIN_TRACE_WIDTH_M = 150.0
 
         /** Passed by HomeActivity after a Murena sign-in: starts solo recording. */
         const val EXTRA_AUTO_START_SOLO = "auto_start_solo"
@@ -198,7 +194,7 @@ class MapActivity : AppCompatActivity() {
             var prev: String? = null
             for (p in pts) {
                 val gj = p.toString()
-                val cur = if (org.findme.app.location.PositionPolicy.keepPrevious(prev, gj)) prev!! else gj
+                val cur = if (org.findme.app.location.PositionPolicy.keepPrevious(this@MapActivity, prev, gj)) prev!! else gj
                 if (cur != prev) filtered.put(JSONObject(cur))
                 prev = cur
             }
@@ -246,7 +242,11 @@ class MapActivity : AppCompatActivity() {
         drawLastKnownOwnPosition()
         uiScope.launch(Dispatchers.IO) {
             try {
-                val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity, timeoutS = 6)
+                // onProvisional fires on the main looper: the provisional fix is displayed
+                // immediately (larger circle + "fixing…"), updated in place on each refinement.
+                val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity) { prov ->
+                    drawProvisionalPoint(prov)
+                }
                 val feature = org.findme.app.location.LocationProvider.buildGeoJson(loc)
                 withContext(Dispatchers.Main) {
                     drawPoints(JSONArray().put(JSONObject(feature)))
@@ -275,7 +275,9 @@ class MapActivity : AppCompatActivity() {
         userMovedCamera = false
         uiScope.launch(Dispatchers.IO) {
             try {
-                val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity, timeoutS = 6)
+                val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity) { prov ->
+                    drawProvisionalPoint(prov)
+                }
                 val feature = org.findme.app.location.LocationProvider.buildGeoJson(loc)
                 withContext(Dispatchers.Main) {
                     val c = JSONObject(feature).getJSONObject("geometry").getJSONArray("coordinates")
@@ -349,7 +351,7 @@ class MapActivity : AppCompatActivity() {
                 SecureStore.saveSharingActive(this, true)
                 SecureStore.logEvent(this, "recording_on")
                 LocationForegroundService.start(this)
-                SyncScheduler.enqueue(this) // intervalle 5 min tant que le partage est actif
+                SyncScheduler.enqueue(this) // movement-based interval from the settings while sharing is active
                 updateShareUi()
                 Toast.makeText(this, R.string.sharing_started_msg, Toast.LENGTH_LONG).show()
             } else {
@@ -365,7 +367,7 @@ class MapActivity : AppCompatActivity() {
             SecureStore.saveSharingActive(this, false)
             SecureStore.logEvent(this, "recording_off")
             LocationForegroundService.stop(this)
-            SyncScheduler.enqueue(this) // repasse en intervalle 15 min (hors partage)
+            SyncScheduler.enqueue(this) // sharing off: cancels the background alarm
             updateShareUi()
             Toast.makeText(this, R.string.sharing_stopped_msg, Toast.LENGTH_LONG).show()
             return
@@ -484,9 +486,20 @@ class MapActivity : AppCompatActivity() {
         // back to the current position — the 45 s poll below keeps data fresh.
         pollJob = uiScope.launch(Dispatchers.IO) {
             while (isActive) {
-                delay(POLL_MS)
+                delay(SecureStore.loadMapPollMs(this@MapActivity))
                 try {
                     syncOnce()
+                    // Live update of the trace view: a new point recorded by the service cycle
+                    // (or a manual refresh) is added to the heatmap + timeline from the updated
+                    // filtered trace, without leaving/re-entering trace mode.
+                    if (traceMode) {
+                        withContext(Dispatchers.Main) {
+                            if (!traceMode) return@withContext
+                            tracePoints = SecureStore.loadOwnTrace(this@MapActivity)
+                            drawHeatmap(tracePoints)
+                            setupTraceTimeline(tracePoints)
+                        }
+                    }
                 } catch (e: Exception) {
                     LogFile.log(TAG, "poll sync: ${e.message}")
                 }
@@ -514,7 +527,7 @@ class MapActivity : AppCompatActivity() {
         uiScope.launch(Dispatchers.IO) {
             try {
                 // 1. Current position published right away (offline: queue).
-                // maxLastKnownAgeMs = 0: manual refresh = fresh fix requested from GPS.
+                // A manual refresh ALWAYS requests a fresh fix (never a cached last-known one).
                 val lm = getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
                 val locationOn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && lm.isLocationEnabled
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !locationOn) {
@@ -524,14 +537,29 @@ class MapActivity : AppCompatActivity() {
                     }
                 }
                 try {
-                    val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity, maxLastKnownAgeMs = 0L)
+                    // Coarse fixes received while waiting are displayed as provisional
+                    // (larger circle + "fixing…"), updated in place; only the qualified fix
+                    // is recorded in the filtered trace, the coarse ones go to RAW verbatim.
+                    val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity) { prov ->
+                        drawProvisionalPoint(prov)
+                        // The coarse provisional fix goes to the RAW trace verbatim.
+                        try {
+                            SecureStore.saveOwnTracePointRaw(
+                                this@MapActivity,
+                                org.findme.app.location.LocationProvider.buildGeoJson(prov),
+                                SecureStore.loadUserRetentionDays(this@MapActivity),
+                            )
+                        } catch (e: Exception) {
+                            LogFile.log(TAG, "raw provisional point: ${e.message}")
+                        }
+                    }
                     val geojson = org.findme.app.location.LocationProvider.buildGeoJson(loc)
                     val cc = JSONObject(geojson).getJSONObject("geometry").getJSONArray("coordinates")
                     lastOwnLatLng = LatLng(cc.getDouble(1), cc.getDouble(0))
                     // Display policy: keep the previous position as current if it is more
                     // accurate and lies inside the new fix's accuracy circle.
                     val previous = SecureStore.loadOwnLastPosition(this@MapActivity)
-                    val current = if (org.findme.app.location.PositionPolicy.keepPrevious(previous, geojson)) previous!! else geojson
+                    val current = if (org.findme.app.location.PositionPolicy.keepPrevious(this@MapActivity, previous, geojson)) previous!! else geojson
                     // A manual refresh also updates the histories (like the background service):
                     // raw point always, filtered point only if it becomes the current position.
                     SecureStore.saveOwnLastPosition(this@MapActivity, current)
@@ -625,6 +653,49 @@ class MapActivity : AppCompatActivity() {
     private var tracePoints: JSONArray = JSONArray()
     private var highlightMarker: Marker? = null
 
+    /** Provisional (coarse) fix shown while waiting for a refined one. */
+    private var provisionalMarker: Marker? = null
+    private var provisionalPolygon: Polygon? = null
+
+    /**
+     * Provisional fix displayed immediately while the location request is refining:
+     * larger accuracy circle + "fixing…" label. Each new provisional fix replaces the
+     * previous one in place; the final (qualified) fix replaces it via drawPoints().
+     */
+    private fun drawProvisionalPoint(loc: android.location.Location) {
+        val m = map ?: return
+        val feature = org.findme.app.location.LocationProvider.buildGeoJson(loc)
+        val f = JSONObject(feature)
+        val c = f.getJSONObject("geometry").getJSONArray("coordinates")
+        val ll = LatLng(c.getDouble(1), c.getDouble(0))
+        val acc = f.optJSONObject("properties")?.optDouble("accuracy_m", Double.NaN)
+            ?.takeIf { !it.isNaN() && it > 0 } ?: 50.0
+        provisionalMarker?.let { m.removeMarker(it) }
+        provisionalPolygon?.let { m.removePolygon(it) }
+        provisionalMarker = m.addMarker(
+            MarkerOptions()
+                .position(ll)
+                .title(getString(R.string.fixing))
+                .snippet(String.format(Locale.US, "±%.0f m", acc))
+        )
+        // Larger circle than the final accuracy circle: the point is not qualified yet.
+        provisionalPolygon = m.addPolygon(
+            PolygonOptions()
+                .addAll(circlePoints(ll, acc * 2.0))
+                .fillColor(0x2633AAFF)
+                .strokeColor(0x9933AAFF.toInt())
+        )
+    }
+
+    /** Clears the provisional marker/circle (called by every full redraw). */
+    private fun clearProvisional() {
+        val m = map ?: return
+        provisionalMarker?.let { m.removeMarker(it) }
+        provisionalPolygon?.let { m.removePolygon(it) }
+        provisionalMarker = null
+        provisionalPolygon = null
+    }
+
     /** Toggles between the "live positions" view and the "my trace" view (heatmap + timeline). */
     /** "Live position" button: back to live mode, refresh the data and focus on the current position. */
     private fun showLive() {
@@ -709,6 +780,7 @@ class MapActivity : AppCompatActivity() {
         lines.clear()
         highlightMarker?.let { m.removeMarker(it) }
         highlightMarker = null
+        clearProvisional()
 
         if (points.length() == 0) return
 
@@ -788,7 +860,8 @@ class MapActivity : AppCompatActivity() {
         val maxLon = pts.maxOf { it.first.longitude }
         val cLat = (minLat + maxLat) / 2
         val cLon = (minLon + maxLon) / 2
-        val minSpanDeg = MIN_TRACE_WIDTH_M / 111320.0
+        // Minimum visible width in trace mode (user setting): avoids excessive zoom when points are close.
+        val minSpanDeg = SecureStore.loadTraceMinWidthM(this).toDouble() / 111320.0
         val latHalf = maxOf((maxLat - minLat) / 2, minSpanDeg / 2)
         val lonHalf = maxOf((maxLon - minLon) / 2, minSpanDeg / 2 / Math.cos(Math.toRadians(cLat)).coerceAtLeast(0.01))
         val b = org.maplibre.android.geometry.LatLngBounds.Builder()
@@ -891,6 +964,7 @@ class MapActivity : AppCompatActivity() {
         markers.clear()
         polygons.clear()
         lines.clear()
+        clearProvisional()
 
         val all = mutableListOf<LatLng>()
         try {
@@ -954,7 +1028,7 @@ class MapActivity : AppCompatActivity() {
             val maxLon = all.maxOf { it.longitude }
             val cLat = (minLat + maxLat) / 2
             val cLon = (minLon + maxLon) / 2
-            val minSpanDeg = MIN_TRACE_WIDTH_M / 111320.0
+            val minSpanDeg = SecureStore.loadTraceMinWidthM(this).toDouble() / 111320.0
             val latHalf = maxOf((maxLat - minLat) / 2, minSpanDeg / 2)
             val lonHalf = maxOf((maxLon - minLon) / 2, minSpanDeg / 2 / Math.cos(Math.toRadians(cLat)).coerceAtLeast(0.01))
             val b = org.maplibre.android.geometry.LatLngBounds.Builder()

@@ -7,6 +7,27 @@ import { unsealKeystore, traceSets } from './decrypt.js';
 
 const $ = (id) => document.getElementById(id);
 const map = L.map('map').setView([48.8566, 2.3522], 5);
+
+/* ---------- map legend (colors & statuses) ---------- */
+
+function addLegend() {
+  const c = L.control({ position: 'bottomleft' });
+  c.onAdd = () => {
+    const d = L.DomUtil.create('div', 'legend');
+    d.innerHTML = `
+      <b>Legend</b><br>
+      <span class="sw" style="background:#0072B2"></span>Trace (filtered) — displayed points<br>
+      <span class="sw" style="background:#E69F00"></span>Raw measurements — every fix<br>
+      <span class="sw" style="background:#D55E00"></span>Rejected (filtered out)<br>
+      <span class="sw" style="background:#009E73"></span>Manual refresh (GeoJSON highlight)<br>
+      <span class="sw" style="background:#F0E442"></span>Selected point (← → / click)<br>
+      <span class="sw" style="border:2px solid #0072B2;background:transparent;border-radius:50%"></span>Accuracy circle (± m)<br>
+      📍 Current position`;
+    return d;
+  };
+  c.addTo(map);
+}
+addLegend();
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
@@ -135,6 +156,8 @@ let rawLayerRef = null; // raw-measurements layer of the dual view
 let stepPts = [];        // points currently browsable with ← → (the filtered trace)
 let stepIdx = -1;
 let stepMarker = null;   // map marker of the point selected with ← →
+let stepCircle = null;   // accuracy circle of the selected point
+let manualTs = new Set(); // timestamps of manual refreshes (from backup events)
 
 function clearTrace() {
   stopReplay();
@@ -142,6 +165,7 @@ function clearTrace() {
   if (rawLayerRef) { map.removeLayer(rawLayerRef); rawLayerRef = null; }
   if (window._rejectedLayer) { map.removeLayer(window._rejectedLayer); window._rejectedLayer = null; }
   if (stepMarker) { map.removeLayer(stepMarker); stepMarker = null; }
+  if (stepCircle) { map.removeLayer(stepCircle); stepCircle = null; }
   if (window._traceLayerControl) { map.removeControl(window._traceLayerControl); window._traceLayerControl = null; }
 }
 
@@ -245,16 +269,30 @@ function toPtsLocal(features) {
     .sort((a, b) => a.ts.localeCompare(b.ts));
 }
 
+/** Is this point timestamp close to a manual-refresh event? (events carry the request ts) */
+function isManual(ts) {
+  if (!ts || !manualTs.size) return false;
+  const t = Date.parse(ts);
+  for (const m of manualTs) { if (Math.abs(t - m) <= 30000) return true; }
+  return false;
+}
+
 /** Renders the GeoJSON text view: filtered + raw traces as per-point blocks (highlightable). */
 function renderGeojsonBrowsable(filtered, raw) {
   const el = $('geojsonRaw');
   const sec = $('geojsonSection');
   if (!el || !sec) return;
   sec.hidden = false;
-  const fBlocks = (filtered || []).map((f, i) =>
-    `<span class="gj-point" data-idx="${i}">${escHtml(JSON.stringify(f, null, 2))}</span>`);
-  const rBlocks = (raw || []).map((f, i) =>
-    `<span class="gj-point raw-pt" data-ridx="${i}">${escHtml(JSON.stringify(f, null, 2))}</span>`);
+  const filteredTs = new Set((filtered || []).map((f) => f.properties?.timestamp || ''));
+  const cls = (ts, rejected) => rejected ? 'gj-point raw-pt rejected' : (isManual(ts) ? 'gj-point manual' : 'gj-point');
+  const fBlocks = (filtered || []).map((f, i) => {
+    const ts = f.properties?.timestamp || '';
+    return `<span class="${cls(ts, false)}" data-idx="${i}">${escHtml(JSON.stringify(f, null, 2))}</span>`;
+  });
+  const rBlocks = (raw || []).map((f, i) => {
+    const ts = f.properties?.timestamp || '';
+    return `<span class="${cls(ts, !filteredTs.has(ts))}" data-ridx="${i}">${escHtml(JSON.stringify(f, null, 2))}</span>`;
+  });
   el.innerHTML =
     `<span class="gj-label">// filtered trace — ${(filtered || []).length} pt(s), step with ← → (click a map point to jump here)</span>\n` +
     `{\n  "type": "FeatureCollection",\n  "features": [\n${fBlocks.join(',\n')}\n  ]\n}\n\n` +
@@ -273,11 +311,25 @@ function selectRaw(i) {
   if (el) { el.classList.add('active'); el.scrollIntoView({ block: 'center' }); }
   if (stepMarker) { map.removeLayer(stepMarker); stepMarker = null; }
   const rejected = !stepPts.some((q) => q.ts === p.ts);
-  stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: rejected ? '#dc2626' : '#f59e0b', weight: 3, fillColor: rejected ? '#dc2626' : '#f59e0b', fillOpacity: 0.9 })
+  stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: '#111', weight: 3, fillColor: rejected ? '#D55E00' : '#F0E442', fillOpacity: 0.95 })
     .addTo(map)
     .bindTooltip(`${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : '') + (rejected ? ' — REJECTED by the filter' : ''), { direction: 'top' });
+  if (stepCircle) { map.removeLayer(stepCircle); stepCircle = null; }
+  const acc = p.f.properties?.accuracy_m;
+  if (acc) {
+    stepCircle = L.circle([p.lat, p.lon], { radius: acc, color: rejected ? '#D55E00' : '#F0E442', opacity: 0.5, fillOpacity: 0.08 }).addTo(map);
+  }
   setStatus(`Raw point ${idx + 1}/${rawPts.length} — ${fmtTs(p.ts)}` + (rejected ? ' — rejected by the filter (not in the filtered trace)' : ' — kept in the filtered trace'), rejected ? 'err' : 'ok');
-  map.setView([p.lat, p.lon], Math.max(map.getZoom(), 15));
+  map.setView([p.lat, p.lon], zoomForAccuracy(p.f.properties?.accuracy_m, p.lat));
+}
+
+/** Zoom level at which an accuracy circle of `acc` meters fills a good part of the viewport. */
+function zoomForAccuracy(accM, lat) {
+  if (!accM || accM <= 0) return 17;
+  // meters per pixel at zoom z ≈ 156543 * cos(lat) / 2^z ; want 2*acc m over ~40% of a 1200 px map
+  const targetMpp = (2 * accM) / 480;
+  const z = Math.log2((156543.03392 * Math.cos((lat * Math.PI) / 180)) / targetMpp);
+  return Math.max(14, Math.min(19, Math.round(z)));
 }
 
 /** Moves the ← → cursor to point i: map marker + highlight + scroll in the GeoJSON view. */
@@ -286,9 +338,15 @@ function stepTo(i) {
   stepIdx = Math.max(0, Math.min(stepPts.length - 1, i));
   const p = stepPts[stepIdx];
   if (stepMarker) { map.removeLayer(stepMarker); stepMarker = null; }
-  stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: '#f59e0b', weight: 3, fillColor: '#f59e0b', fillOpacity: 0.9 })
+  stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: '#111', weight: 3, fillColor: '#F0E442', fillOpacity: 0.95 })
     .addTo(map)
     .bindTooltip(`${stepIdx + 1}/${stepPts.length} — ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : ''), { direction: 'top' });
+  // Accuracy circle of the selected point.
+  if (stepCircle) { map.removeLayer(stepCircle); stepCircle = null; }
+  const acc = p.f.properties?.accuracy_m;
+  if (acc) {
+    stepCircle = L.circle([p.lat, p.lon], { radius: acc, color: '#F0E442', opacity: 0.5, fillOpacity: 0.08 }).addTo(map);
+  }
   document.querySelectorAll('.gj-point.active').forEach((e) => e.classList.remove('active'));
   const el = document.querySelector(`.gj-point[data-idx="${stepIdx}"]`);
   if (el) {
@@ -296,7 +354,7 @@ function stepTo(i) {
     el.scrollIntoView({ block: 'center' });
   }
   setStatus(`Point ${stepIdx + 1}/${stepPts.length} — ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? `, accuracy ±${Math.round(p.f.properties.accuracy_m)} m` : ''), 'ok');
-  map.setView([p.lat, p.lon], Math.max(map.getZoom(), 15));
+  map.setView([p.lat, p.lon], zoomForAccuracy(p.f.properties?.accuracy_m, p.lat));
 }
 
 document.addEventListener('keydown', (e) => {
@@ -315,9 +373,9 @@ function drawFeatures(features) {
 
   traceLayer = L.layerGroup();
   const latlngs = pts.map((p) => [p.lat, p.lon]);
-  L.polyline(latlngs, { color: '#3b82f6', weight: 4, opacity: 0.8 }).addTo(traceLayer);
+  L.polyline(latlngs, { color: '#0072B2', weight: 4, opacity: 0.8 }).addTo(traceLayer);
   for (const p of pts) {
-    L.circleMarker([p.lat, p.lon], { radius: 4, color: '#1d4ed8', fillOpacity: 0.9 })
+    L.circleMarker([p.lat, p.lon], { radius: 4, color: '#005A8C', fillOpacity: 0.9 })
       .bindTooltip(p.ts ? fmtTs(p.ts) : '', { direction: 'top', offset: [0, -6] })
       .addTo(traceLayer);
   }
@@ -325,7 +383,7 @@ function drawFeatures(features) {
   const acc = last.f.properties?.accuracy_m;
   const marker = L.marker([last.lat, last.lon]).addTo(traceLayer);
   marker.bindPopup(`<b>Current position</b><br>${fmtTs(last.ts)}` + (acc ? `<br>accuracy ±${Math.round(acc)} m` : ''));
-  if (acc) L.circle([last.lat, last.lon], { radius: acc, color: '#3b82f6', opacity: 0.3, fillOpacity: 0.05 }).addTo(traceLayer);
+  if (acc) L.circle([last.lat, last.lon], { radius: acc, color: '#0072B2', opacity: 0.3, fillOpacity: 0.05 }).addTo(traceLayer);
   traceLayer.addTo(map);
   if (followPosition) {
     // Recenter on the current position at each new display, without changing the zoom
@@ -358,7 +416,7 @@ function drawTraceSets(sets) {
   // Raw layer (drawn under the filtered one); click → highlight in the GeoJSON view.
   const rawLayer = L.layerGroup();
   rawPts.forEach((p, i) => {
-    L.circleMarker([p.lat, p.lon], { radius: 3, color: '#d97706', fillOpacity: 0.7 })
+    L.circleMarker([p.lat, p.lon], { radius: 3, color: '#E69F00', fillOpacity: 0.7 })
       .bindTooltip(`raw ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : ''), { direction: 'top', offset: [0, -6] })
       .on('click', () => selectRaw(i))
       .addTo(rawLayer);
@@ -368,7 +426,7 @@ function drawTraceSets(sets) {
   const rejectedLayer = L.layerGroup();
   rawPts.forEach((p) => {
     if (!filteredTs.has(p.ts)) {
-      L.circleMarker([p.lat, p.lon], { radius: 4, color: '#dc2626', fillOpacity: 0.8 })
+      L.circleMarker([p.lat, p.lon], { radius: 6, color: '#fff', weight: 2, fillColor: '#D55E00', fillOpacity: 0.9 })
         .bindTooltip(`rejected ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : ''), { direction: 'top', offset: [0, -6] })
         .addTo(rejectedLayer);
     }
@@ -378,9 +436,9 @@ function drawTraceSets(sets) {
   const filteredLayer = L.layerGroup();
   if (filteredPts.length) {
     const latlngs = filteredPts.map((p) => [p.lat, p.lon]);
-    L.polyline(latlngs, { color: '#3b82f6', weight: 4, opacity: 0.8 }).addTo(filteredLayer);
+    L.polyline(latlngs, { color: '#0072B2', weight: 4, opacity: 0.8 }).addTo(filteredLayer);
     filteredPts.forEach((p, i) => {
-      L.circleMarker([p.lat, p.lon], { radius: 4, color: '#1d4ed8', fillOpacity: 0.9 })
+      L.circleMarker([p.lat, p.lon], { radius: 4, color: '#005A8C', fillOpacity: 0.9 })
         .bindTooltip(p.ts ? fmtTs(p.ts) : '', { direction: 'top', offset: [0, -6] })
         .on('click', () => stepTo(i))
         .addTo(filteredLayer);
@@ -389,7 +447,7 @@ function drawTraceSets(sets) {
     const acc = last.f.properties?.accuracy_m;
     const marker = L.marker([last.lat, last.lon]).addTo(filteredLayer);
     marker.bindPopup(`<b>Current position</b><br>${fmtTs(last.ts)}` + (acc ? `<br>accuracy ±${Math.round(acc)} m` : ''));
-    if (acc) L.circle([last.lat, last.lon], { radius: acc, color: '#3b82f6', opacity: 0.3, fillOpacity: 0.05 }).addTo(filteredLayer);
+    if (acc) L.circle([last.lat, last.lon], { radius: acc, color: '#0072B2', opacity: 0.3, fillOpacity: 0.05 }).addTo(filteredLayer);
     if (followPosition) {
       const zoom = Math.max(map.getZoom(), 14);
       map.setView([last.lat, last.lon], zoom);
@@ -471,6 +529,9 @@ async function importBackup(file) {
     return;
   }
   const events = j.events || [];
+  // Manual refreshes: mark their timestamps so their points can be highlighted in the GeoJSON.
+  manualTs = new Set(events.filter((e) => (e.type || e.event) === 'manual_refresh')
+    .map((e) => Date.parse(e.ts || e.timestamp || '')).filter((t) => !isNaN(t)));
   backups[file.name] = j;
   refreshBackupSelectors();
   renderAnalysis(file.name);

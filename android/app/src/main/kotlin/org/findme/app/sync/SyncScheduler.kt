@@ -18,29 +18,41 @@ import org.findme.app.mls.MlsKmpEngine
 import org.findme.app.util.LogFile
 import org.findme.app.webdav.DavCredentials
 import org.findme.app.webdav.WebDavClient
-import java.util.concurrent.TimeUnit
 
 /**
  * Periodic background sync (ADR 14 adapted: no push in MVP) via AlarmManager
- * (framework — no androidx.work dependency): setAndAllowWhileIdle, 15 min period
- * (Doze ceiling), network constraint checked on wake-up. The receiver downloads the modified
- * MLS positions (ETags), applies the messages relayed in mls/ and purges the cooperative history.
- * It does NOT send the position (the foreground service handles that): a 15-min wake-up triggers
- * no GPS read.
+ * (framework — no androidx.work dependency): setAlarmClock (fires even in Doze),
+ * network constraint checked on wake-up. The receiver downloads the modified
+ * MLS positions (ETags), applies the messages relayed in mls/, purges the cooperative
+ * history, and — when sharing is active — records a fresh position (daemon mode).
+ *
+ * The wake-up interval is NOT fixed: it is the interval matching the detected movement
+ * (vehicle / walking / stopped) from the user settings — the same rule as the foreground
+ * loop, whether the app is open or not.
  */
 class SyncReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_SYNC) return
         LogFile.init(context)
+        // goAsync: keeps the process alive until the sync coroutine finishes — otherwise
+        // Doze freezes the process right after onReceive and the night cycles never run.
+        val pendingResult = goAsync()
+        val appContext = context.applicationContext
         CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-            val appContext = context.applicationContext
+            // Refresh the movement state first, so the next alarm uses the interval matching
+            // the detected movement — the same rule as the foreground loop (app open or closed).
+            try {
+                val moving = org.findme.app.location.MovementDetector.sampleMotion(appContext)
+                SecureStore.saveMovementState(appContext, moving, SecureStore.loadLastSpeedMps(appContext))
+            } catch (e: Exception) {
+                LogFile.log(TAG, "SyncReceiver movement sample error: ${e.message}")
+            }
             val engine = try {
                 MlsEngines.get()
             } catch (e: Exception) {
                 // MLS engine not plugged in yet: log it and let the next cycle retry.
                 LogFile.log(TAG, "SyncReceiver: MLS engine unavailable (${e.message})")
-                SyncScheduler.enqueue(appContext)
                 return@launch
             }
             val session = SecureStore.loadGroupSession(appContext)
@@ -78,7 +90,7 @@ class SyncReceiver : BroadcastReceiver() {
                     LogFile.log(TAG, "SyncReceiver pending join error: ${e.message}")
                 }
                 // Still no group: if a Murena account is configured, do the cooperative purge
-                // of the solo trace (the 15-min wake-up triggers no GPS read).
+                // of the solo trace (the wake-up triggers no GPS read unless sharing is active).
                 if (SecureStore.loadGroupSession(appContext) == null) {
                     try {
                         val account = SecureStore.loadAccount(appContext)
@@ -93,7 +105,7 @@ class SyncReceiver : BroadcastReceiver() {
                             )
                             PositionOutbox.flush(appContext) { pending -> solo.publishPosition(appContext, pending) }
                             solo.purgeRetention(SecureStore.loadUserRetentionDays(appContext))
-                            // Daemon mode: if sharing is active, the 15-min wake-up also
+                            // Daemon mode: if sharing is active, the wake-up also
                             // grabs a GPS position and publishes it (the app doesn't need to be open).
                             publishCurrentIfSharing(appContext, solo, null)
                         }
@@ -101,7 +113,6 @@ class SyncReceiver : BroadcastReceiver() {
                         LogFile.log(TAG, "SyncReceiver solo error: ${e.message}")
                     }
                 }
-                SyncScheduler.enqueue(appContext)
                 return@launch
             }
             try {
@@ -131,15 +142,18 @@ class SyncReceiver : BroadcastReceiver() {
             } catch (e: Exception) {
                 LogFile.log(TAG, "SyncReceiver error: ${e.message}")
             }
+        }.invokeOnCompletion {
+            // setAlarmClock is a one-shot alarm: reschedule the next wake-up AFTER the work
+            // (so it uses the refreshed movement state), then release the goAsync() process.
+            SyncScheduler.enqueue(appContext)
+            pendingResult.finish()
         }
-        // setAndAllowWhileIdle is a one-shot alarm: reschedule the next wake-up.
-        SyncScheduler.enqueue(context.applicationContext)
     }
 
     /**
      * Daemon mode: if location sharing is active, grabs a fresh position and
      * publishes it in the account's private folder ([solo], always) and in the shared folder of the
-     * group ([group], latest position only). Called on the 15-min alarm wake-up:
+     * group ([group], latest position only). Called on each alarm wake-up:
      * the app keeps recording even when closed (the foreground service remains the main
      * mechanism while the app is open).
      */
@@ -150,8 +164,25 @@ class SyncReceiver : BroadcastReceiver() {
     ) {
         if (!SecureStore.loadSharingActive(context)) return
         try {
-            val loc = org.findme.app.location.LocationProvider.getFreshLocation(context, timeoutS = 10)
+            val retention = SecureStore.loadUserRetentionDays(context)
+            val loc = org.findme.app.location.LocationProvider.getFreshLocation(context) { provisional ->
+                // Coarse provisional fixes go to the RAW trace verbatim (never the filtered one).
+                try {
+                    SecureStore.saveOwnTracePointRaw(
+                        context,
+                        org.findme.app.location.LocationProvider.buildGeoJson(provisional),
+                        retention,
+                    )
+                } catch (e: Exception) {
+                    LogFile.log(TAG, "daemon raw provisional point: ${e.message}")
+                }
+            }
+            if (loc.hasSpeed()) {
+                SecureStore.saveMovementState(context, SecureStore.loadLastMoving(context), loc.speed)
+            }
             val geojson = org.findme.app.location.LocationProvider.buildGeoJson(loc)
+            // RAW trace always gets the fresh fix.
+            SecureStore.saveOwnTracePointRaw(context, geojson, retention)
             try {
                 solo?.publishPosition(context, geojson)
             } catch (e: Exception) {
@@ -180,9 +211,6 @@ object SyncScheduler {
 
     private const val REQUEST_CODE = 4242
 
-    /** Sharing active: wake every 5 min max (the daemon publishes a position each time). */
-    private const val INTERVAL_SHARING_MS = 5 * 60_000L
-
     fun enqueue(context: Context) {
         // Sharing off: no background wakeup at all — the user opens the app to see positions,
         // and recording/sync only happens while the app runs.
@@ -199,13 +227,21 @@ object SyncScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or
                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0),
         )
-        val interval = INTERVAL_SHARING_MS
+        // No fixed interval: the daemon uses the interval matching the detected movement
+        // (vehicle / walking / stopped) from the user settings — the same rule as the
+        // foreground loop, whether the app is open or not.
+        val interval = org.findme.app.location.AdaptiveInterval.next(
+            context,
+            moving = SecureStore.loadLastMoving(context),
+            lastSpeedMps = SecureStore.loadLastSpeedMps(context),
+            ranges = SecureStore.loadIntervalPresets(context),
+        )
         val firstTrigger = System.currentTimeMillis() + interval
         // setAlarmClock: fires even in Doze (unlike setAndAllowWhileIdle, which deep-Doze can
         // defer by tens of minutes — that caused long recording gaps). One-shot: rescheduled
         // by the receiver and by every foreground-service cycle.
         alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(firstTrigger, pending), pending)
-        LogFile.log("SyncScheduler", "sync alarm scheduled (${interval / 60_000} min, setAlarmClock)")
+        LogFile.log("SyncScheduler", "sync alarm scheduled (${interval / 1000} s, setAlarmClock)")
     }
 
     fun cancel(context: Context) {

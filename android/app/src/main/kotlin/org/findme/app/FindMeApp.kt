@@ -19,6 +19,9 @@ class FindMeApp : Application() {
     override fun onCreate() {
         super.onCreate()
         LogFile.init(this)
+        // App context for the HTTP clients, so their timeouts are user settings (AGENTS.md rule).
+        org.findme.app.auth.MurenaClient.appContext = this
+        org.findme.app.webdav.WebDavClient.appContext = this
         // MLS engine (mls-kmp, RFC 9420) + restore of the encrypted persisted group state.
         // The MLS state is only restored if it matches the group of the saved session
         // (otherwise decryption of the active group's blobs would fail).

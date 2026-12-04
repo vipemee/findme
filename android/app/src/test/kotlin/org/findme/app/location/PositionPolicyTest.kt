@@ -12,26 +12,44 @@ class PositionPolicyTest {
     private val nearLon = 2.3523
     private val farLon = 2.3532 // ~73 m apart
 
+    // Thresholds are user settings at runtime; the tests pass them explicitly.
+    private val maxAcc = 100.0
+    private val maxSpeed = 40.0
+    private val margin = 10.0
+
+    private fun keepPrev(
+        prevAccM: Double?, prevLon: Double, prevLat: Double, prevTimeMs: Long,
+        newAccM: Double?, newLon: Double, newLat: Double, newTimeMs: Long,
+        moving: Boolean = true,
+    ) = PositionPolicy.keepPrevious(
+        prevAccM, prevLon, prevLat, prevTimeMs,
+        newAccM, newLon, newLat, newTimeMs,
+        moving = moving,
+        maxAccuracyM = maxAcc,
+        maxSpeedMps = maxSpeed,
+        stationaryMarginM = margin,
+    )
+
     @Test
     fun `worse fix with previous inside its circle keeps previous`() {
-        assertTrue(PositionPolicy.keepPrevious(prevAccM = 10.0, prevLon, prevLat, 0L, newAccM = 100.0, nearLon, prevLat, 0L))
+        assertTrue(keepPrev(prevAccM = 10.0, prevLon, prevLat, 0L, newAccM = 100.0, nearLon, prevLat, 0L))
     }
 
     @Test
     fun `better or equal fix replaces previous`() {
-        assertFalse(PositionPolicy.keepPrevious(prevAccM = 100.0, prevLon, prevLat, 0L, newAccM = 10.0, nearLon, prevLat, 0L))
-        assertFalse(PositionPolicy.keepPrevious(prevAccM = 100.0, prevLon, prevLat, 0L, newAccM = 100.0, nearLon, prevLat, 0L))
+        assertFalse(keepPrev(prevAccM = 100.0, prevLon, prevLat, 0L, newAccM = 10.0, nearLon, prevLat, 0L))
+        assertFalse(keepPrev(prevAccM = 100.0, prevLon, prevLat, 0L, newAccM = 100.0, nearLon, prevLat, 0L))
     }
 
     @Test
     fun `worse fix but previous outside its circle replaces previous`() {
-        assertFalse(PositionPolicy.keepPrevious(prevAccM = 10.0, prevLon, prevLat, 0L, newAccM = 50.0, farLon, prevLat, 0L))
+        assertFalse(keepPrev(prevAccM = 10.0, prevLon, prevLat, 0L, newAccM = 50.0, farLon, prevLat, 0L))
     }
 
     @Test
     fun `missing accuracy never keeps previous`() {
-        assertFalse(PositionPolicy.keepPrevious(prevAccM = null, prevLon, prevLat, 0L, newAccM = 100.0, nearLon, prevLat, 0L))
-        assertFalse(PositionPolicy.keepPrevious(prevAccM = 10.0, prevLon, prevLat, 0L, newAccM = null, nearLon, prevLat, 0L))
+        assertFalse(keepPrev(prevAccM = null, prevLon, prevLat, 0L, newAccM = 100.0, nearLon, prevLat, 0L))
+        assertFalse(keepPrev(prevAccM = 10.0, prevLon, prevLat, 0L, newAccM = null, nearLon, prevLat, 0L))
     }
 
     private fun feature(lon: Double, lat: Double, acc: Double?): String {
@@ -44,31 +62,47 @@ class PositionPolicyTest {
         // User scenario: previous 15 m accuracy, new fix 45 m, previous point inside the 45 m circle.
         val prev = feature(prevLon, prevLat, 15.0)
         val fresh = feature(nearLon, prevLat, 45.0)
-        assertTrue(PositionPolicy.keepPrevious(prev, fresh))
+        assertTrue(
+            PositionPolicy.keepPrevious(
+                prev, fresh,
+                maxAccuracyM = maxAcc, maxSpeedMps = maxSpeed, stationaryMarginM = margin,
+            )
+        )
     }
 
     @Test
     fun `geojson variant - better fix replaces previous`() {
         val prev = feature(prevLon, prevLat, 45.0)
         val fresh = feature(nearLon, prevLat, 15.0)
-        assertFalse(PositionPolicy.keepPrevious(prev, fresh))
+        assertFalse(
+            PositionPolicy.keepPrevious(
+                prev, fresh,
+                maxAccuracyM = maxAcc, maxSpeedMps = maxSpeed, stationaryMarginM = margin,
+            )
+        )
     }
 
     @Test
-    fun `network-grade fix (accuracy over 100 m) is rejected`() {
-        assertTrue(PositionPolicy.keepPrevious(prevAccM = 10.0, prevLon, prevLat, 0L, newAccM = 8000.0, nearLon, prevLat, 0L))
+    fun `network-grade fix (accuracy over the max) is rejected`() {
+        assertTrue(keepPrev(prevAccM = 10.0, prevLon, prevLat, 0L, newAccM = 8000.0, nearLon, prevLat, 0L))
     }
 
     @Test
     fun `teleport spike (impossible speed, beyond accuracy circles) is rejected`() {
         // ~73 m in 1 s = 73 m/s > 40 m/s, and 73 m > 10 + 50 m of accuracy radii
-        assertTrue(PositionPolicy.keepPrevious(prevAccM = 10.0, prevLon, prevLat, 1_000L, newAccM = 50.0, farLon, prevLat, 2_000L))
+        assertTrue(keepPrev(prevAccM = 10.0, prevLon, prevLat, 1_000L, newAccM = 50.0, farLon, prevLat, 2_000L))
     }
 
     @Test
     fun `plausible fast move (within accuracy circles) is accepted`() {
         // 73 m in 10 s = 7.3 m/s, but distance covered by accuracy radii is not required at low speed
-        assertFalse(PositionPolicy.keepPrevious(prevAccM = 60.0, prevLon, prevLat, 1_000L, newAccM = 60.0, farLon, prevLat, 11_000L))
+        assertFalse(keepPrev(prevAccM = 60.0, prevLon, prevLat, 1_000L, newAccM = 60.0, farLon, prevLat, 11_000L))
+    }
+
+    @Test
+    fun `stationary jump beyond both accuracy circles is rejected when not moving`() {
+        // ~73 m apart with 10 m + 10 m circles + 10 m margin: artefact while stationary
+        assertTrue(keepPrev(prevAccM = 10.0, prevLon, prevLat, 0L, newAccM = 10.0, farLon, prevLat, 1_000L, moving = false))
     }
 
 }

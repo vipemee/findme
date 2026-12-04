@@ -51,8 +51,6 @@ class LoginFlowActivity : AppCompatActivity() {
         const val EXTRA_SIGNUP_MODE = "signup_mode"
 
         private const val TAG = "LoginFlowActivity"
-        private const val POLL_INTERVAL_MS = 5000L
-        private const val POLL_MAX_ATTEMPTS = 36 // ~3 minutes
     }
 
     private var serverHost: String = ""
@@ -210,9 +208,12 @@ class LoginFlowActivity : AppCompatActivity() {
         val token = pollToken ?: return
         scope.launch {
             var creds: MurenaClient.AppCredentials? = null
-            for (i in 0 until POLL_MAX_ATTEMPTS) {
+            // Poll interval / max attempts are user settings (AGENTS.md rule).
+            val pollIntervalMs = SecureStore.loadLoginPollIntervalMs(this@LoginFlowActivity)
+            val pollMaxAttempts = SecureStore.loadLoginPollMaxAttempts(this@LoginFlowActivity)
+            for (i in 0 until pollMaxAttempts) {
                 if (cancelled) break
-                delay(POLL_INTERVAL_MS)
+                delay(pollIntervalMs)
                 if (cancelled) break
                 try {
                     creds = MurenaClient.pollLoginFlow(endpoint, token)

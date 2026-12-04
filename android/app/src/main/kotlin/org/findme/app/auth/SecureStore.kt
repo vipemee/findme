@@ -335,13 +335,18 @@ object SecureStore {
                 JSONArray()
             }
             // Dedupe by timestamp (the service writes the local cache AND the publish path does too).
+            // Points flagged reused_last_known (last-known fix reused as a fallback) are NEVER
+            // deduped away: each reuse is a distinct recording event and must stay in the RAW trace.
             val point = JSONObject(geojson)
             val ts = point.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+            val keepDuplicates = point.optJSONObject("properties")?.optBoolean("reused_last_known", false) == true
             val deduped = JSONArray()
             for (i in 0 until arr.length()) {
                 val existing = arr.optJSONObject(i) ?: continue
-                val ets = existing.optJSONObject("properties")?.optString("timestamp", "") ?: ""
-                if (ets == ts) continue // replaced below
+                if (!keepDuplicates) {
+                    val ets = existing.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+                    if (ets == ts) continue // replaced below
+                }
                 deduped.put(existing)
             }
             deduped.put(point)
@@ -584,6 +589,142 @@ object SecureStore {
             org.findme.app.location.AdaptiveInterval.DEFAULT_RANGES
         }
     }
+
+    // --- User-editable reference values (AGENTS.md rule: thresholds, timeouts, max ages,
+    // intervals and caps are SETTINGS, never hardcoded constants) ---
+    private const val KEY_LOCATION_TIMEOUT_S = "location_timeout_s"
+    private const val KEY_LOCATION_MAX_WAIT_MS = "location_max_wait_ms"
+    private const val KEY_GOOD_ACCURACY_M = "good_accuracy_m"
+    private const val KEY_FUSED_INTERVAL_MS = "fused_interval_ms"
+    private const val KEY_FUSED_MIN_INTERVAL_MS = "fused_min_interval_ms"
+    private const val KEY_MAX_ACCURACY_M = "max_accuracy_m"
+    private const val KEY_MAX_SPEED_MPS = "max_speed_mps"
+    private const val KEY_STATIONARY_MARGIN_M = "stationary_margin_m"
+    private const val KEY_STILL_THRESHOLD_MPS2 = "still_threshold_mps2"
+    private const val KEY_STILL_AFTER_MS = "still_after_ms"
+    private const val KEY_VEHICLE_SPEED_MPS = "vehicle_speed_mps"
+    private const val KEY_WALKING_SPEED_MPS = "walking_speed_mps"
+    private const val KEY_MAP_POLL_MS = "map_poll_ms"
+    private const val KEY_TRACE_MIN_WIDTH_M = "trace_min_width_m"
+    private const val KEY_LAST_MOVING = "last_moving"
+    private const val KEY_LAST_SPEED_MPS = "last_speed_mps"
+    private const val KEY_MURENA_HTTP_TIMEOUT_MS = "murena_http_timeout_ms"
+    private const val KEY_DAV_HTTP_TIMEOUT_MS = "dav_http_timeout_ms"
+    private const val KEY_LOGIN_POLL_INTERVAL_MS = "login_poll_interval_ms"
+    private const val KEY_LOGIN_POLL_MAX_ATTEMPTS = "login_poll_max_attempts"
+
+    private fun getLongPref(context: Context, key: String, def: Long): Long =
+        try { prefs(context).getLong(key, def) } catch (e: Exception) { def }
+
+    private fun putLongPref(context: Context, key: String, v: Long) {
+        try { prefs(context).edit().putLong(key, v).apply() } catch (e: Exception) { Log.e(TAG, "Failed to store $key", e) }
+    }
+
+    private fun getFloatPref(context: Context, key: String, def: Float): Float =
+        try { prefs(context).getFloat(key, def) } catch (e: Exception) { def }
+
+    private fun putFloatPref(context: Context, key: String, v: Float) {
+        try { prefs(context).edit().putFloat(key, v).apply() } catch (e: Exception) { Log.e(TAG, "Failed to store $key", e) }
+    }
+
+    private fun getBoolPref(context: Context, key: String, def: Boolean): Boolean =
+        try { prefs(context).getBoolean(key, def) } catch (e: Exception) { def }
+
+    /** Max time (s) to wait for a location fix before falling back to the last known one. */
+    fun saveLocationTimeoutS(context: Context, v: Long) = putLongPref(context, KEY_LOCATION_TIMEOUT_S, v)
+    fun loadLocationTimeoutS(context: Context): Long = getLongPref(context, KEY_LOCATION_TIMEOUT_S, 15L)
+
+    /** Max wait (ms) for a refined fix — a ceiling, not a fixed wait. */
+    fun saveLocationMaxWaitMs(context: Context, v: Long) = putLongPref(context, KEY_LOCATION_MAX_WAIT_MS, v)
+    fun loadLocationMaxWaitMs(context: Context): Long = getLongPref(context, KEY_LOCATION_MAX_WAIT_MS, 5_000L)
+
+    /** Accuracy (m) below which a "complete" fix (speed+bearing) is accepted immediately. */
+    fun saveGoodAccuracyM(context: Context, v: Float) = putFloatPref(context, KEY_GOOD_ACCURACY_M, v)
+    fun loadGoodAccuracyM(context: Context): Float = getFloatPref(context, KEY_GOOD_ACCURACY_M, 20f)
+
+    /** Fused provider request interval (ms). */
+    fun saveFusedIntervalMs(context: Context, v: Long) = putLongPref(context, KEY_FUSED_INTERVAL_MS, v)
+    fun loadFusedIntervalMs(context: Context): Long = getLongPref(context, KEY_FUSED_INTERVAL_MS, 5_000L)
+
+    /** Fused provider min update interval (ms). */
+    fun saveFusedMinIntervalMs(context: Context, v: Long) = putLongPref(context, KEY_FUSED_MIN_INTERVAL_MS, v)
+    fun loadFusedMinIntervalMs(context: Context): Long = getLongPref(context, KEY_FUSED_MIN_INTERVAL_MS, 2_000L)
+
+    /** Fixes with a declared accuracy worse than this (m) are rejected as artefacts. */
+    fun saveMaxAccuracyM(context: Context, v: Float) = putFloatPref(context, KEY_MAX_ACCURACY_M, v)
+    fun loadMaxAccuracyM(context: Context): Float = getFloatPref(context, KEY_MAX_ACCURACY_M, 100f)
+
+    /** Implied speed (m/s) above which a jump between two fixes is a teleport artefact. */
+    fun saveMaxSpeedMps(context: Context, v: Float) = putFloatPref(context, KEY_MAX_SPEED_MPS, v)
+    fun loadMaxSpeedMps(context: Context): Float = getFloatPref(context, KEY_MAX_SPEED_MPS, 40f)
+
+    /** Extra margin (m) added to the accuracy circles in the stationary-jump check. */
+    fun saveStationaryMarginM(context: Context, v: Float) = putFloatPref(context, KEY_STATIONARY_MARGIN_M, v)
+    fun loadStationaryMarginM(context: Context): Float = getFloatPref(context, KEY_STATIONARY_MARGIN_M, 10f)
+
+    /** Accelerometer deviation (m/s²) beyond sensor noise that counts as motion. */
+    fun saveStillThresholdMps2(context: Context, v: Float) = putFloatPref(context, KEY_STILL_THRESHOLD_MPS2, v)
+    fun loadStillThresholdMps2(context: Context): Float = getFloatPref(context, KEY_STILL_THRESHOLD_MPS2, 0.4f)
+
+    /** Time (ms) without motion after which the device is considered "stopped". */
+    fun saveStillAfterMs(context: Context, v: Long) = putLongPref(context, KEY_STILL_AFTER_MS, v)
+    fun loadStillAfterMs(context: Context): Long = getLongPref(context, KEY_STILL_AFTER_MS, 90_000L)
+
+    /** GPS speed (m/s) at/above which the device is considered in a vehicle. */
+    fun saveVehicleSpeedMps(context: Context, v: Float) = putFloatPref(context, KEY_VEHICLE_SPEED_MPS, v)
+    fun loadVehicleSpeedMps(context: Context): Float = getFloatPref(context, KEY_VEHICLE_SPEED_MPS, 3.0f)
+
+    /** GPS speed (m/s) at/above which the device is considered walking. */
+    fun saveWalkingSpeedMps(context: Context, v: Float) = putFloatPref(context, KEY_WALKING_SPEED_MPS, v)
+    fun loadWalkingSpeedMps(context: Context): Float = getFloatPref(context, KEY_WALKING_SPEED_MPS, 0.5f)
+
+    /** Map refresh interval (ms) while the app is open. */
+    fun saveMapPollMs(context: Context, v: Long) = putLongPref(context, KEY_MAP_POLL_MS, v)
+    fun loadMapPollMs(context: Context): Long = getLongPref(context, KEY_MAP_POLL_MS, 45_000L)
+
+    /** Minimum visible width (m) in trace mode. */
+    fun saveTraceMinWidthM(context: Context, v: Float) = putFloatPref(context, KEY_TRACE_MIN_WIDTH_M, v)
+    fun loadTraceMinWidthM(context: Context): Float = getFloatPref(context, KEY_TRACE_MIN_WIDTH_M, 150f)
+
+    /** Last known movement state (persisted so the daemon uses the same interval as the app). */
+    fun saveMovementState(context: Context, moving: Boolean, speedMps: Float?) {
+        try {
+            val e = prefs(context).edit()
+            e.putBoolean(KEY_LAST_MOVING, moving)
+            if (speedMps != null) e.putFloat(KEY_LAST_SPEED_MPS, speedMps) else e.remove(KEY_LAST_SPEED_MPS)
+            e.apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store movement state", e)
+        }
+    }
+
+    fun loadLastMoving(context: Context): Boolean = getBoolPref(context, KEY_LAST_MOVING, true)
+
+    /** HTTP timeout (ms) of the Murena login-flow client. */
+    fun saveMurenaHttpTimeoutMs(context: Context, v: Long) = putLongPref(context, KEY_MURENA_HTTP_TIMEOUT_MS, v)
+    fun loadMurenaHttpTimeoutMs(context: Context): Long = getLongPref(context, KEY_MURENA_HTTP_TIMEOUT_MS, 15_000L)
+
+    /** HTTP timeout (ms) of the WebDAV client. */
+    fun saveDavHttpTimeoutMs(context: Context, v: Long) = putLongPref(context, KEY_DAV_HTTP_TIMEOUT_MS, v)
+    fun loadDavHttpTimeoutMs(context: Context): Long = getLongPref(context, KEY_DAV_HTTP_TIMEOUT_MS, 20_000L)
+
+    /** Login-flow polling interval (ms). */
+    fun saveLoginPollIntervalMs(context: Context, v: Long) = putLongPref(context, KEY_LOGIN_POLL_INTERVAL_MS, v)
+    fun loadLoginPollIntervalMs(context: Context): Long = getLongPref(context, KEY_LOGIN_POLL_INTERVAL_MS, 5_000L)
+
+    /** Login-flow polling max attempts. */
+    fun saveLoginPollMaxAttempts(context: Context, v: Int) {
+        try { prefs(context).edit().putInt(KEY_LOGIN_POLL_MAX_ATTEMPTS, v).apply() } catch (e: Exception) { Log.e(TAG, "Failed to store $KEY_LOGIN_POLL_MAX_ATTEMPTS", e) }
+    }
+    fun loadLoginPollMaxAttempts(context: Context): Int =
+        try { prefs(context).getInt(KEY_LOGIN_POLL_MAX_ATTEMPTS, 36) } catch (e: Exception) { 36 }
+
+    /** Last GPS speed (m/s), null when unknown. */
+    fun loadLastSpeedMps(context: Context): Float? =
+        try {
+            val p = prefs(context)
+            if (!p.contains(KEY_LAST_SPEED_MPS)) null else p.getFloat(KEY_LAST_SPEED_MPS, -1f).takeIf { it >= 0f }
+        } catch (e: Exception) { null }
 
     // Join request pending admin approval: invite link used +
     // serialized MLS join bundle (private keys of the published KeyPackage, to restore in

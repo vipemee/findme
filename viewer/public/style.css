@@ -75,9 +75,14 @@ table.cmp { border-collapse: collapse; width: 100%; font-size: 13px; background:
 table.cmp th, table.cmp td { border: 1px solid #e2e8f0; padding: 6px 10px; text-align: left; }
 table.cmp th { background: #f1f5f9; }
 td.diff { background: #fef3c7; font-weight: bold; }
+.legend { background: rgba(255,255,255,.92); border-radius: 8px; padding: 8px 12px; font-size: 11px; line-height: 1.7; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+.legend .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.legend b { font-size: 12px; }
 .tab { flex: 1; padding: 6px 4px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f1f5f9; cursor: pointer; font-size: 12px; }
 .tab.on { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
 .gj-label { color: #7dd3fc; font-weight: bold; }
 .gj-point { display: block; border-radius: 4px; padding: 1px 2px; }
-.gj-point.active { background: #f59e0b; color: #111; }
+.gj-point.active { background: #F0E442; color: #111; outline: 2px solid #111; }        /* normal point */
+.gj-point.manual.active { background: #009E73; color: #fff; }                            /* manual refresh */
+.gj-point.rejected.active { background: #D55E00; color: #fff; outline: 2px dashed #111; } /* rejected by the filter */
 .leaflet-popup-content { font-size: 12px; }

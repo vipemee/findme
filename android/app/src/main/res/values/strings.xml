@@ -40,6 +40,28 @@
     <string name="freq_walking">Walking</string>
     <string name="freq_stopped">Stopped</string>
 
+    <!-- Location & map reference values (all user-editable settings, AGENTS.md rule) -->
+    <string name="section_location">Reference values (advanced)</string>
+    <string name="section_location_summary">Thresholds, timeouts and intervals used by the location engine, the map and the network. Advanced — change only if you know what you are doing.</string>
+    <string name="set_location_timeout">Location fix timeout (s)</string>
+    <string name="set_max_wait">Max wait for a refined fix (s)</string>
+    <string name="set_good_accuracy">"Good fix" accuracy (m)</string>
+    <string name="set_fused_interval">Fused provider update interval (s)</string>
+    <string name="set_fused_min_interval">Fused provider min update interval (s)</string>
+    <string name="set_max_accuracy">Max accepted accuracy (m)</string>
+    <string name="set_max_speed">Max plausible speed (m/s)</string>
+    <string name="set_vehicle_speed">Vehicle speed threshold (m/s)</string>
+    <string name="set_walking_speed">Walking speed threshold (m/s)</string>
+    <string name="set_still_threshold">Motion threshold (m/s²)</string>
+    <string name="set_still_after">Stopped after (s) without motion</string>
+    <string name="set_map_poll">Map refresh interval (s)</string>
+    <string name="set_trace_min_width">Min trace width on map (m)</string>
+    <string name="set_murena_http_timeout">Murena login HTTP timeout (s)</string>
+    <string name="set_dav_http_timeout">WebDAV HTTP timeout (s)</string>
+    <string name="set_login_poll_interval">Login poll interval (s)</string>
+    <string name="set_login_poll_attempts">Login poll max attempts</string>
+    <string name="fixing">fixing…</string>
+
     <!-- Map (app home screen) -->
     <string name="menu_paste_invite">Paste invite link</string>
     <string name="menu_settings">Settings</string>

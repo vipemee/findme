@@ -10,8 +10,8 @@ import kotlin.math.sqrt
 
 /**
  * Motion detection via accelerometer (ADR 10): low-pass filter on the vector norm,
- * deviation beyond a threshold = motion; otherwise "stopped" after STILL_AFTER_MS.
- * No wakelock: the sensor is sampled by the system.
+ * deviation beyond a threshold (user setting) = motion; otherwise "stopped" after a
+ * configurable stillness delay (user setting). No wakelock: the sensor is sampled by the system.
  */
 class MovementDetector(
     context: Context,
@@ -20,6 +20,10 @@ class MovementDetector(
 
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+
+    // Thresholds are user settings (AGENTS.md rule: never hardcoded constants).
+    private val stillThresholdMps2 = org.findme.app.auth.SecureStore.loadStillThresholdMps2(context)
+    private val stillAfterMs = org.findme.app.auth.SecureStore.loadStillAfterMs(context)
 
     private var gravity = 0.0
     private var initialized = false
@@ -55,7 +59,7 @@ class MovementDetector(
         gravity = 0.9 * gravity + 0.1 * mag // low-pass
         val delta = abs(mag - gravity)
         val now = System.currentTimeMillis()
-        if (delta > STILL_THRESHOLD_MPS2) {
+        if (delta > stillThresholdMps2) {
             stillSince = 0L
             if (!moving) {
                 moving = true
@@ -63,7 +67,7 @@ class MovementDetector(
             }
         } else {
             if (stillSince == 0L) stillSince = now
-            if (moving && now - stillSince > STILL_AFTER_MS) {
+            if (moving && now - stillSince > stillAfterMs) {
                 moving = false
                 onChange(false)
             }
@@ -73,7 +77,24 @@ class MovementDetector(
     override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
 
     companion object {
-        private const val STILL_THRESHOLD_MPS2 = 0.4 // m/s² beyond sensor noise
-        private const val STILL_AFTER_MS = 90_000L   // 1 min 30 without motion = "stopped"
+        /**
+         * One-shot motion sample for the daemon (app closed): registers the accelerometer,
+         * waits up to [waitMs] for a motion event. Returns true when motion was detected,
+         * false when the device stayed still, and true when there is no accelerometer
+         * (assume moving — the safe choice for the recording interval).
+         */
+        suspend fun sampleMotion(context: Context, waitMs: Long = 2_000L): Boolean {
+            val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+            if (sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) == null) return true
+            val latch = java.util.concurrent.CountDownLatch(1)
+            val detector = MovementDetector(context) { moving -> if (moving) latch.countDown() }
+            detector.start()
+            try {
+                latch.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                return detector.moving
+            } finally {
+                detector.stop()
+            }
+        }
     }
 }
