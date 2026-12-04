@@ -105,4 +105,48 @@ class PositionPolicyTest {
         assertTrue(keepPrev(prevAccM = 10.0, prevLon, prevLat, 0L, newAccM = 10.0, farLon, prevLat, 1_000L, moving = false))
     }
 
+    private fun featureAt(lon: Double, lat: Double, acc: Double?, ts: String): String {
+        val accJson = if (acc == null) "null" else acc.toString()
+        return """{"type":"Feature","geometry":{"type":"Point","coordinates":[$lon,$lat]},"properties":{"timestamp":"$ts","accuracy_m":$accJson,"provider":"gps"}}"""
+    }
+
+    private fun displayed(prev: String?, fresh: String) = PositionPolicy.displayedCurrent(
+        prev, fresh,
+        maxAccuracyM = maxAcc, maxSpeedMps = maxSpeed, stationaryMarginM = margin,
+    )
+
+    @Test
+    fun `displayedCurrent - better fix is displayed as-is`() {
+        val prev = featureAt(prevLon, prevLat, 45.0, "2026-11-29T12:00:00.000Z")
+        val fresh = featureAt(nearLon, prevLat, 15.0, "2026-11-29T12:05:00.000Z")
+        org.junit.Assert.assertEquals(fresh, displayed(prev, fresh))
+    }
+
+    @Test
+    fun `displayedCurrent - kept point is re-stamped with the replaced fix datetime, own timestamp unchanged`() {
+        val prev = featureAt(prevLon, prevLat, 15.0, "2026-11-29T12:00:00.000Z")
+        val fresh = featureAt(nearLon, prevLat, 45.0, "2026-11-29T12:05:00.000Z") // worse, previous inside its circle
+        val cur = org.json.JSONObject(displayed(prev, fresh))
+        val props = cur.getJSONObject("properties")
+        // Replaced (fresh) fix's datetime is exposed for display…
+        org.junit.Assert.assertEquals("2026-11-29T12:05:00.000Z", props.getString(PositionPolicy.PROP_REPLACED_TIMESTAMP))
+        // …but the point's own timestamp and coordinates stay those of the kept point.
+        org.junit.Assert.assertEquals("2026-11-29T12:00:00.000Z", props.getString("timestamp"))
+        org.junit.Assert.assertEquals(prevLon, cur.getJSONObject("geometry").getJSONArray("coordinates").getDouble(0), 1e-9)
+        org.junit.Assert.assertEquals(15.0, props.getDouble("accuracy_m"), 1e-9)
+        org.junit.Assert.assertEquals("2026-11-29T12:05:00.000Z", PositionPolicy.displayTimestamp(props))
+    }
+
+    @Test
+    fun `displayedCurrent - no previous point displays the fresh fix`() {
+        val fresh = featureAt(nearLon, prevLat, 15.0, "2026-11-29T12:05:00.000Z")
+        org.junit.Assert.assertEquals(fresh, displayed(null, fresh))
+    }
+
+    @Test
+    fun `displayTimestamp falls back to the point's own timestamp`() {
+        val p = org.json.JSONObject(featureAt(prevLon, prevLat, 15.0, "2026-11-29T12:00:00.000Z")).getJSONObject("properties")
+        org.junit.Assert.assertEquals("2026-11-29T12:00:00.000Z", PositionPolicy.displayTimestamp(p))
+    }
+
 }

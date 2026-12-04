@@ -140,7 +140,9 @@ class LocationForegroundService : Service() {
                 // the history but the previous position stays the displayed current one.
                 // (The AGE of the previous point plays no role in this decision.)
                 val previous = SecureStore.loadOwnLastPosition(this)
-                val current = if (PositionPolicy.keepPrevious(this, previous, geojson, moving = detector?.moving ?: true)) previous!! else geojson
+                // If the previous point is kept (reused), it is stamped with the replaced
+                // (fresh) fix's datetime so the live display and the trace show it.
+                val current = PositionPolicy.displayedCurrent(this, previous, geojson, moving = detector?.moving ?: true)
                 // LOCAL STORAGE IS ALWAYS WRITTEN (local-first): works with no account at all;
                 // Murena (when present) is only a backup of this local trace.
                 SecureStore.saveOwnLastPosition(this, current)
@@ -177,7 +179,11 @@ class LocationForegroundService : Service() {
                         solo = SoloSync.prepare(this, WebDavClient(), account, base, SecureStore.getOrCreateMemberId(this))
                     }
                     // Offline: the queue is flushed to the private folder first.
-                    PositionOutbox.flush(this) { pending -> solo!!.publishPosition(this, pending) }
+                    // Flushed raw points go to the history only: the displayed current
+                    // position must NOT be overwritten by an unchecked point (PositionPolicy).
+                    PositionOutbox.flush(this) { pending ->
+                        solo!!.publishPosition(this, pending, currentGeojson = SecureStore.loadOwnLastPosition(this) ?: pending)
+                    }
                     solo!!.publishPosition(this, geojson, currentGeojson = current)
                     solo!!.purgeRetention(SecureStore.loadUserRetentionDays(this))
                 } else {

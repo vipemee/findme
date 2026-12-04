@@ -15,6 +15,64 @@ import kotlin.math.sqrt
 object PositionPolicy {
 
     /**
+     * Property set on a kept (reused) displayed point: datetime of the fresh fix that was
+     * replaced by the kept point (the phone did not move, or the new fix was less accurate).
+     * Displays show this instead of the point's own (stale) timestamp.
+     */
+    const val PROP_REPLACED_TIMESTAMP = "replaced_timestamp"
+
+    /**
+     * The GeoJSON to DISPLAY as the current position: the fresh fix, unless the policy keeps
+     * the previous point — in which case the previous point is reused but stamped with the
+     * REPLACED (fresh) fix's datetime in [PROP_REPLACED_TIMESTAMP], so the trace and the live
+     * display show when the last fresh measurement arrived instead of the stale time of the
+     * kept coordinates. The point's own timestamp is left unchanged (the raw/filtered join
+     * by timestamp stays valid).
+     */
+    fun displayedCurrent(
+        context: android.content.Context,
+        previousGeoJson: String?,
+        freshGeoJson: String,
+        moving: Boolean = true,
+    ): String = displayedCurrent(
+        previousGeoJson, freshGeoJson, moving,
+        maxAccuracyM = org.findme.app.auth.SecureStore.loadMaxAccuracyM(context).toDouble(),
+        maxSpeedMps = org.findme.app.auth.SecureStore.loadMaxSpeedMps(context).toDouble(),
+        stationaryMarginM = org.findme.app.auth.SecureStore.loadStationaryMarginM(context).toDouble(),
+    )
+
+    /** GeoJSON variant of [displayedCurrent] (org.json is available on Android). */
+    fun displayedCurrent(
+        previousGeoJson: String?,
+        freshGeoJson: String,
+        moving: Boolean = true,
+        maxAccuracyM: Double,
+        maxSpeedMps: Double,
+        stationaryMarginM: Double,
+    ): String {
+        if (previousGeoJson.isNullOrEmpty()) return freshGeoJson
+        if (!keepPrevious(previousGeoJson, freshGeoJson, moving, maxAccuracyM, maxSpeedMps, stationaryMarginM)) {
+            return freshGeoJson
+        }
+        return try {
+            val kept = JSONObject(previousGeoJson)
+            val replacedTs = JSONObject(freshGeoJson).optJSONObject("properties")?.optString("timestamp", "") ?: ""
+            if (replacedTs.isNotEmpty()) {
+                kept.optJSONObject("properties")?.put(PROP_REPLACED_TIMESTAMP, replacedTs)
+            }
+            kept.toString()
+        } catch (e: Exception) {
+            previousGeoJson
+        }
+    }
+
+    /** The datetime to display for a point: the replaced (fresh) fix's time when kept, else its own. */
+    fun displayTimestamp(properties: JSONObject?): String {
+        val replaced = properties?.optString(PROP_REPLACED_TIMESTAMP, "") ?: ""
+        return if (replaced.isNotEmpty()) replaced else properties?.optString("timestamp", "") ?: ""
+    }
+
+    /**
      * Runtime variant: reads the thresholds from the user settings (AGENTS.md rule:
      * never hardcoded constants) and delegates to the pure GeoJSON variant.
      */

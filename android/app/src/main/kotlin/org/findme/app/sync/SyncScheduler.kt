@@ -103,7 +103,10 @@ class SyncReceiver : BroadcastReceiver() {
                                 appContext, WebDavClient(), account, base,
                                 SecureStore.getOrCreateMemberId(appContext),
                             )
-                            PositionOutbox.flush(appContext) { pending -> solo.publishPosition(appContext, pending) }
+                            // Flushed raw points go to the history only — never overwrite the displayed position.
+                            PositionOutbox.flush(appContext) { pending ->
+                                solo.publishPosition(appContext, pending, currentGeojson = SecureStore.loadOwnLastPosition(appContext) ?: pending)
+                            }
                             solo.purgeRetention(SecureStore.loadUserRetentionDays(appContext))
                             // Daemon mode: if sharing is active, the wake-up also
                             // grabs a GPS position and publishes it (the app doesn't need to be open).
@@ -119,7 +122,10 @@ class SyncReceiver : BroadcastReceiver() {
                 val sync = GroupSync.forSession(WebDavClient(), engine, session, SecureStore.loadAccount(appContext))
                 // Offline queue: re-send pending positions as soon as the
                 // network is back, even if the app is closed.
-                PositionOutbox.flush(appContext) { pending -> sync.publishPosition(appContext, pending) }
+                // Flushed raw points go to the history only — never overwrite the displayed position.
+                PositionOutbox.flush(appContext) { pending ->
+                    sync.publishPosition(appContext, pending, currentGeojson = SecureStore.loadOwnLastPosition(appContext) ?: pending)
+                }
                 // Daemon mode: same, the current position is published even with the app closed.
                 val account = SecureStore.loadAccount(appContext)
                 if (account != null) {
@@ -183,14 +189,25 @@ class SyncReceiver : BroadcastReceiver() {
             val geojson = org.findme.app.location.LocationProvider.buildGeoJson(loc)
             // RAW trace always gets the fresh fix.
             SecureStore.saveOwnTracePointRaw(context, geojson, retention)
+            // Same display policy as the foreground service: the displayed current position is
+            // the fresh fix only if it passes PositionPolicy, else the previous point is kept
+            // (re-stamped with the replaced fix's datetime).
+            val previous = SecureStore.loadOwnLastPosition(context)
+            val current = org.findme.app.location.PositionPolicy.displayedCurrent(
+                context, previous, geojson, moving = SecureStore.loadLastMoving(context),
+            )
+            SecureStore.saveOwnLastPosition(context, current)
+            if (current != previous) {
+                SecureStore.saveOwnTracePoint(context, current, retention)
+            }
             try {
-                solo?.publishPosition(context, geojson)
+                solo?.publishPosition(context, geojson, currentGeojson = current)
             } catch (e: Exception) {
                 PositionOutbox.enqueue(context, geojson)
                 LogFile.log(TAG, "daemon solo queued: ${e.message}")
             }
             try {
-                group?.publishPosition(context, geojson)
+                group?.publishPosition(context, geojson, currentGeojson = current)
             } catch (e: Exception) {
                 LogFile.log(TAG, "daemon group failed: ${e.message}")
             }

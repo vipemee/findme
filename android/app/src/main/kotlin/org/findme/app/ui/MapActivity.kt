@@ -194,9 +194,16 @@ class MapActivity : AppCompatActivity() {
             var prev: String? = null
             for (p in pts) {
                 val gj = p.toString()
-                val cur = if (org.findme.app.location.PositionPolicy.keepPrevious(this@MapActivity, prev, gj)) prev!! else gj
-                if (cur != prev) filtered.put(JSONObject(cur))
-                prev = cur
+                if (prev != null && org.findme.app.location.PositionPolicy.keepPrevious(this@MapActivity, prev, gj)) {
+                    // Kept: re-stamp the last displayed point with the replaced fix's datetime.
+                    if (filtered.length() > 0) {
+                        val restamped = org.findme.app.location.PositionPolicy.displayedCurrent(this@MapActivity, prev, gj)
+                        filtered.put(filtered.length() - 1, JSONObject(restamped))
+                    }
+                } else {
+                    filtered.put(JSONObject(gj))
+                    prev = gj
+                }
             }
             SecureStore.saveOwnTrace(this, filtered)
             LogFile.log(TAG, "filtered trace rebuilt from raw history: ${filtered.length()} / ${pts.size} points kept")
@@ -559,7 +566,9 @@ class MapActivity : AppCompatActivity() {
                     // Display policy: keep the previous position as current if it is more
                     // accurate and lies inside the new fix's accuracy circle.
                     val previous = SecureStore.loadOwnLastPosition(this@MapActivity)
-                    val current = if (org.findme.app.location.PositionPolicy.keepPrevious(this@MapActivity, previous, geojson)) previous!! else geojson
+                    // If the previous point is kept (reused), it is stamped with the replaced
+                    // (fresh) fix's datetime so the live display and the trace show it.
+                    val current = org.findme.app.location.PositionPolicy.displayedCurrent(this@MapActivity, previous, geojson)
                     // A manual refresh also updates the histories (like the background service):
                     // raw point always, filtered point only if it becomes the current position.
                     SecureStore.saveOwnLastPosition(this@MapActivity, current)
@@ -619,7 +628,10 @@ class MapActivity : AppCompatActivity() {
             val engine = MlsEngines.get()
             val sync = GroupSync.forSession(dav, engine, session, SecureStore.loadAccount(this@MapActivity))
             try {
-                PositionOutbox.flush(this@MapActivity) { pending -> sync.publishPosition(this@MapActivity, pending) }
+                // Flushed raw points go to the history only — never overwrite the displayed position.
+                PositionOutbox.flush(this@MapActivity) { pending ->
+                    sync.publishPosition(this@MapActivity, pending, currentGeojson = SecureStore.loadOwnLastPosition(this@MapActivity) ?: pending)
+                }
             } catch (e: Exception) {
                 LogFile.log(TAG, "flush outbox: ${e.message}")
             }
@@ -637,7 +649,10 @@ class MapActivity : AppCompatActivity() {
         )
         val solo = SoloSync.prepare(this@MapActivity, dav, account, base, SecureStore.getOrCreateMemberId(this@MapActivity))
         try {
-            PositionOutbox.flush(this@MapActivity) { pending -> solo.publishPosition(this@MapActivity, pending) }
+            // Flushed raw points go to the history only — never overwrite the displayed position.
+            PositionOutbox.flush(this@MapActivity) { pending ->
+                solo.publishPosition(this@MapActivity, pending, currentGeojson = SecureStore.loadOwnLastPosition(this@MapActivity) ?: pending)
+            }
         } catch (e: Exception) {
             LogFile.log(TAG, "flush outbox solo: ${e.message}")
         }
@@ -652,6 +667,7 @@ class MapActivity : AppCompatActivity() {
     private var traceMode = false
     private var tracePoints: JSONArray = JSONArray()
     private var highlightMarker: Marker? = null
+    private var highlightPolygon: Polygon? = null // accuracy circle of the highlighted trace point
 
     /** Provisional (coarse) fix shown while waiting for a refined one. */
     private var provisionalMarker: Marker? = null
@@ -663,7 +679,10 @@ class MapActivity : AppCompatActivity() {
      * previous one in place; the final (qualified) fix replaces it via drawPoints().
      */
     private fun drawProvisionalPoint(loc: android.location.Location) {
+        if (traceMode) return // trace mode shows the heatmap, never a live point
         val m = map ?: return
+        // Only ONE point on the live display: the provisional fix replaces the previous one.
+        clearPointLayers()
         val feature = org.findme.app.location.LocationProvider.buildGeoJson(loc)
         val f = JSONObject(feature)
         val c = f.getJSONObject("geometry").getJSONArray("coordinates")
@@ -696,13 +715,26 @@ class MapActivity : AppCompatActivity() {
         provisionalPolygon = null
     }
 
+    /** Removes all live-display point markers/circles/lines (the lists are cleared too). */
+    private fun clearPointLayers() {
+        val m = map ?: return
+        for (marker in markers) m.removeMarker(marker)
+        for (polygon in polygons) m.removePolygon(polygon)
+        for (line in lines) m.removePolyline(line)
+        markers.clear()
+        polygons.clear()
+        lines.clear()
+    }
+
     /** Toggles between the "live positions" view and the "my trace" view (heatmap + timeline). */
     /** "Live position" button: back to live mode, refresh the data and focus on the current position. */
     private fun showLive() {
         traceMode = false
         binding.llTracePanel.visibility = android.view.View.GONE
         highlightMarker?.let { map?.removeMarker(it) }
+        highlightPolygon?.let { map?.removePolygon(it) }
         highlightMarker = null
+        highlightPolygon = null
         userMovedCamera = false
         updateFabUi()
         refreshPositions() // updates the data AND focuses on the current position
@@ -772,14 +804,11 @@ class MapActivity : AppCompatActivity() {
      */
     private fun drawHeatmap(points: JSONArray) {
         val m = map ?: return
-        for (marker in markers) m.removeMarker(marker)
-        for (polygon in polygons) m.removePolygon(polygon)
-        for (line in lines) m.removePolyline(line)
-        markers.clear()
-        polygons.clear()
-        lines.clear()
+        clearPointLayers()
         highlightMarker?.let { m.removeMarker(it) }
+        highlightPolygon?.let { m.removePolygon(it) }
         highlightMarker = null
+        highlightPolygon = null
         clearProvisional()
 
         if (points.length() == 0) return
@@ -922,21 +951,38 @@ class MapActivity : AppCompatActivity() {
         highlightTracePoint(points.length() - 1)
     }
 
-    /** Highlights the trace point at the given index and shows its timestamp. */
+    /**
+     * Highlights the trace point at the given index: marker with the datetime (the replaced
+     * fix's time when the point was kept) + accuracy value, and its accuracy circle — same
+     * information as a live-mode point.
+     */
     private fun highlightTracePoint(index: Int) {
         if (index < 0 || index >= tracePoints.length()) return
         val m = map ?: return
         val f = tracePoints.getJSONObject(index)
         val c = f.getJSONObject("geometry").getJSONArray("coordinates")
         val ll = LatLng(c.getDouble(1), c.getDouble(0))
-        val ts = formatLocalTs(f.optJSONObject("properties")?.optString("timestamp", "?") ?: "?")
+        val p = f.optJSONObject("properties")
+        val ts = formatLocalTs(org.findme.app.location.PositionPolicy.displayTimestamp(p).ifEmpty { "?" })
+        val acc = p?.optDouble("accuracy_m", Double.NaN)?.takeIf { !it.isNaN() && it > 0 }
+        val accLabel = if (acc != null) String.format(Locale.US, "±%.0f m", acc) else null
         highlightMarker?.let { m.removeMarker(it) }
+        highlightPolygon?.let { m.removePolygon(it) }
         highlightMarker = m.addMarker(
             MarkerOptions()
                 .position(ll)
                 .title(getString(R.string.trace_time_at, ts))
+                .snippet(accLabel ?: "")
         )
-        binding.tvTraceTime.text = getString(R.string.trace_time_at, ts)
+        if (acc != null) {
+            highlightPolygon = m.addPolygon(
+                PolygonOptions()
+                    .addAll(circlePoints(ll, acc))
+                    .fillColor(0x2633AAFF)
+                    .strokeColor(0x9933AAFF.toInt())
+            )
+        }
+        binding.tvTraceTime.text = if (accLabel != null) "$ts  $accLabel" else ts
     }
 
     /**
@@ -958,12 +1004,7 @@ class MapActivity : AppCompatActivity() {
 
     private fun drawPoints(points: JSONArray) {
         val m = map ?: return
-        for (marker in markers) m.removeMarker(marker)
-        for (polygon in polygons) m.removePolygon(polygon)
-        for (line in lines) m.removePolyline(line)
-        markers.clear()
-        polygons.clear()
-        lines.clear()
+        clearPointLayers()
         clearProvisional()
 
         val all = mutableListOf<LatLng>()
@@ -975,7 +1016,8 @@ class MapActivity : AppCompatActivity() {
                 all.add(ll)
 
                 val p = f.optJSONObject("properties")
-                val title = formatLocalTs(p?.optString("timestamp", "?") ?: "?")
+                // Kept (reused) points show the replaced fix's datetime instead of their own.
+                val title = formatLocalTs(org.findme.app.location.PositionPolicy.displayTimestamp(p).ifEmpty { "?" })
                 val snippet = StringBuilder()
                 if (p != null) {
                     val acc = p.optDouble("accuracy_m", Double.NaN)
