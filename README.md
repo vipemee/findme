@@ -39,7 +39,6 @@ FindMe/
 ├── android/   Native Kotlin Android client (org.findme.app) — core of the MVP
 ├── docs/      Architecture, Murena WebDAV backend, decisions (ADR)
 ├── server/    Dedicated Node+TS+PostgreSQL server (zero-knowledge relay) — V2 option
-├── web/       TypeScript web app "find my phone" — V2 (requires the dedicated server, CORS)
 └── docker/    Dedicated server deployment (Docker Compose: PostgreSQL + ntfy + server) — V2
 ```
 
@@ -113,7 +112,6 @@ offers them to you with one tap.
 - Dedicated server (V2): `cd server && npm install && npx prisma migrate dev && npm run dev`;
   deployment: `cd docker && cp .env.example .env && docker compose up -d --build` (behind a TLS
   reverse proxy in production — FindMe requires HTTPS).
-- Web (V2): `cd web && npm install && npm run dev`
 - Viewer (local webapp / Electron desktop app): separate repo [`vipemee/findme-viewer`](https://github.com/vipemee/findme-viewer) — `npm start` (web), `npm run electron` (desktop), `npm run dist` (release builds).
 
 ## License

@@ -7,7 +7,6 @@ bienvenue — code, documentation, tests, traductions, rapports de bug.
 
 - `server/` — backend Node.js + TypeScript + PostgreSQL (Fastify, Prisma)
 - `android/` — client Android Kotlin (`org.findme.app`)
-- `web/` — web app TypeScript (V2)
 - `docker/` — déploiement auto-hébergé (Docker Compose)
 - `docs/` — architecture et décisions
 
