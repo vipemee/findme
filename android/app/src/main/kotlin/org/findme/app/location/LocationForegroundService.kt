@@ -13,7 +13,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
@@ -68,6 +67,7 @@ class LocationForegroundService : Service() {
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var detector: MovementDetector? = null
+    private var motionWatcher: SignificantMotionWatcher? = null
     private var lastSpeed: Float? = null
     private var loopStarted = false
 
@@ -79,6 +79,8 @@ class LocationForegroundService : Service() {
         createNotificationChannel()
         detector = MovementDetector(this)
         detector?.start()
+        // Ultra-low-power wake-up on movement start (one-shot hardware trigger, re-armed).
+        motionWatcher = SignificantMotionWatcher(this).also { it.start() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -119,22 +121,63 @@ class LocationForegroundService : Service() {
                 return
             }
             var geojson: String? = null
+            var machine = MovementStateMachine()
             try {
                 val retention = SecureStore.loadUserRetentionDays(this)
                 val loc = LocationProvider.getFreshLocation(this) { provisional ->
                     // Coarse provisional fixes received while waiting for a refined one go to
-                    // the RAW trace verbatim — only the qualified fix can reach the filtered trace.
+                    // the RAW trace verbatim (flagged provisional) — only the qualified fix can
+                    // reach the filtered trace.
                     try {
-                        SecureStore.saveOwnTracePointRaw(this, LocationProvider.buildGeoJson(provisional), retention)
+                        SecureStore.saveOwnTracePointRaw(
+                            this,
+                            LocationProvider.stampGeoJson(
+                                LocationProvider.buildGeoJson(provisional),
+                                SecureStore.loadLastIntervalMs(this),
+                                provisional = true,
+                            ),
+                            retention,
+                        )
                     } catch (e: Exception) {
                         LogFile.log(TAG, "raw provisional point: ${e.message}")
                     }
                 }
                 lastSpeed = if (loc.hasSpeed()) loc.speed else null
-                // Persist the movement state so the daemon (app closed) uses the same
+                // Persist the raw movement inputs so the daemon (app closed) uses the same
                 // interval rule as this foreground loop.
                 SecureStore.saveMovementState(this, detector?.moving ?: true, lastSpeed)
-                geojson = LocationProvider.buildGeoJson(loc)
+                // Feed the shared movement state machine (asymmetric hysteresis: fast upgrade,
+                // slow downgrade — a traffic jam does not reclassify the device).
+                machine = MovementStateMachine(
+                    state = MovementState.fromLabel(SecureStore.loadMovementClass(this)),
+                    candidate = SecureStore.loadMovementCandidate(this)?.let { MovementState.fromLabel(it) },
+                    candidateSinceMs = SecureStore.loadMovementCandidateSince(this),
+                )
+                val speedAgeMs = if (lastSpeed != null) {
+                    System.currentTimeMillis() - SecureStore.loadLastSpeedAtMs(this)
+                } else {
+                    Long.MAX_VALUE
+                }
+                val prevState = machine.state
+                machine.evaluate(
+                    moving = detector?.moving ?: true,
+                    speedMps = lastSpeed,
+                    speedAgeMs = speedAgeMs,
+                    nowMs = System.currentTimeMillis(),
+                    vehicleSpeedMps = SecureStore.loadVehicleSpeedMps(this),
+                    walkingSpeedMps = SecureStore.loadWalkingSpeedMps(this),
+                    speedMaxAgeMs = SecureStore.loadSpeedMaxAgeMs(this),
+                    upgradeConfirmMs = SecureStore.loadMovementUpgradeConfirmMs(this),
+                    downgradeAfterMs = SecureStore.loadMovementDowngradeAfterMs(this),
+                )
+                SecureStore.saveMovementClass(this, machine.state.label, machine.candidate?.label, machine.candidateSinceMs)
+                if (machine.state != prevState) {
+                    val detail = "${prevState.label}->${machine.state.label}"
+                    LogFile.log(TAG, "movement state change: $detail")
+                    SecureStore.logEvent(this, "movement_state", detail)
+                    SecureStore.saveOwnTraceEvent(this, "movement_state", detail, retention)
+                }
+                geojson = LocationProvider.stampGeoJson(LocationProvider.buildGeoJson(loc), SecureStore.loadLastIntervalMs(this))
                 // Display policy: if the new fix is less accurate than the previous one and the
                 // previous point is inside the new accuracy circle, the new point still goes to
                 // the history but the previous position stays the displayed current one.
@@ -205,9 +248,19 @@ class LocationForegroundService : Service() {
             }
             // Re-arm the wake-up alarm at every cycle: even if it was lost (Doze, kill),
             // the foreground loop keeps the daemon alive while the app process lives.
-            // The alarm interval follows the same movement-based rule as this loop.
+            // The alarm interval follows the same movement state as this loop.
             SyncScheduler.enqueue(this)
-            delay(AdaptiveInterval.next(this, detector?.moving ?: true, lastSpeed, SecureStore.loadIntervalPresets(this)))
+            val interval = AdaptiveInterval.next(this, machine.state, SecureStore.loadIntervalPresets(this))
+            SecureStore.saveLastIntervalMs(this, interval)
+            LogFile.log(TAG, "next cycle in ${interval / 1000} s (state=${machine.state.label})")
+            // Sleep until the next cycle OR until the significant-motion trigger fires:
+            // when movement starts, the next point is taken immediately instead of waiting
+            // for the full (possibly "stopped") interval.
+            val wokeOnMotion = motionWatcher?.awaitTrigger(interval) == true
+            if (wokeOnMotion) {
+                SecureStore.logEvent(this, "significant_motion", "state=${machine.state.label}")
+                SecureStore.saveOwnTraceEvent(this, "significant_motion", "state=${machine.state.label}", SecureStore.loadUserRetentionDays(this))
+            }
         }
     }
 
@@ -216,6 +269,7 @@ class LocationForegroundService : Service() {
         loopStarted = false
         scope.cancel()
         detector?.stop()
+        motionWatcher?.stop()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

@@ -33,12 +33,17 @@ class MovementDetector(
     var moving: Boolean = false
         private set
 
-    fun start() {
+    fun start(handler: android.os.Handler? = null) {
         if (accelerometer == null) {
             moving = true // no sensor: assume the device is moving
             return
         }
-        sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_NORMAL)
+        if (handler != null) {
+            sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_NORMAL, handler)
+        } else {
+            // Caller thread must have a Looper (main thread in the foreground service).
+            sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_NORMAL)
+        }
     }
 
     fun stop() {
@@ -88,12 +93,17 @@ class MovementDetector(
             if (sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) == null) return true
             val latch = java.util.concurrent.CountDownLatch(1)
             val detector = MovementDetector(context) { moving -> if (moving) latch.countDown() }
-            detector.start()
+            // The daemon calls this from a Dispatchers.IO thread, which has NO Looper:
+            // registerListener without a Handler would throw there — use a HandlerThread.
+            val thread = android.os.HandlerThread("motion-sample").apply { start() }
+            val handler = android.os.Handler(thread.looper)
             try {
+                detector.start(handler)
                 latch.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
                 return detector.moving
             } finally {
                 detector.stop()
+                thread.quitSafely()
             }
         }
     }

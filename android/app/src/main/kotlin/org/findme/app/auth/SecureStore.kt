@@ -391,6 +391,29 @@ object SecureStore {
         appendTracePoint(context, KEY_OWN_TRACE_RAW, geojson, retentionDays)
     }
 
+    /**
+     * Appends a non-position EVENT to the RAW trace (wake-ups, movement-state changes, manual
+     * refreshes…): a GeoJSON Feature with null geometry and an "event" property, so the trace
+     * keeps a timeline of what triggered the different sampling rates.
+     */
+    fun saveOwnTraceEvent(context: Context, event: String, detail: String = "", retentionDays: Int = 0) {
+        try {
+            val ts = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+                .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                .format(java.util.Date())
+            val f = JSONObject()
+                .put("type", "Feature")
+                .put("geometry", JSONObject.NULL)
+                .put("properties", JSONObject()
+                    .put("timestamp", ts)
+                    .put("event", event)
+                    .put("detail", detail))
+            appendTracePoint(context, KEY_OWN_TRACE_RAW, f.toString(), retentionDays)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to cache trace event", e)
+        }
+    }
+
     /** Remembers (or forgets) the sealed key passphrase, encrypted at rest. */
     fun saveSealedKeyPassphrase(context: Context, passphrase: String?) {
         try {
@@ -608,6 +631,14 @@ object SecureStore {
     private const val KEY_TRACE_MIN_WIDTH_M = "trace_min_width_m"
     private const val KEY_LAST_MOVING = "last_moving"
     private const val KEY_LAST_SPEED_MPS = "last_speed_mps"
+    private const val KEY_LAST_SPEED_AT_MS = "last_speed_at_ms"
+    private const val KEY_MOVEMENT_CLASS = "movement_class"
+    private const val KEY_MOVEMENT_CANDIDATE = "movement_candidate"
+    private const val KEY_MOVEMENT_CANDIDATE_SINCE = "movement_candidate_since"
+    private const val KEY_UPGRADE_CONFIRM_MS = "movement_upgrade_confirm_ms"
+    private const val KEY_DOWNGRADE_AFTER_MS = "movement_downgrade_after_ms"
+    private const val KEY_SPEED_MAX_AGE_MS = "speed_max_age_ms"
+    private const val KEY_LAST_INTERVAL_MS = "last_interval_ms"
     private const val KEY_MURENA_HTTP_TIMEOUT_MS = "murena_http_timeout_ms"
     private const val KEY_DAV_HTTP_TIMEOUT_MS = "dav_http_timeout_ms"
     private const val KEY_LOGIN_POLL_INTERVAL_MS = "login_poll_interval_ms"
@@ -691,7 +722,12 @@ object SecureStore {
         try {
             val e = prefs(context).edit()
             e.putBoolean(KEY_LAST_MOVING, moving)
-            if (speedMps != null) e.putFloat(KEY_LAST_SPEED_MPS, speedMps) else e.remove(KEY_LAST_SPEED_MPS)
+            if (speedMps != null) {
+                e.putFloat(KEY_LAST_SPEED_MPS, speedMps)
+                e.putLong(KEY_LAST_SPEED_AT_MS, System.currentTimeMillis())
+            } else {
+                e.remove(KEY_LAST_SPEED_MPS)
+            }
             e.apply()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to store movement state", e)
@@ -699,6 +735,50 @@ object SecureStore {
     }
 
     fun loadLastMoving(context: Context): Boolean = getBoolPref(context, KEY_LAST_MOVING, true)
+
+    /** Timestamp (ms) of the last persisted GPS speed, 0 when never recorded. */
+    fun loadLastSpeedAtMs(context: Context): Long = getLongPref(context, KEY_LAST_SPEED_AT_MS, 0L)
+
+    // --- Movement state machine (shared by the foreground loop and the daemon) ---
+
+    fun saveMovementClass(context: Context, state: String, candidate: String?, candidateSinceMs: Long) {
+        try {
+            prefs(context).edit()
+                .putString(KEY_MOVEMENT_CLASS, state)
+                .putString(KEY_MOVEMENT_CANDIDATE, candidate ?: "")
+                .putLong(KEY_MOVEMENT_CANDIDATE_SINCE, candidateSinceMs)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store movement class", e)
+        }
+    }
+
+    fun loadMovementClass(context: Context): String =
+        try { prefs(context).getString(KEY_MOVEMENT_CLASS, null) ?: "walking" } catch (e: Exception) { "walking" }
+
+    fun loadMovementCandidate(context: Context): String? =
+        try {
+            val c = prefs(context).getString(KEY_MOVEMENT_CANDIDATE, "") ?: ""
+            c.ifEmpty { null }
+        } catch (e: Exception) { null }
+
+    fun loadMovementCandidateSince(context: Context): Long = getLongPref(context, KEY_MOVEMENT_CANDIDATE_SINCE, 0L)
+
+    /** How long a higher movement state must be observed before switching up (fast upgrade). */
+    fun saveMovementUpgradeConfirmMs(context: Context, v: Long) = putLongPref(context, KEY_UPGRADE_CONFIRM_MS, v)
+    fun loadMovementUpgradeConfirmMs(context: Context): Long = getLongPref(context, KEY_UPGRADE_CONFIRM_MS, 60_000L)
+
+    /** How long a lower movement state must be observed before switching down (slow downgrade). */
+    fun saveMovementDowngradeAfterMs(context: Context, v: Long) = putLongPref(context, KEY_DOWNGRADE_AFTER_MS, v)
+    fun loadMovementDowngradeAfterMs(context: Context): Long = getLongPref(context, KEY_DOWNGRADE_AFTER_MS, 300_000L)
+
+    /** GPS speed older than this is ignored by the movement state machine. */
+    fun saveSpeedMaxAgeMs(context: Context, v: Long) = putLongPref(context, KEY_SPEED_MAX_AGE_MS, v)
+    fun loadSpeedMaxAgeMs(context: Context): Long = getLongPref(context, KEY_SPEED_MAX_AGE_MS, 300_000L)
+
+    /** Sampling interval (ms) that governed the acquisition of the last point (stamped on points). */
+    fun saveLastIntervalMs(context: Context, v: Long) = putLongPref(context, KEY_LAST_INTERVAL_MS, v)
+    fun loadLastIntervalMs(context: Context): Long = getLongPref(context, KEY_LAST_INTERVAL_MS, 0L)
 
     /** HTTP timeout (ms) of the Murena login-flow client. */
     fun saveMurenaHttpTimeoutMs(context: Context, v: Long) = putLongPref(context, KEY_MURENA_HTTP_TIMEOUT_MS, v)

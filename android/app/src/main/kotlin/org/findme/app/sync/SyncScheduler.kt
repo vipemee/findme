@@ -35,25 +35,73 @@ class SyncReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_SYNC) return
         LogFile.init(context)
+        val appContext = context.applicationContext
+        SecureStore.logEvent(appContext, "alarm_wake", "state=${SecureStore.loadMovementClass(appContext)}")
+        // Safety net scheduled FIRST: even if the process is killed mid-work, the next alarm exists.
+        SyncScheduler.enqueue(appContext)
         // goAsync: keeps the process alive until the sync coroutine finishes — otherwise
         // Doze freezes the process right after onReceive and the night cycles never run.
         val pendingResult = goAsync()
-        val appContext = context.applicationContext
         CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-            // Refresh the movement state first, so the next alarm uses the interval matching
-            // the detected movement — the same rule as the foreground loop (app open or closed).
             try {
-                val moving = org.findme.app.location.MovementDetector.sampleMotion(appContext)
-                SecureStore.saveMovementState(appContext, moving, SecureStore.loadLastSpeedMps(appContext))
+                runDaemonCycle(appContext)
             } catch (e: Exception) {
-                LogFile.log(TAG, "SyncReceiver movement sample error: ${e.message}")
+                LogFile.log(TAG, "SyncReceiver cycle error: ${e.message}")
             }
+            // Early wake while waiting for the next alarm: hold the process on the one-shot
+            // significant-motion trigger (hardware, near-zero power); if movement starts,
+            // a cycle runs immediately instead of waiting for the full current interval.
+            if (SecureStore.loadSharingActive(appContext)) {
+                val holdMs = org.findme.app.location.AdaptiveInterval.next(
+                    appContext,
+                    org.findme.app.location.MovementState.fromLabel(SecureStore.loadMovementClass(appContext)),
+                    SecureStore.loadIntervalPresets(appContext),
+                )
+                val watcher = org.findme.app.location.SignificantMotionWatcher(appContext)
+                watcher.start()
+                try {
+                    if (watcher.awaitTrigger(holdMs)) {
+                        val detail = "state=${SecureStore.loadMovementClass(appContext)}"
+                        SecureStore.logEvent(appContext, "significant_motion", detail)
+                        SecureStore.saveOwnTraceEvent(appContext, "significant_motion", detail, SecureStore.loadUserRetentionDays(appContext))
+                        try {
+                            runDaemonCycle(appContext)
+                        } catch (e: Exception) {
+                            LogFile.log(TAG, "SyncReceiver motion-triggered cycle error: ${e.message}")
+                        }
+                    }
+                } finally {
+                    watcher.stop()
+                }
+            }
+        }.invokeOnCompletion {
+            // setAlarmClock is a one-shot alarm: reschedule the next wake-up AFTER the work
+            // (so it uses the refreshed movement state), then release the goAsync() process.
+            SyncScheduler.enqueue(appContext)
+            pendingResult.finish()
+        }
+    }
+
+    /**
+     * One daemon cycle: refresh the movement state, then sync (offline queue, pending join,
+     * group positions, solo purge) and — when sharing is active — record a fresh position.
+     */
+    private suspend fun runDaemonCycle(appContext: Context) {
+        // Refresh the movement state first, so the next alarm uses the interval matching
+        // the detected movement — the same rule as the foreground loop (app open or closed).
+        try {
+            val moving = org.findme.app.location.MovementDetector.sampleMotion(appContext)
+            SecureStore.saveMovementState(appContext, moving, SecureStore.loadLastSpeedMps(appContext))
+        } catch (e: Exception) {
+            LogFile.log(TAG, "SyncReceiver movement sample error: ${e.message}")
+        }
+        run {
             val engine = try {
                 MlsEngines.get()
             } catch (e: Exception) {
                 // MLS engine not plugged in yet: log it and let the next cycle retry.
                 LogFile.log(TAG, "SyncReceiver: MLS engine unavailable (${e.message})")
-                return@launch
+                return@run
             }
             val session = SecureStore.loadGroupSession(appContext)
             if (session == null) {
@@ -116,7 +164,7 @@ class SyncReceiver : BroadcastReceiver() {
                         LogFile.log(TAG, "SyncReceiver solo error: ${e.message}")
                     }
                 }
-                return@launch
+                return@run
             }
             try {
                 val sync = GroupSync.forSession(WebDavClient(), engine, session, SecureStore.loadAccount(appContext))
@@ -148,11 +196,6 @@ class SyncReceiver : BroadcastReceiver() {
             } catch (e: Exception) {
                 LogFile.log(TAG, "SyncReceiver error: ${e.message}")
             }
-        }.invokeOnCompletion {
-            // setAlarmClock is a one-shot alarm: reschedule the next wake-up AFTER the work
-            // (so it uses the refreshed movement state), then release the goAsync() process.
-            SyncScheduler.enqueue(appContext)
-            pendingResult.finish()
         }
     }
 
@@ -172,11 +215,16 @@ class SyncReceiver : BroadcastReceiver() {
         try {
             val retention = SecureStore.loadUserRetentionDays(context)
             val loc = org.findme.app.location.LocationProvider.getFreshLocation(context) { provisional ->
-                // Coarse provisional fixes go to the RAW trace verbatim (never the filtered one).
+                // Coarse provisional fixes go to the RAW trace verbatim, flagged provisional
+                // (never the filtered one).
                 try {
                     SecureStore.saveOwnTracePointRaw(
                         context,
-                        org.findme.app.location.LocationProvider.buildGeoJson(provisional),
+                        org.findme.app.location.LocationProvider.stampGeoJson(
+                            org.findme.app.location.LocationProvider.buildGeoJson(provisional),
+                            SecureStore.loadLastIntervalMs(context),
+                            provisional = true,
+                        ),
                         retention,
                     )
                 } catch (e: Exception) {
@@ -186,7 +234,37 @@ class SyncReceiver : BroadcastReceiver() {
             if (loc.hasSpeed()) {
                 SecureStore.saveMovementState(context, SecureStore.loadLastMoving(context), loc.speed)
             }
-            val geojson = org.findme.app.location.LocationProvider.buildGeoJson(loc)
+            // Feed the shared movement state machine (same rule as the foreground loop):
+            // fast upgrade on sustained higher speed, slow downgrade (traffic jam).
+            val machine = org.findme.app.location.MovementStateMachine(
+                state = org.findme.app.location.MovementState.fromLabel(SecureStore.loadMovementClass(context)),
+                candidate = SecureStore.loadMovementCandidate(context)?.let { org.findme.app.location.MovementState.fromLabel(it) },
+                candidateSinceMs = SecureStore.loadMovementCandidateSince(context),
+            )
+            val speedAgeMs = if (loc.hasSpeed()) 0L else Long.MAX_VALUE
+            val prevState = machine.state
+            machine.evaluate(
+                moving = SecureStore.loadLastMoving(context),
+                speedMps = if (loc.hasSpeed()) loc.speed else null,
+                speedAgeMs = speedAgeMs,
+                nowMs = System.currentTimeMillis(),
+                vehicleSpeedMps = SecureStore.loadVehicleSpeedMps(context),
+                walkingSpeedMps = SecureStore.loadWalkingSpeedMps(context),
+                speedMaxAgeMs = SecureStore.loadSpeedMaxAgeMs(context),
+                upgradeConfirmMs = SecureStore.loadMovementUpgradeConfirmMs(context),
+                downgradeAfterMs = SecureStore.loadMovementDowngradeAfterMs(context),
+            )
+            SecureStore.saveMovementClass(context, machine.state.label, machine.candidate?.label, machine.candidateSinceMs)
+            if (machine.state != prevState) {
+                val detail = "${prevState.label}->${machine.state.label}"
+                LogFile.log(TAG, "daemon movement state change: $detail")
+                SecureStore.logEvent(context, "movement_state", detail)
+                SecureStore.saveOwnTraceEvent(context, "movement_state", detail, retention)
+            }
+            val geojson = org.findme.app.location.LocationProvider.stampGeoJson(
+                org.findme.app.location.LocationProvider.buildGeoJson(loc),
+                SecureStore.loadLastIntervalMs(context),
+            )
             // RAW trace always gets the fresh fix.
             SecureStore.saveOwnTracePointRaw(context, geojson, retention)
             // Same display policy as the foreground service: the displayed current position is
@@ -244,14 +322,14 @@ object SyncScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or
                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0),
         )
-        // No fixed interval: the daemon uses the interval matching the detected movement
-        // (vehicle / walking / stopped) from the user settings — the same rule as the
-        // foreground loop, whether the app is open or not.
+        // No fixed interval: the daemon uses the interval matching the current movement state
+        // (vehicle / walking / stopped, from the shared MovementStateMachine) — the same rule
+        // as the foreground loop, whether the app is open or not.
+        val state = org.findme.app.location.MovementState.fromLabel(SecureStore.loadMovementClass(context))
         val interval = org.findme.app.location.AdaptiveInterval.next(
             context,
-            moving = SecureStore.loadLastMoving(context),
-            lastSpeedMps = SecureStore.loadLastSpeedMps(context),
-            ranges = SecureStore.loadIntervalPresets(context),
+            state,
+            SecureStore.loadIntervalPresets(context),
         )
         val firstTrigger = System.currentTimeMillis() + interval
         // setAlarmClock: fires even in Doze (unlike setAndAllowWhileIdle, which deep-Doze can

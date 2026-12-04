@@ -3,9 +3,9 @@ package org.findme.app.location
 import java.util.concurrent.ThreadLocalRandom
 
 /**
- * Automatic adaptive send interval (ADR 10), no user setting:
- * vehicle 15–30 s, walking 1–2 min, stopped 5–15 min. "Vehicle" is detected by speed
- * (≥ ~11 km/h), walking/stopped via the accelerometer (MovementDetector).
+ * Automatic adaptive send interval (ADR 10): the delay before the next cycle is drawn at
+ * random within the range of the current movement state (see [MovementStateMachine]):
+ * vehicle / walking / stopped presets are user settings (default 15–30 s, 1–2 min, 5–15 min).
  */
 object AdaptiveInterval {
 
@@ -36,37 +36,27 @@ object AdaptiveInterval {
     val DEFAULT_RANGES = Ranges(vehicleIdx = 0, walkingIdx = 2, stoppedIdx = 4)
 
     /**
-     * Next delay before sending, drawn at random within the current state's range.
-     * Speed thresholds are user settings passed by the caller (AGENTS.md rule).
+     * Next delay before the next cycle, drawn at random within the movement state's range.
+     * The state (STOPPED / WALKING / VEHICLE) comes from the [MovementStateMachine], which
+     * combines GPS speed and the accelerometer with asymmetric hysteresis.
      */
     fun next(
-        moving: Boolean,
-        lastSpeedMps: Float?,
+        state: MovementState,
         ranges: Ranges = DEFAULT_RANGES,
-        vehicleSpeedMps: Float,
-        walkingSpeedMps: Float,
     ): Long {
         val r = ThreadLocalRandom.current()
-        return when {
-            lastSpeedMps != null && lastSpeedMps >= vehicleSpeedMps ->
-                r.nextLong(ranges.vehicle().second, ranges.vehicle().third + 1)
-            // Reliable GPS speed even when low (walking): we don't rely on the accelerometer alone.
-            lastSpeedMps != null && lastSpeedMps >= walkingSpeedMps ->
-                r.nextLong(ranges.walking().second, ranges.walking().third + 1)
-            moving -> r.nextLong(ranges.walking().second, ranges.walking().third + 1)
-            else -> r.nextLong(ranges.stopped().second, ranges.stopped().third + 1)
+        val range = when (state) {
+            MovementState.VEHICLE -> ranges.vehicle()
+            MovementState.WALKING -> ranges.walking()
+            MovementState.STOPPED -> ranges.stopped()
         }
+        return r.nextLong(range.second, range.third + 1)
     }
 
-    /** Runtime variant: speed thresholds read from the user settings (AGENTS.md rule). */
+    /** Runtime variant: presets read from the user settings (AGENTS.md rule). */
     fun next(
         context: android.content.Context,
-        moving: Boolean,
-        lastSpeedMps: Float?,
+        state: MovementState,
         ranges: Ranges = DEFAULT_RANGES,
-    ): Long = next(
-        moving, lastSpeedMps, ranges,
-        vehicleSpeedMps = org.findme.app.auth.SecureStore.loadVehicleSpeedMps(context),
-        walkingSpeedMps = org.findme.app.auth.SecureStore.loadWalkingSpeedMps(context),
-    )
+    ): Long = next(state, ranges)
 }

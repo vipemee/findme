@@ -189,6 +189,7 @@ class MapActivity : AppCompatActivity() {
             val pts = (0 until raw.length())
                 .map { raw.optJSONObject(it) ?: return@map null }
                 .filterNotNull()
+                .filter { !it.isNull("geometry") } // skip trace events (wake-ups, movement changes…)
                 .sortedBy { it.optJSONObject("properties")?.optString("timestamp", "") ?: "" }
             val filtered = JSONArray()
             var prev: String? = null
@@ -494,21 +495,27 @@ class MapActivity : AppCompatActivity() {
         pollJob = uiScope.launch(Dispatchers.IO) {
             while (isActive) {
                 delay(SecureStore.loadMapPollMs(this@MapActivity))
+                // Network sync and local trace redraw are decoupled: a sync failure must NOT
+                // prevent the trace view from showing points recorded locally meanwhile.
                 try {
                     syncOnce()
-                    // Live update of the trace view: a new point recorded by the service cycle
-                    // (or a manual refresh) is added to the heatmap + timeline from the updated
-                    // filtered trace, without leaving/re-entering trace mode.
-                    if (traceMode) {
+                } catch (e: Exception) {
+                    LogFile.log(TAG, "poll sync: ${e.message}")
+                }
+                // Live update of the trace view: a new point recorded by the service cycle
+                // (or a manual refresh) is added to the heatmap + timeline from the updated
+                // filtered trace, without leaving/re-entering trace mode.
+                if (traceMode) {
+                    try {
                         withContext(Dispatchers.Main) {
                             if (!traceMode) return@withContext
                             tracePoints = SecureStore.loadOwnTrace(this@MapActivity)
                             drawHeatmap(tracePoints)
                             setupTraceTimeline(tracePoints)
                         }
+                    } catch (e: Exception) {
+                        LogFile.log(TAG, "poll trace redraw: ${e.message}")
                     }
-                } catch (e: Exception) {
-                    LogFile.log(TAG, "poll sync: ${e.message}")
                 }
             }
         }
@@ -605,7 +612,14 @@ class MapActivity : AppCompatActivity() {
                 }
                 // 2. Full re-sync + redraw. In trace mode, keep the trace view (heatmap +
                 // timeline) — never yank the display back to live points; just refresh the trace.
-                val points = syncOnce()
+                // The sync may fail (offline): the trace redraw below still runs from the
+                // local cache — local storage is the primary store.
+                val points = try {
+                    syncOnce()
+                } catch (e: Exception) {
+                    LogFile.log(TAG, "refresh sync: ${e.message}")
+                    JSONArray()
+                }
                 withContext(Dispatchers.Main) {
                     if (traceMode) {
                         tracePoints = SecureStore.loadOwnTrace(this@MapActivity)
@@ -666,6 +680,7 @@ class MapActivity : AppCompatActivity() {
 
     private var traceMode = false
     private var tracePoints: JSONArray = JSONArray()
+    private var seekListenerRegistered = false
     private var highlightMarker: Marker? = null
     private var highlightPolygon: Polygon? = null // accuracy circle of the highlighted trace point
 
@@ -816,7 +831,8 @@ class MapActivity : AppCompatActivity() {
         // Points sorted by timestamp: (position, accuracy_m).
         val pts = mutableListOf<Pair<LatLng, Double>>()
         for (i in 0 until points.length()) {
-            val f = points.getJSONObject(i)
+            val f = points.optJSONObject(i) ?: continue
+            if (f.isNull("geometry")) continue // trace event (wake-up, movement change…), not a position
             val c = f.getJSONObject("geometry").getJSONArray("coordinates")
             val acc = f.optJSONObject("properties")?.optDouble("accuracy_m", Double.NaN)
                 ?.takeIf { !it.isNaN() } ?: 50.0
@@ -939,14 +955,17 @@ class MapActivity : AppCompatActivity() {
         }
         binding.llTracePanel.visibility = android.view.View.VISIBLE
         binding.seekTrace.max = points.length() - 1
-        binding.seekTrace.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
-                if (!fromUser && progress != seekBar?.progress) return
-                highlightTracePoint(progress)
-            }
-            override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
-        })
+        if (!seekListenerRegistered) {
+            seekListenerRegistered = true
+            binding.seekTrace.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser && progress != seekBar?.progress) return
+                    highlightTracePoint(progress)
+                }
+                override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
+            })
+        }
         binding.seekTrace.progress = points.length() - 1
         highlightTracePoint(points.length() - 1)
     }
@@ -959,7 +978,8 @@ class MapActivity : AppCompatActivity() {
     private fun highlightTracePoint(index: Int) {
         if (index < 0 || index >= tracePoints.length()) return
         val m = map ?: return
-        val f = tracePoints.getJSONObject(index)
+        val f = tracePoints.optJSONObject(index) ?: return
+        if (f.isNull("geometry")) return // trace event, not a position
         val c = f.getJSONObject("geometry").getJSONArray("coordinates")
         val ll = LatLng(c.getDouble(1), c.getDouble(0))
         val p = f.optJSONObject("properties")

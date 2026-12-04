@@ -316,6 +316,23 @@ object LocationProvider {
         return feature.toString(2)
     }
 
+    /**
+     * Stamps a GeoJSON point with the sampling metadata for the export/history:
+     * "sampling_interval_ms" = the adaptive interval that governed this acquisition, and
+     * "provisional" = true for coarse fixes received while waiting for a refined one.
+     */
+    fun stampGeoJson(geojson: String, intervalMs: Long?, provisional: Boolean = false): String {
+        return try {
+            val o = JSONObject(geojson)
+            val p = o.optJSONObject("properties") ?: JSONObject().also { o.put("properties", it) }
+            if (intervalMs != null && intervalMs > 0) p.put("sampling_interval_ms", intervalMs)
+            if (provisional) p.put("provisional", true)
+            o.toString()
+        } catch (e: Exception) {
+            geojson
+        }
+    }
+
     fun geojsonTimestamp(timeMs: Long): String {
         val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
         sdf.timeZone = TimeZone.getTimeZone("UTC")

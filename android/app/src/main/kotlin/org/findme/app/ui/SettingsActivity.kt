@@ -222,6 +222,10 @@ class SettingsActivity : AppCompatActivity() {
             put("walkingSpeedMps", SecureStore.loadWalkingSpeedMps(this@SettingsActivity))
             put("stillThresholdMps2", SecureStore.loadStillThresholdMps2(this@SettingsActivity))
             put("stillAfterMs", SecureStore.loadStillAfterMs(this@SettingsActivity))
+            put("speedMaxAgeMs", SecureStore.loadSpeedMaxAgeMs(this@SettingsActivity))
+            put("movementUpgradeConfirmMs", SecureStore.loadMovementUpgradeConfirmMs(this@SettingsActivity))
+            put("movementDowngradeAfterMs", SecureStore.loadMovementDowngradeAfterMs(this@SettingsActivity))
+            put("movementState", SecureStore.loadMovementClass(this@SettingsActivity))
             put("mapPollMs", SecureStore.loadMapPollMs(this@SettingsActivity))
             put("traceMinWidthM", SecureStore.loadTraceMinWidthM(this@SettingsActivity))
             put("murenaHttpTimeoutMs", SecureStore.loadMurenaHttpTimeoutMs(this@SettingsActivity))
@@ -392,6 +396,15 @@ class SettingsActivity : AppCompatActivity() {
         }
         numRow(R.string.set_still_after, SecureStore.loadStillAfterMs(this) / 1000.0) {
             SecureStore.saveStillAfterMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_speed_max_age, SecureStore.loadSpeedMaxAgeMs(this) / 1000.0) {
+            SecureStore.saveSpeedMaxAgeMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_upgrade_confirm, SecureStore.loadMovementUpgradeConfirmMs(this) / 1000.0) {
+            SecureStore.saveMovementUpgradeConfirmMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_downgrade_after, SecureStore.loadMovementDowngradeAfterMs(this) / 1000.0) {
+            SecureStore.saveMovementDowngradeAfterMs(this, (it * 1000).toLong())
         }
         numRow(R.string.set_map_poll, SecureStore.loadMapPollMs(this) / 1000.0) {
             SecureStore.saveMapPollMs(this, (it * 1000).toLong())

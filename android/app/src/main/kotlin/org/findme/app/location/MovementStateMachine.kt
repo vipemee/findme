@@ -1,0 +1,86 @@
+package org.findme.app.location
+
+/**
+ * Movement state machine (ADR 10, revised): three coarse states — STOPPED, WALKING, VEHICLE —
+ * driving the adaptive sampling interval. The state is PERSISTED (SecureStore) so the foreground
+ * loop and the daemon (app closed) share the same classification.
+ *
+ * Asymmetric hysteresis (the traffic-jam case):
+ * - UPGRADE (stopped→walking→vehicle) is FAST: the candidate state must hold for
+ *   [upgradeConfirmMs] (short burst of fixes, user setting).
+ * - DOWNGRADE (vehicle→walking→stopped) is SLOW: the lower candidate must hold for
+ *   [downgradeAfterMs] (user setting), so a red light or a 30 s crawl in a jam does not
+ *   reclassify the device.
+ *
+ * Evidence per evaluation: accelerometer "moving" flag + last GPS speed. A speed older than
+ * [speedMaxAgeMs] (user setting) is ignored (network fixes carry no speed: the last speed must
+ * not pin a stale class).
+ *
+ * All thresholds are user settings passed by the caller (AGENTS.md rule: never hardcoded).
+ */
+enum class MovementState(val label: String) {
+    STOPPED("stopped"),
+    WALKING("walking"),
+    VEHICLE("vehicle");
+
+    companion object {
+        fun fromLabel(label: String?): MovementState = when (label) {
+            STOPPED.label -> STOPPED
+            VEHICLE.label -> VEHICLE
+            else -> WALKING
+        }
+    }
+}
+
+class MovementStateMachine(
+    var state: MovementState = MovementState.WALKING,
+    var candidate: MovementState? = null,
+    var candidateSinceMs: Long = 0L,
+) {
+
+    /**
+     * Feeds one observation and returns the (possibly updated) state.
+     *
+     * @param moving       accelerometer says the device is moving right now
+     * @param speedMps     last GPS speed, null when unknown
+     * @param speedAgeMs   age of the speed sample (now - speed timestamp)
+     * @param nowMs        current time
+     * @param vehicleSpeedMps / walkingSpeedMps / speedMaxAgeMs / upgradeConfirmMs / downgradeAfterMs
+     *                     user settings
+     */
+    fun evaluate(
+        moving: Boolean,
+        speedMps: Float?,
+        speedAgeMs: Long,
+        nowMs: Long,
+        vehicleSpeedMps: Float,
+        walkingSpeedMps: Float,
+        speedMaxAgeMs: Long,
+        upgradeConfirmMs: Long,
+        downgradeAfterMs: Long,
+    ): MovementState {
+        val speed = if (speedMps != null && speedMps >= 0f && speedAgeMs <= speedMaxAgeMs) speedMps else null
+        val cand = when {
+            speed != null && speed >= vehicleSpeedMps -> MovementState.VEHICLE
+            (speed != null && speed >= walkingSpeedMps) || moving -> MovementState.WALKING
+            else -> MovementState.STOPPED
+        }
+        if (cand == state) {
+            candidate = null
+            candidateSinceMs = 0L
+            return state
+        }
+        if (candidate != cand) {
+            candidate = cand
+            candidateSinceMs = nowMs
+        }
+        // Asymmetric confirmation time: fast up, slow down.
+        val required = if (cand.ordinal > state.ordinal) upgradeConfirmMs else downgradeAfterMs
+        if (nowMs - candidateSinceMs >= required) {
+            state = cand
+            candidate = null
+            candidateSinceMs = 0L
+        }
+        return state
+    }
+}

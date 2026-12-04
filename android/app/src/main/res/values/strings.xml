@@ -54,6 +54,9 @@
     <string name="set_walking_speed">Walking speed threshold (m/s)</string>
     <string name="set_still_threshold">Motion threshold (m/s²)</string>
     <string name="set_still_after">Stopped after (s) without motion</string>
+    <string name="set_speed_max_age">GPS speed max age (s)</string>
+    <string name="set_upgrade_confirm">Movement upgrade confirm (s)</string>
+    <string name="set_downgrade_after">Movement downgrade after (s)</string>
     <string name="set_map_poll">Map refresh interval (s)</string>
     <string name="set_trace_min_width">Min trace width on map (m)</string>
     <string name="set_murena_http_timeout">Murena login HTTP timeout (s)</string>
