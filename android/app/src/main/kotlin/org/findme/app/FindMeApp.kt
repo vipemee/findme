@@ -29,7 +29,9 @@ class FindMeApp : Application() {
                     .detectAll()
                     .penaltyLog()
                     .penaltyListener(java.util.concurrent.Executor { it.run() }) { v ->
-                        LogFile.log("StrictMode", "main-thread violation: $v")
+                        // Log the violation type + the top stack frames, so the culprit is identifiable.
+                        val frames = v.stackTrace.take(8).joinToString(" <- ") { it.toString() }
+                        LogFile.log("StrictMode", "main-thread violation: $v | $frames")
                     }
                     .build()
             )

@@ -36,18 +36,25 @@ class SyncReceiver : BroadcastReceiver() {
         if (intent.action != ACTION_SYNC) return
         LogFile.init(context)
         val appContext = context.applicationContext
-        // Safety net scheduled FIRST, before ANY disk/Keystore I/O: if the process is killed
-        // mid-receive (ANR "close"), the consumed alarm is already replaced and the chain survives.
-        SyncScheduler.enqueue(appContext)
-        SecureStore.logEvent(appContext, "alarm_wake", "state=${SecureStore.loadMovementClass(appContext)}")
-        // goAsync: keeps the process alive until the sync coroutine finishes — otherwise
-        // Doze freezes the process right after onReceive and the night cycles never run.
+        // goAsync FIRST, then EVERYTHING on IO: onReceive runs on the MAIN thread and must stay
+        // disk-free — EncryptedSharedPreferences reads/writes there (enqueue, logEvent) were the
+        // recurring StrictMode DiskRead/DiskWrite violations causing the ANR/lag.
+        // goAsync also keeps the process alive until the sync coroutine finishes (Doze).
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
             try {
+                // Safety net scheduled FIRST, before ANY other disk/Keystore I/O: if the process
+                // is killed mid-cycle (ANR "close"), the consumed alarm is already replaced.
+                SyncScheduler.enqueue(appContext)
+                SecureStore.logEvent(appContext, "alarm_wake", "state=${SecureStore.loadMovementClass(appContext)}")
                 val now = System.currentTimeMillis()
                 SyncScheduler.checkRecordingGap(appContext, now)
-                if (Heartbeat.isDue(appContext, now)) {
+                // Dedupe double delivery: the setAlarmClock and the setAndAllowWhileIdle
+                // fallback can both fire — a second cycle right after the first is skipped.
+                val sinceLast = now - SecureStore.loadLastCycleTs(appContext)
+                if (sinceLast in 1 until SecureStore.loadMotionCycleMinIntervalMs(appContext)) {
+                    LogFile.log(TAG, "duplicate alarm delivery skipped (${sinceLast / 1000} s since last cycle)")
+                } else if (Heartbeat.isDue(appContext, now)) {
                     // Stopped motion: refresh the shared position's datetime WITHOUT a GPS
                     // fix (cheap PUT) — the heartbeat interval can be much shorter than the
                     // fix interval (separate user setting).
@@ -336,6 +343,7 @@ class SyncReceiver : BroadcastReceiver() {
 object SyncScheduler {
 
     private const val REQUEST_CODE = 4242
+    private const val REQUEST_CODE_FALLBACK = 4243
 
     /**
      * Logs a recording_gap event when the last recorded point is older than
@@ -399,22 +407,37 @@ object SyncScheduler {
         // defer by tens of minutes — that caused long recording gaps). One-shot: rescheduled
         // by the receiver and by every foreground-service cycle.
         alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(firstTrigger, pending), pending)
-        LogFile.log("SyncScheduler", "sync alarm scheduled (in ${(firstTrigger - now) / 1000} s, setAlarmClock)")
+        // FALLBACK alarm with a SEPARATE PendingIntent (AlarmManager keeps one alarm per
+        // PendingIntent): observed on /e/OS — a setAlarmClock alarm was scheduled but never
+        // delivered during a 69-min deep sleep (gap 20:16→21:25 local). setAndAllowWhileIdle
+        // is the other Doze-tolerant type; whichever fires first runs the cycle, the receiver
+        // dedupes a double delivery via last_cycle_ts.
+        val fallback = PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_FALLBACK,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0),
+        )
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, firstTrigger, fallback)
+        LogFile.log("SyncScheduler", "sync alarm scheduled (in ${(firstTrigger - now) / 1000} s, setAlarmClock + setAndAllowWhileIdle fallback)")
     }
 
     fun cancel(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(context, SyncReceiver::class.java).setAction(SyncReceiver.ACTION_SYNC)
-        val pending = PendingIntent.getBroadcast(
-            context,
-            REQUEST_CODE,
-            intent,
-            PendingIntent.FLAG_NO_CREATE or
-                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0),
-        )
-        if (pending != null) {
-            alarmManager.cancel(pending)
-            pending.cancel()
+        for (rc in intArrayOf(REQUEST_CODE, REQUEST_CODE_FALLBACK)) {
+            val pending = PendingIntent.getBroadcast(
+                context,
+                rc,
+                intent,
+                PendingIntent.FLAG_NO_CREATE or
+                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0),
+            )
+            if (pending != null) {
+                alarmManager.cancel(pending)
+                pending.cancel()
+            }
         }
     }
 }

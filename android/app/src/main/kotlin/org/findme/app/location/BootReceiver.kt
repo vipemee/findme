@@ -3,6 +3,10 @@ package org.findme.app.location
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.findme.app.auth.SecureStore
 import org.findme.app.sync.SyncScheduler
 import org.findme.app.util.LogFile
@@ -20,9 +24,17 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         LogFile.init(context)
-        // Reschedule FIRST, before any disk I/O: a kill mid-receive must not lose the alarm chain.
-        SyncScheduler.enqueue(context)
-        LogFile.log(TAG, "BOOT_COMPLETED: sync alarm rescheduled")
+        // onReceive runs on the MAIN thread: stay disk-free (StrictMode violations / ANR).
+        // goAsync keeps the process alive until the reschedule (SecureStore reads) is done.
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+            try {
+                SyncScheduler.enqueue(context)
+                LogFile.log(TAG, "BOOT_COMPLETED: sync alarm rescheduled")
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 
     companion object {

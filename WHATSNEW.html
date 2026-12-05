@@ -17,6 +17,16 @@
 <h1>FindMe — What's new</h1>
 <p>Per-release novelties, by category. Newest first.</p>
 
+<h2>0.1.0-beta17 <span class="version">(vs 0.1.0-beta16)</span></h2>
+
+<div class="fix">
+<h3>Fixes</h3>
+<ul>
+  <li><b>ANR / lag root cause removed.</b> StrictMode logging (debug builds) showed ~10 main-thread disk violations on <i>every</i> alarm cycle: the alarm and boot receivers did EncryptedSharedPreferences I/O (alarm rescheduling, event logging) directly on the UI thread. Receivers now go async first and do all disk work on a background thread; the StrictMode log now also records stack traces.</li>
+  <li><b>69-minute recording gap fixed.</b> A <code>setAlarmClock</code> alarm was scheduled but never delivered during deep sleep on /e/OS. A <code>setAndAllowWhileIdle</code> fallback alarm is now set alongside (separate PendingIntent), and duplicate deliveries are deduped — no more silent hours.</li>
+</ul>
+</div>
+
 <h2>0.1.0-beta16 <span class="version">(vs 0.1.0-beta15)</span></h2>
 
 <div class="improvement">
