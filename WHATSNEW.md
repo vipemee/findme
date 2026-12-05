@@ -1,0 +1,76 @@
+# FindMe — What's new
+
+Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
+
+## 0.1.0-beta17 (vs 0.1.0-beta16)
+
+### Fixes
+
+- **ANR / lag root cause removed.** StrictMode logging (debug builds) showed ~10 main-thread disk violations on *every* alarm cycle: the alarm and boot receivers did EncryptedSharedPreferences I/O (alarm rescheduling, event logging) directly on the UI thread. Receivers now go async first and do all disk work on a background thread; the StrictMode log now also records stack traces.
+- **69-minute recording gap fixed.** A `setAlarmClock` alarm was scheduled but never delivered during deep sleep on /e/OS. A `setAndAllowWhileIdle` fallback alarm is now set alongside (separate PendingIntent), and duplicate deliveries are deduped — no more silent hours.
+
+## 0.1.0-beta16 (vs 0.1.0-beta15)
+
+### Improvements
+
+- **Step counting feeds movement detection (free).** The hardware step counter (non-wakeup, counted in the sensor hub) is read at each existing cycle — zero extra battery. The per-cycle step delta is stored on every trace point (`steps`) and, when no fresh GPS speed exists (indoors, coarse fixes), steps > 0 is walking evidence (and 0 steps in a car corroborates "not walking").
+- **Heading arrow under the pin.** When a fix carries a bearing, a small arrow is drawn under the pin pointing in the direction of movement.
+
+### New features
+
+- **Desktop↔phone pairing (app side).** Settings → "Pair a desktop app…" with the 6-digit code shown by the PC viewer: the phone fetches the pairing file from its Murena WebDAV folder, derives the shared key (X25519 + PBKDF2 with the code), decrypts a fresh passphrase and publishes the trace re-sealed for the viewer (`keystore.sealed.viewer`) — the phone's original sealed trace and passphrase never leave the phone. The phone's identity fingerprint is shown to compare with the viewer (safety number). Pairing files are one-time, expiring (TTL) and deleted after use; the code is never sent in clear or logged.
+
+## 0.1.0-beta15 (vs 0.1.0-beta14)
+
+### Fixes
+
+- **Recording gaps after an ANR no longer happen.** The next wake-up alarm is now rescheduled *before* any disk/Keystore work in the alarm and boot receivers, so a process killed by "FindMe ne répond pas" still leaves the next alarm scheduled instead of going silent for 20–30 min until the app is reopened.
+- **"Stopped" is now detected when the phone is still but held.** A fresh GPS speed below the walking threshold is authoritative (candidate STOPPED) even if the accelerometer reports micro-vibrations; the accelerometer is only used when no fresh speed exists. Previously a still phone with speed=0 could stay classified "walking" for 20+ min because hand micro-motions kept the accelerometer flag on.
+- **Diagnostic log no longer erases its own evidence.** findme.log now rotates to findme.log.old at the size cap (a setting, default 2 MB) instead of being deleted — the log now keeps the history around an ANR instead of only the last few minutes.
+
+### Improvements
+
+- **ANR culprit logging (debug builds).** StrictMode detectAll with violations written to findme.log/logcat, so a recurring "not responding" dialog leaves its cause in the diagnostic log.
+- **Significant-motion storm debounced.** The one-shot motion sensor can fire dozens of times per minute; motion-triggered cycles are now debounced (min delay between cycles, a setting, default 60 s) instead of each triggering a full GPS + network publish.
+- **Recording-gap events.** When a cycle finds the last point older than 2× the expected interval, a `recording_gap` event is logged with the gap length — visible in backups even after log rotation.
+- **Kept (reused) points show the latest motion type**, not the stale one from when the point was first recorded.
+- **Quieter recording notification** — silent, non-ongoing, minimal priority: it appears when recording is (re)activated and can be dismissed.
+- **No more "fixing…" label** — a provisional (coarse) fix is displayed like a normal point (icon + datetime + accuracy) with a larger circle while it refines.
+
+## 0.1.0-beta14 (vs 0.1.0-beta13)
+
+### Fixes
+
+- **No more "FindMe ne répond pas" (ANR) dialog.** The UI thread could be blocked for seconds: location callbacks now run on a dedicated background thread instead of the main looper, the last-known-position lookup no longer blocks the UI thread, and diagnostic log file writes are now asynchronous.
+
+### Improvements
+
+- **Reliable position publishing.** Concurrent publishers (app open + background daemon + manual refresh) are now serialized, the shared position is never overwritten by an older point (timestamp guard), and history appends retry on write conflicts instead of silently losing a point.
+- **Stopping sharing now removes your dot.** When you stop sharing, your position file is deleted from the group folder instead of lingering with an aging timestamp.
+- **"Last seen" age on the map.** Each position marker now shows how long ago it was published (e.g. "5 min ago"), so a stale point (offline, no GPS) is distinguishable from a live one.
+- **One dot per person.** If you use several phones with the same account, the group map now shows a single dot (the most recent one) instead of one per device.
+
+### New features
+
+- **Motion type on tap.** Tapping a position (live or trace) now shows a motion icon (🚗 vehicle / 🚶 walking / 🧍 stopped) next to the datetime and accuracy.
+- **Stopped-motion heartbeat (new setting).** When stopped, the shared position's datetime can be refreshed much more often than a GPS fix (separate preset in Settings) — the group sees a fresh "last seen" without the battery cost of a GPS read. No new trace point is recorded.
+- **Guided tour.** A 5-step in-app tour (shown once, also under Help) explains how to sign in, create/join a group, invite members and read the map.
+
+## 0.1.0-beta13 (vs 0.1.0-beta12)
+
+### Fixes
+
+- **Recording now follows your movement.** The app previously did not wake up and apply the per-condition time settings when you started moving, so too few points were taken in a car and while walking. Movement is now classified (stopped / walking / vehicle) from GPS speed + accelerometer by a shared state machine with asymmetric hysteresis: switching to a faster mode is quick (a traffic jam does not downgrade a car), switching to a slower mode requires a sustained slowdown.
+- **Instant wake-up on movement start.** A hardware significant-motion trigger now wakes the recording immediately when you start moving (app open or closed), instead of waiting for the full current interval. The daemon's motion sampling was also fixed (it silently failed from a thread without a looper).
+- **Trace view refreshes by itself.** In trace mode, new points now appear in the heatmap and timeline on the regular poll without having to switch to live mode and back — the trace redraw no longer depends on the network sync succeeding.
+
+### Improvements
+
+- **Events in the history.** Wake-ups (alarm / significant motion), manual refreshes and movement-state changes are now recorded as events in the raw trace and in the diagnostic event log included in backups.
+- **Richer JSON export.** Every exported point now carries the sampling interval that produced it (`sampling_interval_ms`), and coarse provisional fixes are flagged (`provisional: true`), so refined vs. coarse points can be told apart.
+- **New settings** (Settings → Location & map): GPS speed max age, movement upgrade confirm time, movement downgrade delay.
+
+### New features
+
+- **Movement state machine** (stopped / walking / vehicle) driving the adaptive sampling interval, shared between the foreground service and the background daemon, with persisted state and per-state interval presets as before.
+- **Significant-motion early wake** (`TYPE_SIGNIFICANT_MOTION`, one-shot hardware trigger, re-armed automatically) in both the app and the background daemon.
