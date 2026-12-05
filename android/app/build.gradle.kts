@@ -12,7 +12,7 @@ android {
         minSdk = 26 // requis par mls-android (MLS, ADR 15)
         targetSdk = 34
         versionCode = 17
-        versionName = "0.1.0-beta18"
+        versionName = "0.1.0-beta18-dev1"
     }
 
     buildTypes {
@@ -68,6 +68,8 @@ dependencies {
     // implémentation 100 % Kotlin (stdlib + crypto-kmp), interop testée avec OpenMLS et ts-mls.
     // Moteur branché dans MlsEngines.engine (voir mls/MlsKmpEngine.kt).
     implementation("com.vitorpamplona.mls:mls:1.3.0")
+    // QR scanning for the desktop-pairing deep link (FOSS, no Google services).
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     // Push : PAS de push en MVP (backend Murena Workspace, ADR 14) -> polling WebDAV 30-60 s
     // au premier plan + alarme AlarmManager ~15 min en arrière-plan (setAndAllowWhileIdle).

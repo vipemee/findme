@@ -204,6 +204,9 @@
     <string name="pair_desktop_hint">6-digit code shown by the desktop app (pairing file id optional, used when several requests are pending):</string>
     <string name="pair_desktop_code">6-digit code</string>
     <string name="pair_desktop_file_id">Pairing file id (optional)</string>
+    <string name="pair_desktop_file_id_auto">Pairing file id (auto-detected)</string>
+    <string name="pair_desktop_scan_qr">Scan QR</string>
+    <string name="pair_desktop_scan_prompt">Scan the QR code shown by the desktop app</string>
     <string name="pair_desktop_done">Paired! Compare this fingerprint with the one shown on the desktop app:\n\n%1$s</string>
     <string name="menu_help">Help — guided tour</string>
     <string name="tour_title">Getting started with FindMe (%1$d/%2$d)</string>

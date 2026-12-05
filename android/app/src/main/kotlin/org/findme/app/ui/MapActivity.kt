@@ -95,12 +95,8 @@ class MapActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         LogFile.init(this)
 
-        // First launch (no Murena account, no group): the map still opens (ADR 15)
-        // with the device's current position, and an invitation to sign in or
-        // join a group is shown.
-        val freshInstall = SecureStore.loadGroupSession(this) == null &&
-            SecureStore.loadAccount(this) == null &&
-            SecureStore.loadPendingJoin(this) == null
+        // Startup state reads (EncryptedSharedPreferences) are done OFF the main thread
+        // below (StrictMode/ANR): freshInstall etc. are computed in the IO block at the end.
 
         // ADR 16: on app open, offer once to enable the sealed trace
         // for the PC webapp (only shown if no password is remembered yet).
@@ -143,40 +139,55 @@ class MapActivity : AppCompatActivity() {
         updateFabUi()
         updateShareUi()
 
-        if (freshInstall) {
-            if (!SecureStore.isWelcomeShown(this)) {
-                // True first launch only: ask permissions and start recording + welcome dialog.
-                showOwnPositionLocally()
-                showWelcomeDialog()
-            } else {
-                // Local-only user who already dismissed the welcome: never auto-start
-                // recording again (an explicit OFF must survive relaunches).
-                drawLastKnownOwnPosition()
+        // All startup state reads (EncryptedSharedPreferences = disk+Keystore) run on IO,
+        // never on the main thread (StrictMode violations / ANR); UI decisions hop back to main.
+        uiScope.launch(Dispatchers.IO) {
+            // First launch (no Murena account, no group): the map still opens (ADR 15)
+            // with the device's current position, and an invitation to sign in or
+            // join a group is shown.
+            val freshInstall = SecureStore.loadGroupSession(this@MapActivity) == null &&
+                SecureStore.loadAccount(this@MapActivity) == null &&
+                SecureStore.loadPendingJoin(this@MapActivity) == null
+            val welcomeShown = SecureStore.isWelcomeShown(this@MapActivity)
+            // Fresh Murena sign-in without a group: start recording the solo trace.
+            // The extra is consumed immediately so a restored intent (process death)
+            // cannot re-enable recording after the user turned it OFF.
+            val autoStartSolo = intent.getBooleanExtra(EXTRA_AUTO_START_SOLO, false)
+            intent.removeExtra(EXTRA_AUTO_START_SOLO)
+            val hasAccount = SecureStore.loadAccount(this@MapActivity) != null
+            val hasSession = SecureStore.loadGroupSession(this@MapActivity) != null
+            val sharing = SecureStore.loadSharingActive(this@MapActivity)
+            val helpShown = SecureStore.loadHelpTourShown(this@MapActivity)
+            // One-time trace migration is disk+CPU work: IO too.
+            migrateFilteredTraceOnce()
+            // Periodic background sync alarm + foreground service restart
+            // if sharing was active when the app closed.
+            SyncScheduler.enqueue(this@MapActivity)
+            withContext(Dispatchers.Main) {
+                sharingActive = sharing
+                if (freshInstall) {
+                    if (!welcomeShown) {
+                        // True first launch only: ask permissions and start recording + welcome dialog.
+                        showOwnPositionLocally()
+                        showWelcomeDialog()
+                    } else {
+                        // Local-only user who already dismissed the welcome: never auto-start
+                        // recording again (an explicit OFF must survive relaunches).
+                        drawLastKnownOwnPosition()
+                    }
+                }
+                if (autoStartSolo && hasAccount && !hasSession && !sharing) {
+                    toggleSharing()
+                }
+                // Guided tour, shown once.
+                if (!helpShown) {
+                    showGuidedTour()
+                }
+                if (sharing) {
+                    LocationForegroundService.start(this@MapActivity)
+                }
+                updateShareUi()
             }
-        }
-        // Fresh Murena sign-in without a group: start recording the solo trace.
-        // The extra is consumed immediately so a restored intent (process death)
-        // cannot re-enable recording after the user turned it OFF.
-        val autoStartSolo = intent.getBooleanExtra(EXTRA_AUTO_START_SOLO, false)
-        intent.removeExtra(EXTRA_AUTO_START_SOLO)
-        if (autoStartSolo &&
-            SecureStore.loadAccount(this) != null &&
-            SecureStore.loadGroupSession(this) == null &&
-            !SecureStore.loadSharingActive(this)
-        ) {
-            toggleSharing()
-        }
-
-        // Guided tour, shown once.
-        if (!SecureStore.loadHelpTourShown(this)) {
-            showGuidedTour()
-        }
-
-        // Periodic background sync alarm + foreground service restart
-        // if sharing was active when the app closed.
-        SyncScheduler.enqueue(this)
-        if (SecureStore.loadSharingActive(this)) {
-            LocationForegroundService.start(this)
         }
     }
 
@@ -406,6 +417,7 @@ class MapActivity : AppCompatActivity() {
                     reqBackgroundLocation.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
                 }
                 SecureStore.saveSharingActive(this, true)
+                sharingActive = true
                 SecureStore.logEvent(this, "recording_on")
                 LocationForegroundService.start(this)
                 SyncScheduler.enqueue(this) // movement-based interval from the settings while sharing is active
@@ -422,6 +434,7 @@ class MapActivity : AppCompatActivity() {
     private fun toggleSharing() {
         if (SecureStore.loadSharingActive(this)) {
             SecureStore.saveSharingActive(this, false)
+            sharingActive = false
             SecureStore.logEvent(this, "recording_off")
             LocationForegroundService.stop(this)
             SyncScheduler.enqueue(this) // sharing off: cancels the background alarm
@@ -453,7 +466,7 @@ class MapActivity : AppCompatActivity() {
     }
 
     private fun updateShareUi() {
-        val active = SecureStore.loadSharingActive(this)
+        val active = sharingActive
         binding.fabShare.setImageResource(R.drawable.ic_my_location)
         binding.fabShare.backgroundTintList =
             ContextCompat.getColorStateList(this, if (active) R.color.sharing_on_color else R.color.sharing_off_color)
@@ -546,12 +559,20 @@ class MapActivity : AppCompatActivity() {
         super.onResume()
         binding.mapView.onResume()
         // Join pending admin approval: HomeActivity resumes it and will open
-        // the map as soon as the Welcome arrives.
-        if (SecureStore.loadGroupSession(this) == null && SecureStore.loadPendingJoin(this) != null) {
-            startActivity(Intent(this, HomeActivity::class.java))
+        // the map as soon as the Welcome arrives. SecureStore reads off the main thread.
+        uiScope.launch(Dispatchers.IO) {
+            val noSession = SecureStore.loadGroupSession(this@MapActivity) == null
+            val pendingJoin = SecureStore.loadPendingJoin(this@MapActivity) != null
+            val sharing = SecureStore.loadSharingActive(this@MapActivity)
+            withContext(Dispatchers.Main) {
+                sharingActive = sharing
+                if (noSession && pendingJoin) {
+                    startActivity(Intent(this@MapActivity, HomeActivity::class.java))
+                }
+                updateShareUi()
+            }
         }
         invalidateOptionsMenu()
-        updateShareUi()
         // No refreshPositions() here: returning from the menu must not yank the camera
         // back to the current position — the 45 s poll below keeps data fresh.
         pollJob = uiScope.launch(Dispatchers.IO) {
@@ -746,6 +767,8 @@ class MapActivity : AppCompatActivity() {
     // --- Personal trace (account private folder): heatmap + timeline ---
 
     private var traceMode = false
+    /** Cached sharing state (loaded on IO in onCreate) so the UI thread never reads SecureStore. */
+    private var sharingActive = false
     private var tracePoints: JSONArray = JSONArray()
     private var seekListenerRegistered = false
     private var highlightMarker: Marker? = null

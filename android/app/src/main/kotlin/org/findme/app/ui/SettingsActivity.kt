@@ -64,6 +64,7 @@ class SettingsActivity : AppCompatActivity() {
         setContentView(binding.root)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         supportActionBar?.title = getString(R.string.settings_title)
+        handlePairingDeepLink(intent)
 
         // --- General: history depth ---
         val labels = resources.getStringArray(R.array.retention_labels)
@@ -136,14 +137,33 @@ class SettingsActivity : AppCompatActivity() {
         binding.btnPairDesktop.setOnClickListener { promptPairingCode() }
     }
 
-    /** Pairing dialog: 6-digit code from the desktop app (+ optional pairing file id). */
-    private fun promptPairingCode() {
+    /**
+     * Pairing dialog: 6-digit code from the desktop app. The pairing file id is
+     * auto-detected when exactly one request is pending (the field is then hidden);
+     * it can also come from a findme-pair:// deep link or a scanned QR.
+     */
+    private fun promptPairingCode(prefillId: String? = null) {
+        // Publish our identity public key so the viewer can fetch it automatically.
+        uiScope.launch(Dispatchers.IO) { org.findme.app.pairing.Pairing.publishIdentityPub(this@SettingsActivity) }
+        // Auto-detect the pending pairing file (exactly one → no need to type the id).
+        uiScope.launch(Dispatchers.IO) {
+            val pending = org.findme.app.pairing.Pairing.listPendingPairingIds(this@SettingsActivity)
+            val detected = pending.singleOrNull()
+            withContext(Dispatchers.Main) { showPairingDialog(prefillId ?: detected, detected != null) }
+        }
+    }
+
+    private fun showPairingDialog(detectedId: String?, autoDetected: Boolean) {
         val codeInput = android.widget.EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             hint = getString(R.string.pair_desktop_code)
         }
         val idInput = android.widget.EditText(this).apply {
-            hint = getString(R.string.pair_desktop_file_id)
+            hint = getString(if (autoDetected) R.string.pair_desktop_file_id_auto else R.string.pair_desktop_file_id)
+            if (detectedId != null) {
+                setText(detectedId)
+                isEnabled = !autoDetected
+            }
         }
         val layout = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
@@ -176,8 +196,43 @@ class SettingsActivity : AppCompatActivity() {
                     }
                 }
             }
+            .setNeutralButton(R.string.pair_desktop_scan_qr) { _, _ -> scanPairingQr() }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    /** Launches the QR scanner; the viewer's QR carries findme-pair://<file-id> (public material only). */
+    private fun scanPairingQr() {
+        com.google.zxing.integration.android.IntentIntegrator(this)
+            .setDesiredBarcodeFormats(com.google.zxing.integration.android.IntentIntegrator.QR_CODE)
+            .setPrompt(getString(R.string.pair_desktop_scan_prompt))
+            .setBeepEnabled(false)
+            .initiateScan()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        val result = com.google.zxing.integration.android.IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
+        if (result != null && result.contents != null) {
+            val id = result.contents.removePrefix("findme-pair://").substringBefore('/').ifEmpty { null }
+            promptPairingCode(prefillId = id)
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onNewIntent(intent: android.content.Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handlePairingDeepLink(intent)
+    }
+
+    /** findme-pair://<id> deep link (viewer QR): open the pair dialog with the id pre-filled. */
+    private fun handlePairingDeepLink(intent: android.content.Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme != "findme-pair") return
+        val id = (uri.host ?: uri.pathSegments.firstOrNull() ?: "").ifEmpty { null }
+        intent.data = null
+        promptPairingCode(prefillId = id)
     }
 
     /**

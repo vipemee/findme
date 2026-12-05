@@ -60,8 +60,17 @@
             android:exported="false" />
         <activity
             android:name=".ui.SettingsActivity"
-            android:exported="false"
-            android:parentActivityName=".ui.MapActivity" />
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:parentActivityName=".ui.MapActivity">
+            <!-- Desktop-pairing deep link: the viewer's QR is findme-pair://<pairing-file-id>. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="findme-pair" />
+            </intent-filter>
+        </activity>
 
         <!-- Continuous sharing: location foreground service (adaptive loop, ADR 10). -->
         <service

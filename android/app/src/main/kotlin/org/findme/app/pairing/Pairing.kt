@@ -124,6 +124,45 @@ object Pairing {
             .chunked(4).joinToString(" ")
     }
 
+    /**
+     * Publishes the phone's pairing identity PUBLIC key to `FindMe/pairing/phone-pub.json`
+     * (public material only — no private key, no secret), so the viewer can fetch it
+     * automatically instead of asking the user to paste it. The fingerprint stays the
+     * verification value on both sides.
+     */
+    fun publishIdentityPub(context: Context) {
+        runCatching {
+            if (Build.VERSION.SDK_INT < 33) return
+            val account = SecureStore.loadAccount(context) ?: return
+            val dav = WebDavClient()
+            val creds = DavCredentials.Account(account.loginName, account.appPassword)
+            val base = dav.findAccountBase(account.server, creds)
+            val root = "$base/FindMe/$PAIRING_FOLDER"
+            dav.mkcol(root, creds) // 405 = already exists
+            val (_, pub) = identityKeyPair(context)
+            val f = JSONObject()
+                .put("v", 1)
+                .put("pub", pub)
+                .put("fingerprint", identityFingerprint(context))
+                .put("publishedAt", System.currentTimeMillis())
+            dav.put("$root/phone-pub.json", f.toString().toByteArray(Charsets.UTF_8), creds)
+            LogFile.log(TAG, "phone identity pub published to $PAIRING_FOLDER/phone-pub.json (public only)")
+        }.onFailure { LogFile.log(TAG, "publish phone-pub failed: ${it.message}") }
+    }
+
+    /** Lists the pending pairing file ids in FindMe/pairing/ (empty when none/unreachable). */
+    fun listPendingPairingIds(context: Context): List<String> {
+        val account = SecureStore.loadAccount(context) ?: return emptyList()
+        return runCatching {
+            val dav = WebDavClient()
+            val creds = DavCredentials.Account(account.loginName, account.appPassword)
+            val base = dav.findAccountBase(account.server, creds)
+            dav.list("$base/FindMe/$PAIRING_FOLDER", creds)
+                .filter { !it.isCollection && it.href.endsWith(".json") && !it.href.endsWith("phone-pub.json") }
+                .map { it.href.substringAfterLast('/').removeSuffix(".json") }
+        }.getOrDefault(emptyList())
+    }
+
     // --- Full flow (needs a Murena account: the WebDAV folder is the rendezvous channel) ---
 
     @Throws(Exception::class)
