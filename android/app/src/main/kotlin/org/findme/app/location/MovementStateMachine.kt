@@ -61,6 +61,7 @@ class MovementStateMachine(
         speedMaxAgeMs: Long,
         upgradeConfirmMs: Long,
         downgradeAfterMs: Long,
+        stepsDelta: Long? = null,
     ): MovementState {
         val speed = if (speedMps != null && speedMps >= 0f && speedAgeMs <= speedMaxAgeMs) speedMps else null
         val cand = when {
@@ -69,7 +70,10 @@ class MovementStateMachine(
             // Fresh GPS speed below the walking threshold = not moving over ground;
             // the accelerometer cannot veto it (micro-vibrations of a still phone).
             speed != null -> MovementState.STOPPED
-            // No fresh speed (coarse network fix, stale sample): accelerometer only.
+            // No fresh speed (coarse network fix, stale sample): hardware step counter first
+            // (free read at each cycle; 0 steps in a car corroborates "not walking"),
+            // then the accelerometer.
+            stepsDelta != null && stepsDelta > 0 -> MovementState.WALKING
             moving -> MovementState.WALKING
             else -> MovementState.STOPPED
         }

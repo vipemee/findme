@@ -633,6 +633,7 @@ class MapActivity : AppCompatActivity() {
                         org.findme.app.location.LocationProvider.buildGeoJson(loc),
                         null,
                         movement = SecureStore.loadMovementClass(this@MapActivity),
+                        steps = org.findme.app.location.StepCounter.sampleDelta(this@MapActivity),
                     )
                     val cc = JSONObject(geojson).getJSONObject("geometry").getJSONArray("coordinates")
                     lastOwnLatLng = LatLng(cc.getDouble(1), cc.getDouble(0))
@@ -1181,6 +1182,22 @@ class MapActivity : AppCompatActivity() {
                 }
                 markers.add(m.addMarker(MarkerOptions().position(ll).title(title).snippet(snippet.toString())))
 
+                // Heading arrow: when the fix carries a bearing, a small triangle is drawn
+                // under the pin, pointing in the direction of movement.
+                if (p != null && p.has("bearing_deg")) {
+                    val b = p.optDouble("bearing_deg", Double.NaN)
+                    if (!b.isNaN() && b >= 0) {
+                        polygons.add(
+                            m.addPolygon(
+                                PolygonOptions()
+                                    .addAll(arrowPoints(ll, b, 40.0))
+                                    .fillColor(0xCC33AAFF.toInt())
+                                    .strokeColor(0xFF33AAFF.toInt())
+                            )
+                        )
+                    }
+                }
+
                 // Certainty circle (accuracy in meters): always shown, even for a
                 // poor accuracy (e.g. network fix several km away).
                 if (p != null) {
@@ -1246,6 +1263,31 @@ class MapActivity : AppCompatActivity() {
     }
 
     /** Circle of radius radiusM around center, rendered as a polygon (48 vertices + closed ring). */
+    /**
+     * Small triangle centered on [center], pointing in direction [bearingDeg] (0 = north,
+     * clockwise), [sizeM] meters long — the heading arrow under a pin.
+     */
+    private fun arrowPoints(center: LatLng, bearingDeg: Double, sizeM: Double): List<LatLng> {
+        val lat0 = Math.toRadians(center.latitude)
+        val lon0 = Math.toRadians(center.longitude)
+        fun dest(bearingDeg: Double, distM: Double): LatLng {
+            val brng = Math.toRadians(bearingDeg)
+            val dr = distM / 6371000.0
+            val lat = Math.asin(Math.sin(lat0) * Math.cos(dr) + Math.cos(lat0) * Math.sin(dr) * Math.cos(brng))
+            val lon = lon0 + Math.atan2(
+                Math.sin(brng) * Math.sin(dr) * Math.cos(lat0),
+                Math.cos(dr) - Math.sin(lat0) * Math.sin(lat),
+            )
+            return LatLng(Math.toDegrees(lat), Math.toDegrees(lon))
+        }
+        // Tip ahead in the bearing direction, two base corners behind ±90°.
+        return listOf(
+            dest(bearingDeg, sizeM),
+            dest(bearingDeg + 150, sizeM * 0.5),
+            dest(bearingDeg - 150, sizeM * 0.5),
+        )
+    }
+
     private fun circlePoints(center: LatLng, radiusM: Double): List<LatLng> {
         val pts = mutableListOf<LatLng>()
         val n = 48

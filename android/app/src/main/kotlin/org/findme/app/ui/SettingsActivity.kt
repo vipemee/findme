@@ -131,6 +131,53 @@ class SettingsActivity : AppCompatActivity() {
 
         // --- Diagnostic backup export (share sheet: LocalSend, mail, …) ---
         binding.btnExportBackup.setOnClickListener { exportBackupWithConsent() }
+
+        // --- Desktop pairing: enter the 6-digit code shown by the viewer ---
+        binding.btnPairDesktop.setOnClickListener { promptPairingCode() }
+    }
+
+    /** Pairing dialog: 6-digit code from the desktop app (+ optional pairing file id). */
+    private fun promptPairingCode() {
+        val codeInput = android.widget.EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = getString(R.string.pair_desktop_code)
+        }
+        val idInput = android.widget.EditText(this).apply {
+            hint = getString(R.string.pair_desktop_file_id)
+        }
+        val layout = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            addView(codeInput)
+            addView(idInput)
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.pair_desktop_title)
+            .setMessage(R.string.pair_desktop_hint)
+            .setView(layout)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val code = codeInput.text.toString().trim()
+                val fileId = idInput.text.toString().trim().ifEmpty { null }
+                uiScope.launch(Dispatchers.IO) {
+                    val result = try {
+                        org.findme.app.pairing.Pairing.completePairing(this@SettingsActivity, code, fileId)
+                    } catch (e: Exception) {
+                        LogFile.log("SettingsActivity", "pairing failed: ${e.message}")
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(this@SettingsActivity, "Pairing failed: ${e.message}", Toast.LENGTH_LONG).show()
+                        }
+                        return@launch
+                    }
+                    withContext(Dispatchers.Main) {
+                        androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
+                            .setTitle(R.string.pair_desktop_title)
+                            .setMessage(getString(R.string.pair_desktop_done, result.fingerprint))
+                            .setPositiveButton(android.R.string.ok, null)
+                            .show()
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     /**

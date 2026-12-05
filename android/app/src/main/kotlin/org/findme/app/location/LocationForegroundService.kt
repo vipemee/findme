@@ -160,6 +160,9 @@ class LocationForegroundService : Service() {
                     }
                 }
                 lastSpeed = if (loc.hasSpeed()) loc.speed else null
+                // Hardware step counter (free non-wakeup read at each cycle): delta since the
+                // last cycle, used as walking evidence when no fresh GPS speed exists.
+                val stepsDelta = StepCounter.sampleDelta(this)
                 // Persist the raw movement inputs so the daemon (app closed) uses the same
                 // interval rule as this foreground loop.
                 SecureStore.saveMovementState(this, detector?.moving ?: true, lastSpeed)
@@ -186,6 +189,7 @@ class LocationForegroundService : Service() {
                     speedMaxAgeMs = SecureStore.loadSpeedMaxAgeMs(this),
                     upgradeConfirmMs = SecureStore.loadMovementUpgradeConfirmMs(this),
                     downgradeAfterMs = SecureStore.loadMovementDowngradeAfterMs(this),
+                    stepsDelta = stepsDelta,
                 )
                 SecureStore.saveMovementClass(this, machine.state.label, machine.candidate?.label, machine.candidateSinceMs)
                 if (machine.state != prevState) {
@@ -194,7 +198,7 @@ class LocationForegroundService : Service() {
                     SecureStore.logEvent(this, "movement_state", detail)
                     SecureStore.saveOwnTraceEvent(this, "movement_state", detail, retention)
                 }
-                geojson = LocationProvider.stampGeoJson(LocationProvider.buildGeoJson(loc), SecureStore.loadLastIntervalMs(this), movement = machine.state.label)
+                geojson = LocationProvider.stampGeoJson(LocationProvider.buildGeoJson(loc), SecureStore.loadLastIntervalMs(this), movement = machine.state.label, steps = stepsDelta)
                 // Display policy: if the new fix is less accurate than the previous one and the
                 // previous point is inside the new accuracy circle, the new point still goes to
                 // the history but the previous position stays the displayed current one.

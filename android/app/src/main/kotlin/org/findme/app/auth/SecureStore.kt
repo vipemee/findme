@@ -654,6 +654,10 @@ object SecureStore {
     private const val KEY_LAST_CYCLE_TS = "last_cycle_ts"
     private const val KEY_LOG_MAX_BYTES = "log_max_bytes"
     private const val KEY_GAP_DETECT_FACTOR = "gap_detect_factor"
+    private const val KEY_LAST_STEP_COUNT = "last_step_count"
+    private const val KEY_PAIRING_IDENTITY = "pairing_identity"
+    private const val KEY_PAIRING_MAX_TTL_SEC = "pairing_max_ttl_sec"
+    private const val KEY_PAIRING_KDF_MAX_ITERATIONS = "pairing_kdf_max_iterations"
 
     /** Epoch ms of the newest position successfully published to pos/ (group or solo) — out-of-order guard. */
     fun saveLastPublishedTs(context: Context, tsMs: Long) = putLongPref(context, KEY_LAST_PUBLISHED_TS, tsMs)
@@ -692,6 +696,29 @@ object SecureStore {
 
     /** Gap detection: a recording gap is logged when last point age > factor × expected interval. */
     fun loadGapDetectFactor(context: Context): Float = getFloatPref(context, KEY_GAP_DETECT_FACTOR, 2.0f)
+
+    /** Baseline of the hardware step counter at the last read (-1 = never read). */
+    fun saveLastStepCount(context: Context, count: Long) = putLongPref(context, KEY_LAST_STEP_COUNT, count)
+    fun loadLastStepCount(context: Context): Long = getLongPref(context, KEY_LAST_STEP_COUNT, -1L)
+
+    /** Phone long-term X25519 identity key for pairing fingerprints ("privB64:pubB64"). */
+    fun savePairingIdentity(context: Context, privB64: String, pubB64: String) {
+        try {
+            prefs(context).edit().putString(KEY_PAIRING_IDENTITY, "$privB64:$pubB64").apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store pairing identity", e)
+        }
+    }
+    fun loadPairingIdentity(context: Context): String? =
+        try { prefs(context).getString(KEY_PAIRING_IDENTITY, null) } catch (e: Exception) { null }
+    fun loadPairingIdentityPub(context: Context): String? =
+        try {
+            prefs(context).getString(KEY_PAIRING_IDENTITY, null)?.substringAfter(':', "")
+        } catch (e: Exception) { null }
+
+    /** Max accepted TTL (s) of a pairing file, and max KDF iterations accepted from a file. */
+    fun loadPairingMaxTtlSec(context: Context): Long = getLongPref(context, KEY_PAIRING_MAX_TTL_SEC, 600L)
+    fun loadPairingKdfMaxIterations(context: Context): Long = getLongPref(context, KEY_PAIRING_KDF_MAX_ITERATIONS, 1_000_000L)
 
     private fun getLongPref(context: Context, key: String, def: Long): Long =
         try { prefs(context).getLong(key, def) } catch (e: Exception) { def }

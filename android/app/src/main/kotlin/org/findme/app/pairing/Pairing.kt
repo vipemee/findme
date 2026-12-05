@@ -1,0 +1,176 @@
+package org.findme.app.pairing
+
+import android.content.Context
+import android.os.Build
+// java.util.Base64 (API 26+, also works in JVM unit tests)
+import org.findme.app.auth.MurenaClient
+import org.findme.app.auth.SecureStore
+import org.findme.app.sync.SoloSync
+import org.findme.app.util.LogFile
+import org.findme.app.webdav.DavCredentials
+import org.findme.app.webdav.WebDavClient
+import org.json.JSONObject
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.spec.X509EncodedKeySpec
+import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * Desktop↔phone pairing (APP side, Signal-style), bootstrapping the seal passphrase of the
+ * PC webapp without typing it on the phone:
+ *
+ * - The viewer publishes `FindMe/pairing/<random-id>.json` containing ONLY public material
+ *   (its ephemeral X25519 public key, nonce, salt, KDF iterations, creation time, TTL) plus
+ *   the payload: a fresh random passphrase encrypted with key = KDF(ECDH(phone, viewer) || code6).
+ * - The phone fetches the file (by id, or the single pending one), derives the same key from its
+ *   ephemeral private key + the 6-digit code, decrypts the passphrase, and re-seals the trace as
+ *   `keystore.sealed.viewer` with it — the phone's original keystore.sealed is never touched,
+ *   so the original passphrase never leaves the phone.
+ * - The pairing file is one-time: deleted right after use; files older than their TTL (clamped
+ *   to a user setting) are refused.
+ *
+ * Hardening: the 6-digit code is never sent in clear and never logged; the payload key needs one
+ * party's ECDH private key, so a WebDAV-only attacker cannot brute-force the code offline against
+ * the payload. No secret (code, passphrase, keys) is ever written to the log.
+ */
+object Pairing {
+
+    private const val TAG = "Pairing"
+    const val PAIRING_FOLDER = "pairing"
+    const val VIEWER_SEALED_NAME = "keystore.sealed.viewer"
+
+    data class Result(val fileId: String, val fingerprint: String)
+
+    // --- Pure crypto (unit-testable, no Android deps beyond Base64/JSON) ---
+
+    /** Viewer side: encrypt [payload] for the phone holding [phonePub]. Returns the pairing-file fields. */
+    fun encryptPayloadForPhone(phonePubB64: String, passphrase: String, code6: String, iter: Int, nowMs: Long, ttlSec: Long): JSONObject {
+        val kpg = KeyPairGenerator.getInstance("X25519")
+        val viewerKp = kpg.generateKeyPair()
+        val shared = x25519(viewerKp.private, phonePubB64)
+        val salt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+        val nonce = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
+        val key = kdf(shared, code6, salt, iter)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+        val payload = cipher.doFinal(passphrase.toByteArray(Charsets.UTF_8))
+        return JSONObject()
+            .put("v", 1)
+            .put("createdAt", nowMs)
+            .put("ttlSec", ttlSec)
+            .put("viewerPub", java.util.Base64.getEncoder().encodeToString(viewerKp.public.encoded))
+            .put("salt", java.util.Base64.getEncoder().encodeToString(salt))
+            .put("nonce", java.util.Base64.getEncoder().encodeToString(nonce))
+            .put("iter", iter)
+            .put("payload", java.util.Base64.getEncoder().encodeToString(payload))
+    }
+
+    /** Phone side: decrypt the payload from [fileJson] with the phone identity private key + 6-digit code. */
+    fun decryptPayload(fileJson: JSONObject, identityPrivB64: String, code6: String, maxIter: Int): String {
+        val viewerPubB64 = fileJson.getString("viewerPub")
+        val salt = java.util.Base64.getDecoder().decode(fileJson.getString("salt"))
+        val nonce = java.util.Base64.getDecoder().decode(fileJson.getString("nonce"))
+        val iter = fileJson.getInt("iter").coerceIn(1, maxIter)
+        val payload = java.util.Base64.getDecoder().decode(fileJson.getString("payload"))
+        val priv = KeyFactory.getInstance("X25519")
+            .generatePrivate(java.security.spec.PKCS8EncodedKeySpec(java.util.Base64.getDecoder().decode(identityPrivB64)))
+        val shared = x25519(priv, viewerPubB64)
+        val key = kdf(shared, code6, salt, iter)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+        return String(cipher.doFinal(payload), Charsets.UTF_8)
+    }
+
+    private fun x25519(priv: java.security.PrivateKey, peerPubB64: String): ByteArray {
+        val pub = KeyFactory.getInstance("X25519")
+            .generatePublic(X509EncodedKeySpec(java.util.Base64.getDecoder().decode(peerPubB64)))
+        val ka = KeyAgreement.getInstance("X25519")
+        ka.init(priv)
+        ka.doPhase(pub, true)
+        return ka.generateSecret()
+    }
+
+    private fun kdf(shared: ByteArray, code6: String, salt: ByteArray, iter: Int): ByteArray {
+        val input = shared + code6.toByteArray(Charsets.UTF_8)
+        val spec = PBEKeySpec(input.toString(Charsets.ISO_8859_1).toCharArray(), salt, iter, 256)
+        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+    }
+
+    /** Phone long-term X25519 identity keypair, generated once and persisted (privB64, pubB64). */
+    fun identityKeyPair(context: Context): Pair<String, String> {
+        val stored = SecureStore.loadPairingIdentity(context) ?: run {
+            val kp = KeyPairGenerator.getInstance("X25519").generateKeyPair()
+            val pub = java.util.Base64.getEncoder().encodeToString(kp.public.encoded)
+            val priv = java.util.Base64.getEncoder().encodeToString(kp.private.encoded)
+            SecureStore.savePairingIdentity(context, priv, pub)
+            return Pair(priv, pub)
+        }
+        return Pair(stored.substringBefore(':'), stored.substringAfter(':'))
+    }
+
+    /** SHA-256 of the phone's long-term identity public key, grouped hex — the "safety number". */
+    fun identityFingerprint(context: Context): String {
+        if (Build.VERSION.SDK_INT < 33) return "unsupported (Android < 13)"
+        val pubB64 = identityKeyPair(context).second
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(java.util.Base64.getDecoder().decode(pubB64))
+        return digest.joinToString("") { "%02x".format(it) }
+            .chunked(4).joinToString(" ")
+    }
+
+    // --- Full flow (needs a Murena account: the WebDAV folder is the rendezvous channel) ---
+
+    @Throws(Exception::class)
+    fun completePairing(context: Context, code6: String, fileId: String?): Result {
+        if (Build.VERSION.SDK_INT < 33) throw Exception("Pairing needs Android 13+ (X25519)")
+        if (!Regex("^\\d{6}$").matches(code6)) throw Exception("The code is exactly 6 digits")
+        val account: MurenaClient.AppCredentials = SecureStore.loadAccount(context)
+            ?: throw Exception("Sign in with a Murena account first (the WebDAV folder is the rendezvous channel)")
+        val dav = WebDavClient()
+        val creds = DavCredentials.Account(account.loginName, account.appPassword)
+        val base = dav.findAccountBase(account.server, creds)
+        val pairingRoot = "$base/FindMe/$PAIRING_FOLDER"
+
+        // Locate the pairing file: explicit id, or the single pending one.
+        val id = fileId ?: run {
+            val entries = try {
+                dav.list(pairingRoot, creds).filter { !it.isCollection && it.href.endsWith(".json") }
+            } catch (e: Exception) {
+                throw Exception("No pairing request found (is the desktop app waiting?)")
+            }
+            if (entries.size != 1) throw Exception("${entries.size} pairing request(s) pending — give the file id")
+            entries[0].href.substringAfterLast('/').removeSuffix(".json")
+        }
+        val fileJson = JSONObject(String(dav.get("$pairingRoot/$id.json", creds), Charsets.UTF_8))
+
+        // TTL: refuse expired files; clamp the file's ttl to the user setting.
+        val ttlSec = fileJson.optLong("ttlSec", 600L)
+            .coerceAtMost(SecureStore.loadPairingMaxTtlSec(context))
+        val createdAt = fileJson.optLong("createdAt", 0L)
+        if (createdAt <= 0 || System.currentTimeMillis() - createdAt > ttlSec * 1000L) {
+            runCatching { dav.delete("$pairingRoot/$id.json", creds) }
+            throw Exception("Pairing request expired")
+        }
+
+        // Decrypt the fresh passphrase (wrong code → GCM tag failure). The viewer encrypted to
+        // the phone's long-term identity key (shown as fingerprint), so decrypt with its private half.
+        val (identityPriv) = identityKeyPair(context)
+        val passphrase = decryptPayload(fileJson, identityPriv, code6, SecureStore.loadPairingKdfMaxIterations(context).toInt())
+
+        // Re-seal the trace for the viewer with that passphrase (original keystore.sealed untouched).
+        val solo = SoloSync.prepare(context, dav, account, base, SecureStore.getOrCreateMemberId(context))
+        solo.publishSealedTraceAs(context, passphrase, VIEWER_SEALED_NAME)
+
+        // One-time use: delete the pairing file. Never log code/passphrase/keys.
+        dav.delete("$pairingRoot/$id.json", creds)
+        SecureStore.logEvent(context, "pairing_completed", "id=${id.take(8)}…")
+        LogFile.log(TAG, "pairing completed (file $id…, viewer sealed copy published, file deleted)")
+        return Result(id, identityFingerprint(context))
+    }
+}

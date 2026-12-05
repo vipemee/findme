@@ -199,6 +199,12 @@
     <string name="last_seen_min_ago">%1$d min ago</string>
     <string name="last_seen_hour_ago">%1$d h ago</string>
     <string name="last_seen_day_ago">%1$d d ago</string>
+    <string name="pair_desktop">Pair a desktop app…</string>
+    <string name="pair_desktop_title">Pair a desktop app</string>
+    <string name="pair_desktop_hint">6-digit code shown by the desktop app (pairing file id optional, used when several requests are pending):</string>
+    <string name="pair_desktop_code">6-digit code</string>
+    <string name="pair_desktop_file_id">Pairing file id (optional)</string>
+    <string name="pair_desktop_done">Paired! Compare this fingerprint with the one shown on the desktop app:\n\n%1$s</string>
     <string name="menu_help">Help — guided tour</string>
     <string name="tour_title">Getting started with FindMe (%1$d/%2$d)</string>
     <string name="tour_next">Next</string>

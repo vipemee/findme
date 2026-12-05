@@ -312,7 +312,15 @@ class SoloSync private constructor(
      * ciphertext. JSON envelope: { v, kind: "findme-trace", exportedAt, features: [...] }.
      */
     @Throws(Exception::class)
-    fun publishSealedTrace(context: Context, passphrase: String) {
+    fun publishSealedTrace(context: Context, passphrase: String) =
+        publishSealedTraceAs(context, passphrase, "keystore.sealed")
+
+    /**
+     * Same sealed envelope, written to [fileName] instead of keystore.sealed — used by the
+     * desktop-pairing flow to publish a viewer copy (keystore.sealed.viewer) sealed with a
+     * fresh pairing passphrase, leaving the phone's original keystore.sealed untouched.
+     */
+    fun publishSealedTraceAs(context: Context, passphrase: String, fileName: String) {
         fun byTs(loader: () -> JSONArray): JSONArray {
             val map = sortedMapOf<String, JSONObject>()
             val trace = loader()
@@ -351,8 +359,8 @@ class SoloSync private constructor(
             .put("filtered", filtered)
             .put("raw", raw)
         val sealed = org.findme.app.mls.SealedKey.seal(envelope.toString().toByteArray(Charsets.UTF_8), passphrase)
-        dav.put("$root/keystore.sealed", sealed, creds)
-        LogFile.log(TAG, "keystore.sealed published (${sealed.size} bytes, filtered=${filtered.length()}, raw=${raw.length()})")
+        dav.put("$root/$fileName", sealed, creds)
+        LogFile.log(TAG, "$fileName published (${sealed.size} bytes, filtered=${filtered.length()}, raw=${raw.length()})")
     }
 
     /**

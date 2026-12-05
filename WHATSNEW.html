@@ -17,6 +17,23 @@
 <h1>FindMe — What's new</h1>
 <p>Per-release novelties, by category. Newest first.</p>
 
+<h2>0.1.0-beta16 <span class="version">(vs 0.1.0-beta15)</span></h2>
+
+<div class="improvement">
+<h3>Improvements</h3>
+<ul>
+  <li><b>Step counting feeds movement detection (free).</b> The hardware step counter (non-wakeup, counted in the sensor hub) is read at each existing cycle — zero extra battery. The per-cycle step delta is stored on every trace point (<code>steps</code>) and, when no fresh GPS speed exists (indoors, coarse fixes), steps &gt; 0 is walking evidence (and 0 steps in a car corroborates “not walking”).</li>
+  <li><b>Heading arrow under the pin.</b> When a fix carries a bearing, a small arrow is drawn under the pin pointing in the direction of movement.</li>
+</ul>
+</div>
+
+<div class="feature">
+<h3>New features</h3>
+<ul>
+  <li><b>Desktop↔phone pairing (app side).</b> Settings → “Pair a desktop app…” with the 6-digit code shown by the PC viewer: the phone fetches the pairing file from its Murena WebDAV folder, derives the shared key (X25519 + PBKDF2 with the code), decrypts a fresh passphrase and publishes the trace re-sealed for the viewer (<code>keystore.sealed.viewer</code>) — the phone’s original sealed trace and passphrase never leave the phone. The phone’s identity fingerprint is shown to compare with the viewer (safety number). Pairing files are one-time, expiring (TTL) and deleted after use; the code is never sent in clear or logged.</li>
+</ul>
+</div>
+
 <h2>0.1.0-beta15 <span class="version">(vs 0.1.0-beta14)</span></h2>
 
 <div class="fix">

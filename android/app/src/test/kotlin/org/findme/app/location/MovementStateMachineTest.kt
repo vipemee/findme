@@ -73,6 +73,29 @@ class MovementStateMachineTest {
     }
 
     @Test
+    fun `steps are walking evidence when speed is stale - and absent in a car`() {
+        // No fresh speed (stale), accelerometer still, but the hardware counter moved → WALKING.
+        val m = machine(MovementState.STOPPED)
+        assertEquals(MovementState.STOPPED, m.evaluate(
+            moving = false, speedMps = 20f, speedAgeMs = 600_000L, nowMs = 1_000L,
+            vehicleSpeedMps = 3.0f, walkingSpeedMps = 0.5f, speedMaxAgeMs = 300_000L,
+            upgradeConfirmMs = 60_000L, downgradeAfterMs = 300_000L, stepsDelta = 12L,
+        ))
+        assertEquals(MovementState.WALKING, m.evaluate(
+            moving = false, speedMps = 20f, speedAgeMs = 600_000L, nowMs = 61_000L,
+            vehicleSpeedMps = 3.0f, walkingSpeedMps = 0.5f, speedMaxAgeMs = 300_000L,
+            upgradeConfirmMs = 60_000L, downgradeAfterMs = 300_000L, stepsDelta = 12L,
+        ))
+        // Same situation but 0 steps (e.g. in a car): stays STOPPED.
+        val m2 = machine(MovementState.STOPPED)
+        assertEquals(MovementState.STOPPED, m2.evaluate(
+            moving = true, speedMps = null, speedAgeMs = 0L, nowMs = 200_000L,
+            vehicleSpeedMps = 3.0f, walkingSpeedMps = 0.5f, speedMaxAgeMs = 300_000L,
+            upgradeConfirmMs = 60_000L, downgradeAfterMs = 300_000L, stepsDelta = 0L,
+        ))
+    }
+
+    @Test
     fun `candidate reset when evidence returns to current state`() {
         val m = machine(MovementState.STOPPED)
         eval(m, moving = true, speed = null, now = 1_000) // candidate walking since 1s

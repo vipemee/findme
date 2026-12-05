@@ -260,6 +260,8 @@ class SyncReceiver : BroadcastReceiver() {
             if (loc.hasSpeed()) {
                 SecureStore.saveMovementState(context, SecureStore.loadLastMoving(context), loc.speed)
             }
+            // Hardware step counter (free non-wakeup read): delta since the last cycle.
+            val stepsDelta = org.findme.app.location.StepCounter.sampleDelta(context)
             // Feed the shared movement state machine (same rule as the foreground loop):
             // fast upgrade on sustained higher speed, slow downgrade (traffic jam).
             val machine = org.findme.app.location.MovementStateMachine(
@@ -279,6 +281,7 @@ class SyncReceiver : BroadcastReceiver() {
                 speedMaxAgeMs = SecureStore.loadSpeedMaxAgeMs(context),
                 upgradeConfirmMs = SecureStore.loadMovementUpgradeConfirmMs(context),
                 downgradeAfterMs = SecureStore.loadMovementDowngradeAfterMs(context),
+                stepsDelta = stepsDelta,
             )
             SecureStore.saveMovementClass(context, machine.state.label, machine.candidate?.label, machine.candidateSinceMs)
             if (machine.state != prevState) {
@@ -291,6 +294,7 @@ class SyncReceiver : BroadcastReceiver() {
                 org.findme.app.location.LocationProvider.buildGeoJson(loc),
                 SecureStore.loadLastIntervalMs(context),
                 movement = machine.state.label,
+                steps = stepsDelta,
             )
             // RAW trace always gets the fresh fix.
             SecureStore.saveOwnTracePointRaw(context, geojson, retention)
