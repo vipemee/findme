@@ -19,6 +19,7 @@ import kotlin.coroutines.coroutineContext
 import org.findme.app.auth.SecureStore
 import org.findme.app.mls.MlsEngines
 import org.findme.app.sync.GroupSync
+import org.findme.app.sync.Heartbeat
 import org.findme.app.sync.PositionOutbox
 import org.findme.app.sync.SoloSync
 import org.findme.app.sync.SyncScheduler
@@ -120,6 +121,18 @@ class LocationForegroundService : Service() {
                 shutdown()
                 return
             }
+            // Heartbeat: when stopped and due, refresh the shared position's datetime
+            // WITHOUT taking a GPS fix (the costly part) — just a cheap re-publish.
+            val now0 = System.currentTimeMillis()
+            if (Heartbeat.isDue(this, now0)) {
+                Heartbeat.publish(this)
+                val hb = AdaptiveInterval.heartbeatNext(this)
+                SecureStore.saveNextHbDueTs(this, now0 + hb)
+                SyncScheduler.enqueue(this)
+                LogFile.log(TAG, "heartbeat cycle (no GPS fix), next heartbeat in ${hb / 1000} s")
+                motionWatcher?.awaitTrigger(hb)
+                continue
+            }
             var geojson: String? = null
             var machine = MovementStateMachine()
             try {
@@ -135,6 +148,7 @@ class LocationForegroundService : Service() {
                                 LocationProvider.buildGeoJson(provisional),
                                 SecureStore.loadLastIntervalMs(this),
                                 provisional = true,
+                                movement = SecureStore.loadMovementClass(this),
                             ),
                             retention,
                         )
@@ -177,7 +191,7 @@ class LocationForegroundService : Service() {
                     SecureStore.logEvent(this, "movement_state", detail)
                     SecureStore.saveOwnTraceEvent(this, "movement_state", detail, retention)
                 }
-                geojson = LocationProvider.stampGeoJson(LocationProvider.buildGeoJson(loc), SecureStore.loadLastIntervalMs(this))
+                geojson = LocationProvider.stampGeoJson(LocationProvider.buildGeoJson(loc), SecureStore.loadLastIntervalMs(this), movement = machine.state.label)
                 // Display policy: if the new fix is less accurate than the previous one and the
                 // previous point is inside the new accuracy circle, the new point still goes to
                 // the history but the previous position stays the displayed current one.
@@ -252,6 +266,7 @@ class LocationForegroundService : Service() {
             SyncScheduler.enqueue(this)
             val interval = AdaptiveInterval.next(this, machine.state, SecureStore.loadIntervalPresets(this))
             SecureStore.saveLastIntervalMs(this, interval)
+            SecureStore.saveNextFixDueTs(this, System.currentTimeMillis() + interval)
             LogFile.log(TAG, "next cycle in ${interval / 1000} s (state=${machine.state.label})")
             // Sleep until the next cycle OR until the significant-motion trigger fires:
             // when movement starts, the next point is taken immediately instead of waiting

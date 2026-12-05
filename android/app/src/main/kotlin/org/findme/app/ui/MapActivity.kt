@@ -167,6 +167,11 @@ class MapActivity : AppCompatActivity() {
             toggleSharing()
         }
 
+        // Guided tour, shown once.
+        if (!SecureStore.loadHelpTourShown(this)) {
+            showGuidedTour()
+        }
+
         // Periodic background sync alarm + foreground service restart
         // if sharing was active when the app closed.
         SyncScheduler.enqueue(this)
@@ -234,6 +239,36 @@ class MapActivity : AppCompatActivity() {
     }
 
     /**
+     * Guided tour (shown once, also reachable from the Help menu): create a group,
+     * invite other users, see their positions on the map.
+     */
+    private fun showGuidedTour(step: Int = 0) {
+        val steps = listOf(
+            R.string.tour_step_1,
+            R.string.tour_step_2,
+            R.string.tour_step_3,
+            R.string.tour_step_4,
+            R.string.tour_step_5,
+        )
+        if (step >= steps.size) {
+            SecureStore.saveHelpTourShown(this, true)
+            return
+        }
+        val last = step == steps.size - 1
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(getString(R.string.tour_title, step + 1, steps.size))
+            .setMessage(getString(steps[step]))
+            .setPositiveButton(getString(if (last) R.string.tour_done else R.string.tour_next)) { _, _ ->
+                showGuidedTour(step + 1)
+            }
+            .setNeutralButton(getString(R.string.tour_skip)) { _, _ ->
+                SecureStore.saveHelpTourShown(this, true)
+            }
+            .setOnDismissListener { SecureStore.saveHelpTourShown(this, true) }
+            .show()
+    }
+
+    /**
      * First launch without an account: show the device's current position on the map
      * (locally only, nothing is recorded until a Murena account is signed in).
      * Last known position shown immediately, then a fresh fix in the background.
@@ -250,10 +285,11 @@ class MapActivity : AppCompatActivity() {
         drawLastKnownOwnPosition()
         uiScope.launch(Dispatchers.IO) {
             try {
-                // onProvisional fires on the main looper: the provisional fix is displayed
-                // immediately (larger circle + "fixing…"), updated in place on each refinement.
+                // onProvisional fires on a background looper (never the main one, ANR):
+                // the provisional fix is displayed immediately (larger circle + "fixing…"),
+                // updated in place on each refinement.
                 val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity) { prov ->
-                    drawProvisionalPoint(prov)
+                    runOnUiThread { drawProvisionalPoint(prov) }
                 }
                 val feature = org.findme.app.location.LocationProvider.buildGeoJson(loc)
                 withContext(Dispatchers.Main) {
@@ -265,15 +301,24 @@ class MapActivity : AppCompatActivity() {
         }
     }
 
-    /** Shows the last known position immediately (without waiting for GPS). */
+    /**
+     * Shows the last known position immediately (without waiting for GPS).
+     * lastKnown() can block up to a few seconds (Tasks.await on the fused provider),
+     * so it MUST NOT run on the main thread (ANR): the lookup runs on IO, the drawing
+     * hops back to the main thread.
+     */
     private fun drawLastKnownOwnPosition() {
-        val loc = org.findme.app.location.LocationProvider.lastKnown(this) ?: return
-        val feature = org.findme.app.location.LocationProvider.buildGeoJson(loc)
-        drawPoints(JSONArray().put(JSONObject(feature)))
-        val c = JSONObject(feature).getJSONObject("geometry").getJSONArray("coordinates")
-        lastOwnLatLng = LatLng(c.getDouble(1), c.getDouble(0))
-        if (!userMovedCamera) {
-            map?.moveCamera(CameraUpdateFactory.newLatLngZoom(lastOwnLatLng!!, 15.0))
+        uiScope.launch(Dispatchers.IO) {
+            val loc = org.findme.app.location.LocationProvider.lastKnown(this@MapActivity) ?: return@launch
+            val feature = org.findme.app.location.LocationProvider.buildGeoJson(loc)
+            withContext(Dispatchers.Main) {
+                drawPoints(JSONArray().put(JSONObject(feature)))
+                val c = JSONObject(feature).getJSONObject("geometry").getJSONArray("coordinates")
+                lastOwnLatLng = LatLng(c.getDouble(1), c.getDouble(0))
+                if (!userMovedCamera) {
+                    map?.moveCamera(CameraUpdateFactory.newLatLngZoom(lastOwnLatLng!!, 15.0))
+                }
+            }
         }
     }
 
@@ -284,7 +329,7 @@ class MapActivity : AppCompatActivity() {
         uiScope.launch(Dispatchers.IO) {
             try {
                 val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity) { prov ->
-                    drawProvisionalPoint(prov)
+                    runOnUiThread { drawProvisionalPoint(prov) }
                 }
                 val feature = org.findme.app.location.LocationProvider.buildGeoJson(loc)
                 withContext(Dispatchers.Main) {
@@ -320,6 +365,10 @@ class MapActivity : AppCompatActivity() {
             }
             R.id.action_settings -> {
                 startActivity(Intent(this, SettingsActivity::class.java))
+                true
+            }
+            R.id.action_help -> {
+                showGuidedTour()
                 true
             }
             R.id.action_about -> {
@@ -376,6 +425,19 @@ class MapActivity : AppCompatActivity() {
             SecureStore.logEvent(this, "recording_off")
             LocationForegroundService.stop(this)
             SyncScheduler.enqueue(this) // sharing off: cancels the background alarm
+            // Remove our shared position from the group folder so the group does not
+            // keep showing a stale point with an aging timestamp (best effort).
+            val session = SecureStore.loadGroupSession(this)
+            if (session != null) {
+                uiScope.launch(Dispatchers.IO) {
+                    try {
+                        GroupSync.forSession(dav, MlsEngines.get(), session, SecureStore.loadAccount(this@MapActivity))
+                            .deleteOwnPosition()
+                    } catch (e: Exception) {
+                        LogFile.log(TAG, "stop sharing: could not remove shared position: ${e.message}")
+                    }
+                }
+            }
             updateShareUi()
             Toast.makeText(this, R.string.sharing_stopped_msg, Toast.LENGTH_LONG).show()
             return
@@ -555,7 +617,7 @@ class MapActivity : AppCompatActivity() {
                     // (larger circle + "fixing…"), updated in place; only the qualified fix
                     // is recorded in the filtered trace, the coarse ones go to RAW verbatim.
                     val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity) { prov ->
-                        drawProvisionalPoint(prov)
+                        runOnUiThread { drawProvisionalPoint(prov) }
                         // The coarse provisional fix goes to the RAW trace verbatim.
                         try {
                             SecureStore.saveOwnTracePointRaw(
@@ -567,7 +629,11 @@ class MapActivity : AppCompatActivity() {
                             LogFile.log(TAG, "raw provisional point: ${e.message}")
                         }
                     }
-                    val geojson = org.findme.app.location.LocationProvider.buildGeoJson(loc)
+                    val geojson = org.findme.app.location.LocationProvider.stampGeoJson(
+                        org.findme.app.location.LocationProvider.buildGeoJson(loc),
+                        null,
+                        movement = SecureStore.loadMovementClass(this@MapActivity),
+                    )
                     val cc = JSONObject(geojson).getJSONObject("geometry").getJSONArray("coordinates")
                     lastOwnLatLng = LatLng(cc.getDouble(1), cc.getDouble(0))
                     // Display policy: keep the previous position as current if it is more
@@ -709,7 +775,7 @@ class MapActivity : AppCompatActivity() {
         provisionalMarker = m.addMarker(
             MarkerOptions()
                 .position(ll)
-                .title(getString(R.string.fixing))
+                .title(motionIcon(f.optJSONObject("properties")) + getString(R.string.fixing))
                 .snippet(String.format(Locale.US, "±%.0f m", acc))
         )
         // Larger circle than the final accuracy circle: the point is not qualified yet.
@@ -983,6 +1049,7 @@ class MapActivity : AppCompatActivity() {
         val c = f.getJSONObject("geometry").getJSONArray("coordinates")
         val ll = LatLng(c.getDouble(1), c.getDouble(0))
         val p = f.optJSONObject("properties")
+        val icon = motionIcon(p)
         val ts = formatLocalTs(org.findme.app.location.PositionPolicy.displayTimestamp(p).ifEmpty { "?" })
         val acc = p?.optDouble("accuracy_m", Double.NaN)?.takeIf { !it.isNaN() && it > 0 }
         val accLabel = if (acc != null) String.format(Locale.US, "±%.0f m", acc) else null
@@ -991,7 +1058,7 @@ class MapActivity : AppCompatActivity() {
         highlightMarker = m.addMarker(
             MarkerOptions()
                 .position(ll)
-                .title(getString(R.string.trace_time_at, ts))
+                .title(icon + getString(R.string.trace_time_at, ts))
                 .snippet(accLabel ?: "")
         )
         if (acc != null) {
@@ -1002,7 +1069,49 @@ class MapActivity : AppCompatActivity() {
                     .strokeColor(0x9933AAFF.toInt())
             )
         }
-        binding.tvTraceTime.text = if (accLabel != null) "$ts  $accLabel" else ts
+        binding.tvTraceTime.text = if (accLabel != null) "$icon$ts  $accLabel" else "$icon$ts"
+    }
+
+    /**
+     * Motion-type icon for a point, shown next to the datetime when it is clicked:
+     * from the point's own "movement" property (stamped at acquisition); for older
+     * points or other members' points without it, derived from speed_mps with the
+     * same thresholds as the movement state machine. Empty when undeterminable.
+     */
+    private fun motionIcon(p: JSONObject?): String {
+        if (p == null) return ""
+        val fromLabel = p.optString("movement", "")
+        val state = when (fromLabel) {
+            "vehicle" -> org.findme.app.location.MovementState.VEHICLE
+            "walking" -> org.findme.app.location.MovementState.WALKING
+            "stopped" -> org.findme.app.location.MovementState.STOPPED
+            else -> {
+                val speed = p.optDouble("speed_mps", Double.NaN)
+                if (speed.isNaN() || speed < 0) return ""
+                when {
+                    speed >= SecureStore.loadVehicleSpeedMps(this) -> org.findme.app.location.MovementState.VEHICLE
+                    speed >= SecureStore.loadWalkingSpeedMps(this) -> org.findme.app.location.MovementState.WALKING
+                    else -> org.findme.app.location.MovementState.STOPPED
+                }
+            }
+        }
+        return when (state) {
+            org.findme.app.location.MovementState.VEHICLE -> "🚗 "
+            org.findme.app.location.MovementState.WALKING -> "🚶 "
+            org.findme.app.location.MovementState.STOPPED -> "🧍 "
+        }
+    }
+
+    /** Human-readable age of a point ("5 min ago") from its displayed-datetime epoch ms; null when unknown. */
+    private fun lastSeenLabel(tsMs: Long): String? {
+        if (tsMs <= 0) return null
+        val ageS = ((System.currentTimeMillis() - tsMs) / 1000).coerceAtLeast(0)
+        return when {
+            ageS < 60 -> getString(R.string.last_seen_seconds_ago, ageS)
+            ageS < 3600 -> getString(R.string.last_seen_min_ago, ageS / 60)
+            ageS < 86400 -> getString(R.string.last_seen_hour_ago, ageS / 3600)
+            else -> getString(R.string.last_seen_day_ago, ageS / 86400)
+        }
     }
 
     /**
@@ -1029,7 +1138,20 @@ class MapActivity : AppCompatActivity() {
 
         val all = mutableListOf<LatLng>()
         try {
+            // One dot per user: several devices of the same account publish with different
+            // memberIds but the same _login_hash — keep only the most recent point per hash.
+            val newestByUser = linkedMapOf<String, Int>()
             for (i in 0 until points.length()) {
+                val f = points.optJSONObject(i) ?: continue
+                val p = f.optJSONObject("properties")
+                val key = p?.optString("_login_hash", "")?.ifEmpty { null } ?: "pt:$i"
+                val ts = org.findme.app.location.PositionPolicy.timestampMs(f.toString())
+                val prev = newestByUser[key]
+                if (prev == null || ts >= org.findme.app.location.PositionPolicy.timestampMs(points.optJSONObject(prev).toString())) {
+                    newestByUser[key] = i
+                }
+            }
+            for (i in newestByUser.values.sorted()) {
                 val f = points.getJSONObject(i)
                 val c = f.getJSONObject("geometry").getJSONArray("coordinates")
                 val ll = LatLng(c.getDouble(1), c.getDouble(0))
@@ -1037,7 +1159,8 @@ class MapActivity : AppCompatActivity() {
 
                 val p = f.optJSONObject("properties")
                 // Kept (reused) points show the replaced fix's datetime instead of their own.
-                val title = formatLocalTs(org.findme.app.location.PositionPolicy.displayTimestamp(p).ifEmpty { "?" })
+                // The motion-type icon identifies how the device was moving at that point.
+                val title = motionIcon(p) + formatLocalTs(org.findme.app.location.PositionPolicy.displayTimestamp(p).ifEmpty { "?" })
                 val snippet = StringBuilder()
                 if (p != null) {
                     val acc = p.optDouble("accuracy_m", Double.NaN)
@@ -1047,6 +1170,10 @@ class MapActivity : AppCompatActivity() {
                     if (p.has("provider")) {
                         snippet.append(" (").append(p.optString("provider")).append(")")
                     }
+                    // "Last seen" age from the point's displayed datetime: a stale point
+                    // (offline, no GPS) is distinguishable from a live one.
+                    lastSeenLabel(org.findme.app.location.PositionPolicy.timestampMs(f.toString()))
+                        ?.let { snippet.append(" · ").append(it) }
                 }
                 markers.add(m.addMarker(MarkerOptions().position(ll).title(title).snippet(snippet.toString())))
 

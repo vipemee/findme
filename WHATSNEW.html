@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FindMe — What's new</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; color: #1a1a1a; }
+  h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; margin-top: 2rem; border-bottom: 2px solid #3b82f6; padding-bottom: .2rem; }
+  h3 { font-size: 1rem; margin: 1rem 0 .3rem; }
+  .fix h3 { color: #b91c1c; } .improvement h3 { color: #1d4ed8; } .feature h3 { color: #15803d; }
+  ul { margin: .2rem 0 0; padding-left: 1.2rem; } li { margin: .25rem 0; }
+  .version { color: #555; font-weight: normal; font-size: .9rem; }
+</style>
+</head>
+<body>
+<h1>FindMe — What's new</h1>
+<p>Per-release novelties, by category. Newest first.</p>
+
+<h2>0.1.0-beta14 <span class="version">(vs 0.1.0-beta13)</span></h2>
+
+<div class="fix">
+<h3>Fixes</h3>
+<ul>
+  <li><b>No more “FindMe ne répond pas” (ANR) dialog.</b> The UI thread could be blocked for seconds: location callbacks now run on a dedicated background thread instead of the main looper, the last-known-position lookup no longer blocks the UI thread, and diagnostic log file writes are now asynchronous.</li>
+</ul>
+</div>
+
+<div class="improvement">
+<h3>Improvements</h3>
+<ul>
+  <li><b>Reliable position publishing.</b> Concurrent publishers (app open + background daemon + manual refresh) are now serialized, the shared position is never overwritten by an older point (timestamp guard), and history appends retry on write conflicts instead of silently losing a point.</li>
+  <li><b>Stopping sharing now removes your dot.</b> When you stop sharing, your position file is deleted from the group folder instead of lingering with an aging timestamp.</li>
+  <li><b>“Last seen” age on the map.</b> Each position marker now shows how long ago it was published (e.g. “5 min ago”), so a stale point (offline, no GPS) is distinguishable from a live one.</li>
+  <li><b>One dot per person.</b> If you use several phones with the same account, the group map now shows a single dot (the most recent one) instead of one per device.</li>
+</ul>
+</div>
+
+<div class="feature">
+<h3>New features</h3>
+<ul>
+  <li><b>Motion type on tap.</b> Tapping a position (live or trace) now shows a motion icon (🚗 vehicle / 🚶 walking / 🧍 stopped) next to the datetime and accuracy.</li>
+  <li><b>Stopped-motion heartbeat (new setting).</b> When stopped, the shared position’s datetime can be refreshed much more often than a GPS fix (separate preset in Settings) — the group sees a fresh “last seen” without the battery cost of a GPS read. No new trace point is recorded.</li>
+  <li><b>Guided tour.</b> A 5-step in-app tour (shown once, also under Help) explains how to sign in, create/join a group, invite members and read the map.</li>
+</ul>
+</div>
+
+<h2>0.1.0-beta13 <span class="version">(vs 0.1.0-beta12)</span></h2>
+
+<div class="fix">
+<h3>Fixes</h3>
+<ul>
+  <li><b>Recording now follows your movement.</b> The app previously did not wake up and apply the per-condition time settings when you started moving, so too few points were taken in a car and while walking. Movement is now classified (stopped / walking / vehicle) from GPS speed + accelerometer by a shared state machine with asymmetric hysteresis: switching to a faster mode is quick (a traffic jam does not downgrade a car), switching to a slower mode requires a sustained slowdown.</li>
+  <li><b>Instant wake-up on movement start.</b> A hardware significant-motion trigger now wakes the recording immediately when you start moving (app open or closed), instead of waiting for the full current interval. The daemon's motion sampling was also fixed (it silently failed from a thread without a looper).</li>
+  <li><b>Trace view refreshes by itself.</b> In trace mode, new points now appear in the heatmap and timeline on the regular poll without having to switch to live mode and back — the trace redraw no longer depends on the network sync succeeding.</li>
+</ul>
+</div>
+
+<div class="improvement">
+<h3>Improvements</h3>
+<ul>
+  <li><b>Events in the history.</b> Wake-ups (alarm / significant motion), manual refreshes and movement-state changes are now recorded as events in the raw trace and in the diagnostic event log included in backups.</li>
+  <li><b>Richer JSON export.</b> Every exported point now carries the sampling interval that produced it (<code>sampling_interval_ms</code>), and coarse provisional fixes are flagged (<code>provisional: true</code>), so refined vs. coarse points can be told apart.</li>
+  <li><b>New settings</b> (Settings → Location &amp; map): GPS speed max age, movement upgrade confirm time, movement downgrade delay.</li>
+</ul>
+</div>
+
+<div class="feature">
+<h3>New features</h3>
+<ul>
+  <li><b>Movement state machine</b> (stopped / walking / vehicle) driving the adaptive sampling interval, shared between the foreground service and the background daemon, with persisted state and per-state interval presets as before.</li>
+  <li><b>Significant-motion early wake</b> (<code>TYPE_SIGNIFICANT_MOTION</code>, one-shot hardware trigger, re-armed automatically) in both the app and the background daemon.</li>
+</ul>
+</div>
+
+</body>
+</html>

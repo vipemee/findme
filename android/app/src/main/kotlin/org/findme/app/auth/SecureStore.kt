@@ -644,6 +644,37 @@ object SecureStore {
     private const val KEY_LOGIN_POLL_INTERVAL_MS = "login_poll_interval_ms"
     private const val KEY_LOGIN_POLL_MAX_ATTEMPTS = "login_poll_max_attempts"
 
+    private const val KEY_LAST_PUBLISHED_TS = "last_published_ts"
+    private const val KEY_HIST_APPEND_MAX_ATTEMPTS = "hist_append_max_attempts"
+    private const val KEY_STOPPED_HB_IDX = "stopped_hb_idx"
+    private const val KEY_NEXT_HB_DUE_TS = "next_hb_due_ts"
+    private const val KEY_NEXT_FIX_DUE_TS = "next_fix_due_ts"
+    private const val KEY_HELP_TOUR_SHOWN = "help_tour_shown"
+
+    /** Epoch ms of the newest position successfully published to pos/ (group or solo) — out-of-order guard. */
+    fun saveLastPublishedTs(context: Context, tsMs: Long) = putLongPref(context, KEY_LAST_PUBLISHED_TS, tsMs)
+    fun loadLastPublishedTs(context: Context): Long = getLongPref(context, KEY_LAST_PUBLISHED_TS, 0L)
+
+    /** Max attempts of a conflicted hist/ append before giving up (re-read + retry). */
+    fun loadHistAppendMaxAttempts(context: Context): Int =
+        getLongPref(context, KEY_HIST_APPEND_MAX_ATTEMPTS, 3L).toInt()
+
+    /** Preset index (AdaptiveInterval.PRESETS) for the stopped-motion heartbeat: shared position datetime update WITHOUT a GPS fix. */
+    fun saveStoppedHeartbeatIdx(context: Context, idx: Int) =
+        putLongPref(context, KEY_STOPPED_HB_IDX, idx.toLong())
+    fun loadStoppedHeartbeatIdx(context: Context): Int =
+        getLongPref(context, KEY_STOPPED_HB_IDX, 2L).toInt() // default preset 2 = 1–2 min
+
+    /** Next due timestamp (epoch ms) of a heartbeat (cheap re-publish, no GPS) / of a full GPS cycle. */
+    fun saveNextHbDueTs(context: Context, ts: Long) = putLongPref(context, KEY_NEXT_HB_DUE_TS, ts)
+    fun loadNextHbDueTs(context: Context): Long = getLongPref(context, KEY_NEXT_HB_DUE_TS, 0L)
+    fun saveNextFixDueTs(context: Context, ts: Long) = putLongPref(context, KEY_NEXT_FIX_DUE_TS, ts)
+    fun loadNextFixDueTs(context: Context): Long = getLongPref(context, KEY_NEXT_FIX_DUE_TS, 0L)
+
+    fun saveHelpTourShown(context: Context, shown: Boolean) =
+        putLongPref(context, KEY_HELP_TOUR_SHOWN, if (shown) 1L else 0L)
+    fun loadHelpTourShown(context: Context): Boolean = getLongPref(context, KEY_HELP_TOUR_SHOWN, 0L) == 1L
+
     private fun getLongPref(context: Context, key: String, def: Long): Long =
         try { prefs(context).getLong(key, def) } catch (e: Exception) { def }
 

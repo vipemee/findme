@@ -119,6 +119,10 @@ finding a phone is another group member's Android app.
 - **Abuse**: any link holder can write/delete files → MLS encryption protects reading and
   authenticity; optional link password recommended; MLS revocation + admin DELETE in case of a
   problem.
+- **Excluded member (revocation limits)**: MLS removal + OCS share revocation stop all FUTURE
+  access (new epoch, server refuses requests), but positions already downloaded by the excluded
+  member remain readable by them — inherent to end-to-end encryption. Group management is
+  single-admin (ADR 13/19), so concurrent `config.bin` rewrites are not a concern.
 - **GDPR**: explicit consent when creating/joining a group, "pause" button, leaving the group =
   deletion of one's own files + departure Commit MLS. EU hosting (murena.io).
 - **Transport**: HTTPS mandatory (WebView and OkHttp: system authorities only, cleartext blocked

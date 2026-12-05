@@ -44,7 +44,21 @@ class SyncReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
             try {
-                runDaemonCycle(appContext)
+                val now = System.currentTimeMillis()
+                if (Heartbeat.isDue(appContext, now)) {
+                    // Stopped motion: refresh the shared position's datetime WITHOUT a GPS
+                    // fix (cheap PUT) — the heartbeat interval can be much shorter than the
+                    // fix interval (separate user setting).
+                    Heartbeat.publish(appContext)
+                    SecureStore.saveNextHbDueTs(appContext, now + org.findme.app.location.AdaptiveInterval.heartbeatNext(appContext))
+                } else {
+                    runDaemonCycle(appContext)
+                    val state = org.findme.app.location.MovementState.fromLabel(SecureStore.loadMovementClass(appContext))
+                    SecureStore.saveNextFixDueTs(
+                        appContext,
+                        now + org.findme.app.location.AdaptiveInterval.next(appContext, state, SecureStore.loadIntervalPresets(appContext)),
+                    )
+                }
             } catch (e: Exception) {
                 LogFile.log(TAG, "SyncReceiver cycle error: ${e.message}")
             }
@@ -224,6 +238,7 @@ class SyncReceiver : BroadcastReceiver() {
                             org.findme.app.location.LocationProvider.buildGeoJson(provisional),
                             SecureStore.loadLastIntervalMs(context),
                             provisional = true,
+                            movement = SecureStore.loadMovementClass(context),
                         ),
                         retention,
                     )
@@ -264,6 +279,7 @@ class SyncReceiver : BroadcastReceiver() {
             val geojson = org.findme.app.location.LocationProvider.stampGeoJson(
                 org.findme.app.location.LocationProvider.buildGeoJson(loc),
                 SecureStore.loadLastIntervalMs(context),
+                movement = machine.state.label,
             )
             // RAW trace always gets the fresh fix.
             SecureStore.saveOwnTracePointRaw(context, geojson, retention)
@@ -326,17 +342,28 @@ object SyncScheduler {
         // (vehicle / walking / stopped, from the shared MovementStateMachine) — the same rule
         // as the foreground loop, whether the app is open or not.
         val state = org.findme.app.location.MovementState.fromLabel(SecureStore.loadMovementClass(context))
+        val now = System.currentTimeMillis()
         val interval = org.findme.app.location.AdaptiveInterval.next(
             context,
             state,
             SecureStore.loadIntervalPresets(context),
         )
-        val firstTrigger = System.currentTimeMillis() + interval
+        // Heartbeat-aware scheduling: the alarm fires at the EARLIER of the next full GPS
+        // cycle and the next stopped-motion heartbeat (cheap datetime refresh, no GPS).
+        if (SecureStore.loadNextFixDueTs(context) <= now) {
+            SecureStore.saveNextFixDueTs(context, now + interval)
+        }
+        val hbActive = state == org.findme.app.location.MovementState.STOPPED
+        if (hbActive && SecureStore.loadNextHbDueTs(context) <= now) {
+            SecureStore.saveNextHbDueTs(context, now + org.findme.app.location.AdaptiveInterval.heartbeatNext(context))
+        }
+        val hbDue = if (hbActive) SecureStore.loadNextHbDueTs(context) else Long.MAX_VALUE
+        val firstTrigger = minOf(SecureStore.loadNextFixDueTs(context), hbDue).coerceAtLeast(now + 1000L)
         // setAlarmClock: fires even in Doze (unlike setAndAllowWhileIdle, which deep-Doze can
         // defer by tens of minutes — that caused long recording gaps). One-shot: rescheduled
         // by the receiver and by every foreground-service cycle.
         alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(firstTrigger, pending), pending)
-        LogFile.log("SyncScheduler", "sync alarm scheduled (${interval / 1000} s, setAlarmClock)")
+        LogFile.log("SyncScheduler", "sync alarm scheduled (in ${(firstTrigger - now) / 1000} s, setAlarmClock)")
     }
 
     fun cancel(context: Context) {

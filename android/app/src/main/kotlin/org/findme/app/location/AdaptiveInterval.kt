@@ -59,4 +59,16 @@ object AdaptiveInterval {
         state: MovementState,
         ranges: Ranges = DEFAULT_RANGES,
     ): Long = next(state, ranges)
+
+    /**
+     * Next delay before a stopped-motion HEARTBEAT: re-publish the shared position's
+     * datetime without taking a GPS fix (cheap network-only PUT). Drawn at random within
+     * the user-chosen preset range (separate setting from the GPS fix interval, so the
+     * shared position can be refreshed much more often than a costly GPS fix).
+     */
+    fun heartbeatNext(context: android.content.Context): Long {
+        val idx = org.findme.app.auth.SecureStore.loadStoppedHeartbeatIdx(context).coerceIn(PRESETS.indices)
+        val r = PRESETS[idx]
+        return ThreadLocalRandom.current().nextLong(r.second, r.third + 1)
+    }
 }

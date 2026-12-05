@@ -24,6 +24,10 @@ object PositionOutbox {
      * Returns the number of positions sent.
      */
     fun flush(context: Context, publish: (geojson: String) -> Unit): Int {
+        // Serialize with the other publishers (foreground service / daemon): the lock is
+        // reentrant, so the publish() callback re-entering publishPosition is fine.
+        PublishSerializer.lock.lock()
+        try {
         var sent = 0
         while (true) {
             val pending = SecureStore.loadPendingPositions(context)
@@ -44,6 +48,9 @@ object PositionOutbox {
         }
         if (sent > 0) LogFile.log(TAG, "$sent pending position(s) re-sent")
         return sent
+        } finally {
+            PublishSerializer.lock.unlock()
+        }
     }
 
     /** Number of positions pending upload. */

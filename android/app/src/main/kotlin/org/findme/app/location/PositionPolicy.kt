@@ -72,6 +72,18 @@ object PositionPolicy {
         return if (replaced.isNotEmpty()) replaced else properties?.optString("timestamp", "") ?: ""
     }
 
+    /** Epoch ms of a GeoJSON point's displayed datetime (replaced_timestamp when kept, else its own); 0 when unparseable. */
+    fun timestampMs(geojson: String): Long {
+        return try {
+            val p = JSONObject(geojson).optJSONObject("properties")
+            java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+                .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                .parse(displayTimestamp(p))?.time ?: 0L
+        } catch (e: Exception) {
+            0L
+        }
+    }
+
     /**
      * Runtime variant: reads the thresholds from the user settings (AGENTS.md rule:
      * never hardcoded constants) and delegates to the pure GeoJSON variant.

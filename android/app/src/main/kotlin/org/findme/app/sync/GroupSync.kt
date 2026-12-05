@@ -68,37 +68,95 @@ class GroupSync(
      */
     @Throws(Exception::class)
     fun publishPosition(context: Context, geojson: String, includeHistory: Boolean = false, currentGeojson: String = geojson) {
-        val root = session.webdavBase
-        // Local cache of our own position/trace in plaintext: after an MLS state restore,
-        // we can no longer decrypt our own blobs (transient sentKeys on the lib side).
-        SecureStore.saveOwnLastPosition(context, currentGeojson)
-        // RAW trace only here — the FILTERED trace is written by the caller (service/map)
-        // only when the point passes the PositionPolicy and becomes the displayed position.
-        SecureStore.saveOwnTracePointRaw(context, geojson, SecureStore.loadUserRetentionDays(context))
-        val blob = engine.encryptApplicationMessage(currentGeojson.toByteArray(Charsets.UTF_8))
-        val histBlob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
+        // Serialize with the daemon/manual publishes: no racing PUTs on pos/ or hist/.
+        PublishSerializer.lock.lock()
+        try {
+            val root = session.webdavBase
+            // Stamp the publisher's account hash so receivers can show one dot per user
+            // even when several devices (per-device memberIds) publish under one account.
+            val stampedCurrent = stampLoginHash(currentGeojson)
+            // Local cache of our own position/trace in plaintext: after an MLS state restore,
+            // we can no longer decrypt our own blobs (transient sentKeys on the lib side).
+            SecureStore.saveOwnLastPosition(context, stampedCurrent)
+            // RAW trace only here — the FILTERED trace is written by the caller (service/map)
+            // only when the point passes the PositionPolicy and becomes the displayed position.
+            SecureStore.saveOwnTracePointRaw(context, geojson, SecureStore.loadUserRetentionDays(context))
+            val blob = engine.encryptApplicationMessage(stampedCurrent.toByteArray(Charsets.UTF_8))
+            val histBlob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
 
-        // Current position: one file per member, rewritten at each send.
-        dav.put("$root/pos/${session.memberId}.bin", blob, creds)
-
-        if (includeHistory) {
-            // Day's history: array of MLS blobs (base64), rewritten. The JSON envelope only
-            // contains ciphertexts — no plaintext content server-side.
-            val day = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                .apply { timeZone = TimeZone.getTimeZone("UTC") }
-                .format(Date())
-            val histUrl = "$root/hist/$day/${session.memberId}.bin"
-            dav.mkcol("$root/hist/$day", creds) // 405 = already exists; PUT requires the parent (otherwise 409)
-            val points = try {
-                val existing = dav.get(histUrl, creds)
-                JSONObject(String(existing, Charsets.UTF_8)).optJSONArray("points") ?: JSONArray()
-            } catch (e: Exception) {
-                JSONArray() // 404 = first position of the day
+            // Current position: one file per member, rewritten at each send — but never
+            // out of order: skip the PUT when the point is not newer than the last published one.
+            val tsMs = org.findme.app.location.PositionPolicy.timestampMs(stampedCurrent)
+            if (tsMs > 0 && tsMs <= SecureStore.loadLastPublishedTs(context)) {
+                LogFile.log(TAG, "pos/ not re-published: point not newer than the last published one")
+            } else {
+                dav.put("$root/pos/${session.memberId}.bin", blob, creds)
+                if (tsMs > 0) SecureStore.saveLastPublishedTs(context, tsMs)
             }
-            points.put(Base64.encodeToString(histBlob, Base64.NO_WRAP))
-            dav.put(histUrl, JSONObject().put("v", 1).put("points", points).toString().toByteArray(Charsets.UTF_8), creds)
+
+            if (includeHistory) {
+                // Day's history: array of MLS blobs (base64), rewritten (conflict-tolerant append).
+                // The JSON envelope only contains ciphertexts — no plaintext content server-side.
+                val day = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                    .apply { timeZone = TimeZone.getTimeZone("UTC") }
+                    .format(Date())
+                val histUrl = "$root/hist/$day/${session.memberId}.bin"
+                dav.mkcol("$root/hist/$day", creds) // 405 = already exists; PUT requires the parent (otherwise 409)
+                appendHistPoint(
+                    dav, histUrl, creds,
+                    Base64.encodeToString(histBlob, Base64.NO_WRAP),
+                    TAG, SecureStore.loadHistAppendMaxAttempts(context),
+                )
+            }
+            LogFile.log(TAG, "current position published in pos/ (shared folder)")
+        } finally {
+            PublishSerializer.lock.unlock()
         }
-        LogFile.log(TAG, "current position published in pos/ (shared folder)")
+    }
+
+    /** Adds the publisher's sha256(login) as a private property, so one user's several devices dedupe to one dot. */
+    private fun stampLoginHash(geojson: String): String {
+        val login = (creds as? DavCredentials.Account)?.login ?: return geojson
+        return try {
+            val o = JSONObject(geojson)
+            val p = o.optJSONObject("properties") ?: JSONObject().also { o.put("properties", it) }
+            p.put("_login_hash", org.findme.app.mls.GroupRepository.emailHash(login))
+            o.toString()
+        } catch (e: Exception) {
+            geojson
+        }
+    }
+
+    /**
+     * Heartbeat publish (stopped motion): re-PUTs pos/<memberId>.bin with a fresh
+     * replaced_timestamp but the kept coordinates — no GPS fix, no new trace point.
+     * Same out-of-order guard as [publishPosition] (the fresh replaced_timestamp passes it).
+     */
+    @Throws(Exception::class)
+    fun publishHeartbeat(context: Context, stampedCurrentGeojson: String) {
+        PublishSerializer.lock.lock()
+        try {
+            val tsMs = org.findme.app.location.PositionPolicy.timestampMs(stampedCurrentGeojson)
+            if (tsMs > 0 && tsMs <= SecureStore.loadLastPublishedTs(context)) {
+                LogFile.log(TAG, "heartbeat: not newer than the last published position, skipped")
+                return
+            }
+            val blob = engine.encryptApplicationMessage(stampedCurrentGeojson.toByteArray(Charsets.UTF_8))
+            dav.put("${session.webdavBase}/pos/${session.memberId}.bin", blob, creds)
+            if (tsMs > 0) SecureStore.saveLastPublishedTs(context, tsMs)
+        } finally {
+            PublishSerializer.lock.unlock()
+        }
+    }
+
+    /**
+     * Removes our own shared position (sharing stopped): the group no longer sees a
+     * stale point with an aging timestamp. Best effort — 404 (already gone) is fine.
+     */
+    fun deleteOwnPosition() {
+        runCatching { dav.delete("${session.webdavBase}/pos/${session.memberId}.bin", creds) }
+            .onSuccess { LogFile.log(TAG, "own shared position removed from pos/") }
+            .onFailure { LogFile.log(TAG, "could not remove own pos/ file: ${it.message}") }
     }
 
     /** Reads config.bin (MLS-encrypted): group name, retention and members. */

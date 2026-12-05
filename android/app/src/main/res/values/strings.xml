@@ -39,6 +39,7 @@
     <string name="freq_vehicle">In a vehicle</string>
     <string name="freq_walking">Walking</string>
     <string name="freq_stopped">Stopped</string>
+    <string name="freq_stopped_hb">Stopped: shared position update (datetime only, no GPS fix)</string>
 
     <!-- Location & map reference values (all user-editable settings, AGENTS.md rule) -->
     <string name="section_location">Reference values (advanced)</string>
@@ -195,6 +196,20 @@
     <string name="live_position">Live position (refresh + focus)</string>
     <string name="location_off_msg">Location is off on this phone — enable it in system settings to get a fresh position.</string>
     <string name="trace_time_at">%1$s</string>
+    <string name="last_seen_seconds_ago">%1$d s ago</string>
+    <string name="last_seen_min_ago">%1$d min ago</string>
+    <string name="last_seen_hour_ago">%1$d h ago</string>
+    <string name="last_seen_day_ago">%1$d d ago</string>
+    <string name="menu_help">Help — guided tour</string>
+    <string name="tour_title">Getting started with FindMe (%1$d/%2$d)</string>
+    <string name="tour_next">Next</string>
+    <string name="tour_done">Done</string>
+    <string name="tour_skip">Skip tour</string>
+    <string name="tour_step_1">1. Sign in with your Murena account (person icon, top left). It backs up your encrypted trace and is required to create or join a group.</string>
+    <string name="tour_step_2">2. Create a group or join one with an invite link — menu “Group” (top right). As admin, add members by their Murena e-mail; they accept the invitation with their own account.</string>
+    <string name="tour_step_3">3. Press the round share button to start sharing your position. It is published encrypted (MLS): only group members can read it.</string>
+    <string name="tour_step_4">4. Group members’ latest positions appear as dots on this map. Tap a dot for datetime, accuracy, motion type and “last seen” age.</string>
+    <string name="tour_step_5">5. Your full trace stays private: it is recorded encrypted in your own Murena space (and a local encrypted cache) — the group only ever sees your latest position. “My trace” (right button) shows your history.</string>
     <string name="status_loc">Location available</string>
     <string name="status_loc_off">Location unavailable (permission or GPS off) — tap to check</string>
     <string name="status_account">Murena account connected</string>

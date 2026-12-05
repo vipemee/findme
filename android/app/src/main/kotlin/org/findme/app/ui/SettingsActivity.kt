@@ -117,6 +117,11 @@ class SettingsActivity : AppCompatActivity() {
         setupFreqSpinner(binding.spinnerFreqVehicle, ranges.vehicleIdx) { savePresets(it, ranges.walkingIdx, ranges.stoppedIdx) }
         setupFreqSpinner(binding.spinnerFreqWalking, ranges.walkingIdx) { savePresets(ranges.vehicleIdx, it, ranges.stoppedIdx) }
         setupFreqSpinner(binding.spinnerFreqStopped, ranges.stoppedIdx) { savePresets(ranges.vehicleIdx, ranges.walkingIdx, it) }
+        // Stopped-motion heartbeat: shared position datetime refresh WITHOUT a GPS fix
+        // (separate interval, can be much shorter than the stopped GPS fix interval).
+        setupFreqSpinner(binding.spinnerFreqHeartbeat, SecureStore.loadStoppedHeartbeatIdx(this)) {
+            SecureStore.saveStoppedHeartbeatIdx(this, it)
+        }
 
         // --- Location & map reference values (AGENTS.md rule: settings, never constants) ---
         setupLocationSettings()

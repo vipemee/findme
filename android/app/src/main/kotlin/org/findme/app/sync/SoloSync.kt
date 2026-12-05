@@ -143,6 +143,9 @@ class SoloSync private constructor(
 
         // Local cache of our own trace in plaintext: after an MLS state restore,
         // we can no longer decrypt our own blobs (transient sentKeys on the lib side).
+        // Serialize with the daemon/group publishes: no racing PUTs on pos.bin or hist/.
+        PublishSerializer.lock.lock()
+        try {
         SecureStore.saveOwnLastPosition(context, currentGeojson)
         // RAW trace only here — the FILTERED trace is written by the caller (service/map)
         // only when the point passes the PositionPolicy and becomes the displayed position.
@@ -150,18 +153,22 @@ class SoloSync private constructor(
         val currentBlob = engine.encryptApplicationMessage(currentGeojson.toByteArray(Charsets.UTF_8))
         val histBlob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
 
-        dav.put("$root/pos.bin", currentBlob, creds)
-
-        // hist/ directly contains a <day>.bin file (no day subfolder in solo mode).
-        val histUrl = "$root/hist/${dayStamp()}.bin"
-        val points = try {
-            val existing = dav.get(histUrl, creds)
-            JSONObject(String(existing, Charsets.UTF_8)).optJSONArray("points") ?: JSONArray()
-        } catch (e: Exception) {
-            JSONArray() // 404 = first position of the day
+        // Never publish out of order: skip the PUT when the point is not newer than the last published one.
+        val tsMs = org.findme.app.location.PositionPolicy.timestampMs(currentGeojson)
+        if (tsMs > 0 && tsMs <= SecureStore.loadLastPublishedTs(context)) {
+            LogFile.log(TAG, "pos.bin not re-published: point not newer than the last published one")
+        } else {
+            dav.put("$root/pos.bin", currentBlob, creds)
+            if (tsMs > 0) SecureStore.saveLastPublishedTs(context, tsMs)
         }
-        points.put(Base64.encodeToString(histBlob, Base64.NO_WRAP))
-        dav.put(histUrl, JSONObject().put("v", 1).put("points", points).toString().toByteArray(Charsets.UTF_8), creds)
+
+        // hist/ directly contains a <day>.bin file (no day subfolder in solo mode); conflict-tolerant append.
+        val histUrl = "$root/hist/${dayStamp()}.bin"
+        appendHistPoint(
+            dav, histUrl, creds,
+            Base64.encodeToString(histBlob, Base64.NO_WRAP),
+            TAG, SecureStore.loadHistAppendMaxAttempts(context),
+        )
 
         // Re-seals the trace for the PC webapp if the passphrase is remembered on this device
         // (otherwise keystore.sealed is only updated via Settings → manual export).
@@ -171,6 +178,31 @@ class SoloSync private constructor(
         }.onFailure { LogFile.log(TAG, "trace re-seal: ${it.message}") }
 
         LogFile.log(TAG, "solo position published (pos.bin + hist/${dayStamp()}.bin)")
+        } finally {
+            PublishSerializer.lock.unlock()
+        }
+    }
+
+    /**
+     * Heartbeat publish (stopped motion): re-PUTs pos.bin with a fresh replaced_timestamp
+     * but the kept coordinates — no GPS fix, no new trace point. Same out-of-order guard
+     * as [publishPosition].
+     */
+    @Throws(Exception::class)
+    fun publishHeartbeat(context: Context, stampedCurrentGeojson: String) {
+        PublishSerializer.lock.lock()
+        try {
+            val tsMs = org.findme.app.location.PositionPolicy.timestampMs(stampedCurrentGeojson)
+            if (tsMs > 0 && tsMs <= SecureStore.loadLastPublishedTs(context)) {
+                LogFile.log(TAG, "heartbeat: not newer than the last published position, skipped")
+                return
+            }
+            val blob = engine.encryptApplicationMessage(stampedCurrentGeojson.toByteArray(Charsets.UTF_8))
+            dav.put("$root/pos.bin", blob, creds)
+            if (tsMs > 0) SecureStore.saveLastPublishedTs(context, tsMs)
+        } finally {
+            PublishSerializer.lock.unlock()
+        }
     }
 
     /**

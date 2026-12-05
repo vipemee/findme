@@ -7,6 +7,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
+import android.os.HandlerThread
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.google.android.gms.common.ConnectionResult
@@ -57,6 +58,15 @@ object LocationProvider {
     /** Location extras marking a reused last-known fix (fallback): original sensor time kept apart. */
     private const val EXTRA_REUSED_LAST_KNOWN = "reused_last_known"
     private const val EXTRA_SENSOR_TIME_MS = "sensor_time_ms"
+
+    /**
+     * Dedicated background looper for the location callbacks: NEVER the main looper.
+     * The onProvisional handlers do disk I/O (encrypted trace writes, log file) and must
+     * not freeze the UI thread (ANR "FindMe ne répond pas"). UI callers hop to the main
+     * thread themselves when they need to touch views.
+     */
+    private val callbackThread = HandlerThread("LocationCallbacks").also { it.start() }
+    private val callbackLooper: Looper = callbackThread.looper
 
     /**
      * A fix is "qualified" (ends the wait immediately) when it is complete — speed AND
@@ -151,7 +161,7 @@ object LocationProvider {
             .setMinUpdateIntervalMillis(minIntervalMs)
             .setWaitForAccurateLocation(true)
             .build()
-        client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+        client.requestLocationUpdates(request, callback, callbackLooper)
         try {
             latch.await(timeoutS, TimeUnit.SECONDS)
         } finally {
@@ -231,7 +241,7 @@ object LocationProvider {
         }
         for (p in providers) {
             try {
-                lm.requestSingleUpdate(p, listener, Looper.getMainLooper())
+                lm.requestSingleUpdate(p, listener, callbackLooper)
             } catch (e: Exception) {
                 LogFile.log(TAG, "requestSingleUpdate($p) failed: ${e.message}")
             }
@@ -318,15 +328,18 @@ object LocationProvider {
 
     /**
      * Stamps a GeoJSON point with the sampling metadata for the export/history:
-     * "sampling_interval_ms" = the adaptive interval that governed this acquisition, and
-     * "provisional" = true for coarse fixes received while waiting for a refined one.
+     * "sampling_interval_ms" = the adaptive interval that governed this acquisition,
+     * "provisional" = true for coarse fixes received while waiting for a refined one, and
+     * "movement" = the movement state (stopped/walking/vehicle) at acquisition time, so a
+     * clicked point can show a motion-type icon.
      */
-    fun stampGeoJson(geojson: String, intervalMs: Long?, provisional: Boolean = false): String {
+    fun stampGeoJson(geojson: String, intervalMs: Long?, provisional: Boolean = false, movement: String? = null): String {
         return try {
             val o = JSONObject(geojson)
             val p = o.optJSONObject("properties") ?: JSONObject().also { o.put("properties", it) }
             if (intervalMs != null && intervalMs > 0) p.put("sampling_interval_ms", intervalMs)
             if (provisional) p.put("provisional", true)
+            if (movement != null) p.put("movement", movement)
             o.toString()
         } catch (e: Exception) {
             geojson
