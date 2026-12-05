@@ -30,17 +30,27 @@ jobs:
         working-directory: android
         run: java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain :app:assembleDebug
 
+      - name: Resolve release tag (pushed tag, or latest tag on manual dispatch)
+        id: tag
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            echo "name=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=$(git describe --tags --abbrev=0)" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Name the APK after the tag
         run: >
           cp android/app/build/outputs/apk/debug/app-debug.apk
-             "android/app/build/outputs/apk/debug/findme-${{ github.ref_name }}.apk"
+             "android/app/build/outputs/apk/debug/findme-${{ steps.tag.outputs.name }}.apk"
 
       - name: Create pre-release (WHATSNEW.md as description + APK asset)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.name }}
         run: |
-          gh release create "${{ github.ref_name }}" \
-            --title "${{ github.ref_name }}" \
+          gh release create "$TAG" \
+            --title "$TAG" \
             --prerelease \
             --notes-file WHATSNEW.md \
-            "android/app/build/outputs/apk/debug/findme-${{ github.ref_name }}.apk"
+            "android/app/build/outputs/apk/debug/findme-$TAG.apk"
