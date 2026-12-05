@@ -8,6 +8,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch: # allow re-running the release for an existing tag from the Actions tab
 
 permissions:
   contents: write # needed to create the release on the tag
@@ -25,11 +26,9 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Build debug APK
-        uses: gradle/gradle-build-action@v3
-        with:
-          build-root-directory: android
-          arguments: :app:assembleDebug
+      - name: Build debug APK (via wrapper jar directly — robust to gradlew quirks)
+        working-directory: android
+        run: java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain :app:assembleDebug
 
       - name: Name the APK after the tag
         run: >
