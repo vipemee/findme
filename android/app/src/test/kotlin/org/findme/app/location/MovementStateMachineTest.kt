@@ -62,6 +62,17 @@ class MovementStateMachineTest {
     }
 
     @Test
+    fun `fresh low speed overrides accelerometer - stopped detected despite moving=true`() {
+        // Reported case: phone still (GPS speed=0 for 20 min) but accelerometer micro-vibrations
+        // keep moving=true. Fresh speed below walkingSpeed must win: candidate STOPPED,
+        // confirmed after downgradeAfterMs.
+        val m = machine(MovementState.WALKING)
+        assertEquals(MovementState.WALKING, eval(m, moving = true, speed = 0f, now = 1_000)) // candidate stopped starts
+        assertEquals(MovementState.WALKING, eval(m, moving = true, speed = 0f, now = 200_000))
+        assertEquals(MovementState.STOPPED, eval(m, moving = true, speed = 0f, now = 301_000)) // 300 s held
+    }
+
+    @Test
     fun `candidate reset when evidence returns to current state`() {
         val m = machine(MovementState.STOPPED)
         eval(m, moving = true, speed = null, now = 1_000) // candidate walking since 1s

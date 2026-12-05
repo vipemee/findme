@@ -12,9 +12,12 @@ package org.findme.app.location
  *   [downgradeAfterMs] (user setting), so a red light or a 30 s crawl in a jam does not
  *   reclassify the device.
  *
- * Evidence per evaluation: accelerometer "moving" flag + last GPS speed. A speed older than
+ * Evidence per evaluation: last GPS speed + accelerometer "moving" flag. A speed older than
  * [speedMaxAgeMs] (user setting) is ignored (network fixes carry no speed: the last speed must
- * not pin a stale class).
+ * not pin a stale class). When a FRESH speed is available it is authoritative about ground
+ * motion: below the walking threshold the candidate is STOPPED even if the accelerometer
+ * reports micro-vibrations (a phone held in a still hand reads speed=0 but "moving").
+ * The accelerometer is only used when no fresh speed exists.
  *
  * All thresholds are user settings passed by the caller (AGENTS.md rule: never hardcoded).
  */
@@ -62,7 +65,12 @@ class MovementStateMachine(
         val speed = if (speedMps != null && speedMps >= 0f && speedAgeMs <= speedMaxAgeMs) speedMps else null
         val cand = when {
             speed != null && speed >= vehicleSpeedMps -> MovementState.VEHICLE
-            (speed != null && speed >= walkingSpeedMps) || moving -> MovementState.WALKING
+            speed != null && speed >= walkingSpeedMps -> MovementState.WALKING
+            // Fresh GPS speed below the walking threshold = not moving over ground;
+            // the accelerometer cannot veto it (micro-vibrations of a still phone).
+            speed != null -> MovementState.STOPPED
+            // No fresh speed (coarse network fix, stale sample): accelerometer only.
+            moving -> MovementState.WALKING
             else -> MovementState.STOPPED
         }
         if (cand == state) {

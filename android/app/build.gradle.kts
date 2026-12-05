@@ -11,8 +11,8 @@ android {
         applicationId = "org.findme.app"
         minSdk = 26 // requis par mls-android (MLS, ADR 15)
         targetSdk = 34
-        versionCode = 13
-        versionName = "0.1.0-beta14"
+        versionCode = 14
+        versionName = "0.1.0-beta15"
     }
 
     buildTypes {
@@ -34,6 +34,7 @@ android {
     }
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
 }
 

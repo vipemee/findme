@@ -34,12 +34,25 @@ object PositionPolicy {
         previousGeoJson: String?,
         freshGeoJson: String,
         moving: Boolean = true,
-    ): String = displayedCurrent(
-        previousGeoJson, freshGeoJson, moving,
-        maxAccuracyM = org.findme.app.auth.SecureStore.loadMaxAccuracyM(context).toDouble(),
-        maxSpeedMps = org.findme.app.auth.SecureStore.loadMaxSpeedMps(context).toDouble(),
-        stationaryMarginM = org.findme.app.auth.SecureStore.loadStationaryMarginM(context).toDouble(),
-    )
+    ): String {
+        val result = displayedCurrent(
+            previousGeoJson, freshGeoJson, moving,
+            maxAccuracyM = org.findme.app.auth.SecureStore.loadMaxAccuracyM(context).toDouble(),
+            maxSpeedMps = org.findme.app.auth.SecureStore.loadMaxSpeedMps(context).toDouble(),
+            stationaryMarginM = org.findme.app.auth.SecureStore.loadStationaryMarginM(context).toDouble(),
+        )
+        // Kept (reused) point: it already gets the fresh fix's datetime — refresh its
+        // motion type too, so the displayed icon reflects the LATEST movement check.
+        if (result == freshGeoJson) return result
+        return try {
+            val o = JSONObject(result)
+            val p = o.optJSONObject("properties") ?: JSONObject().also { o.put("properties", it) }
+            p.put("movement", org.findme.app.auth.SecureStore.loadMovementClass(context))
+            o.toString()
+        } catch (e: Exception) {
+            result
+        }
+    }
 
     /** GeoJSON variant of [displayedCurrent] (org.json is available on Android). */
     fun displayedCurrent(

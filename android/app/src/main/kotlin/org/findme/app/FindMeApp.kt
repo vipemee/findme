@@ -1,6 +1,7 @@
 package org.findme.app
 
 import android.app.Application
+import android.os.StrictMode
 import org.findme.app.auth.SecureStore
 import org.findme.app.mls.MlsEngines
 import org.findme.app.mls.MlsKmpEngine
@@ -19,6 +20,26 @@ class FindMeApp : Application() {
     override fun onCreate() {
         super.onCreate()
         LogFile.init(this)
+        // Debug builds only: log every main-thread violation (disk, network, slow calls)
+        // to findme.log + logcat, so a recurring ANR ("FindMe ne répond pas") leaves its
+        // culprit in the diagnostic log instead of being a mystery.
+        if (BuildConfig.DEBUG) {
+            StrictMode.setThreadPolicy(
+                StrictMode.ThreadPolicy.Builder()
+                    .detectAll()
+                    .penaltyLog()
+                    .penaltyListener(java.util.concurrent.Executor { it.run() }) { v ->
+                        LogFile.log("StrictMode", "main-thread violation: $v")
+                    }
+                    .build()
+            )
+            StrictMode.setVmPolicy(
+                StrictMode.VmPolicy.Builder()
+                    .detectAll()
+                    .penaltyLog()
+                    .build()
+            )
+        }
         // App context for the HTTP clients, so their timeouts are user settings (AGENTS.md rule).
         org.findme.app.auth.MurenaClient.appContext = this
         org.findme.app.webdav.WebDavClient.appContext = this

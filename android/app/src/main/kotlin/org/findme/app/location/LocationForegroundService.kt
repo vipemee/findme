@@ -133,6 +133,9 @@ class LocationForegroundService : Service() {
                 motionWatcher?.awaitTrigger(hb)
                 continue
             }
+            val cycleStartTs = System.currentTimeMillis()
+            SecureStore.saveLastCycleTs(this, cycleStartTs)
+            SyncScheduler.checkRecordingGap(this, cycleStartTs)
             var geojson: String? = null
             var machine = MovementStateMachine()
             try {
@@ -275,6 +278,13 @@ class LocationForegroundService : Service() {
             if (wokeOnMotion) {
                 SecureStore.logEvent(this, "significant_motion", "state=${machine.state.label}")
                 SecureStore.saveOwnTraceEvent(this, "significant_motion", "state=${machine.state.label}", SecureStore.loadUserRetentionDays(this))
+                // Debounce: the one-shot sensor can fire repeatedly; a trigger right after a
+                // cycle must not start another full GPS+network cycle immediately.
+                val minMotion = SecureStore.loadMotionCycleMinIntervalMs(this)
+                val elapsed = System.currentTimeMillis() - cycleStartTs
+                if (elapsed < minMotion) {
+                    motionWatcher?.awaitTrigger(minMotion - elapsed)
+                }
             }
         }
     }
@@ -304,11 +314,18 @@ class LocationForegroundService : Service() {
     }
 
     private fun buildNotification(): Notification {
+        // Android requires a notification while the location foreground service runs, but it
+        // is now silent, non-ongoing and minimal: it appears when recording is (re)activated
+        // and can be dismissed — it no longer nags persistently.
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("FindMe — location recording active")
             .setContentText("Your encrypted (MLS) position is recorded on Murena and/or shared with your group.")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setOngoing(true)
+            .setOngoing(false)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
             .build()
     }
 }

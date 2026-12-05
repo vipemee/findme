@@ -64,7 +64,6 @@
     <string name="set_dav_http_timeout">WebDAV HTTP timeout (s)</string>
     <string name="set_login_poll_interval">Login poll interval (s)</string>
     <string name="set_login_poll_attempts">Login poll max attempts</string>
-    <string name="fixing">fixing…</string>
 
     <!-- Map (app home screen) -->
     <string name="menu_paste_invite">Paste invite link</string>

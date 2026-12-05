@@ -17,6 +17,29 @@
 <h1>FindMe — What's new</h1>
 <p>Per-release novelties, by category. Newest first.</p>
 
+<h2>0.1.0-beta15 <span class="version">(vs 0.1.0-beta14)</span></h2>
+
+<div class="fix">
+<h3>Fixes</h3>
+<ul>
+  <li><b>Recording gaps after an ANR no longer happen.</b> The next wake-up alarm is now rescheduled <i>before</i> any disk/Keystore work in the alarm and boot receivers, so a process killed by “FindMe ne répond pas” still leaves the next alarm scheduled instead of going silent for 20–30 min until the app is reopened.</li>
+  <li><b>“Stopped” is now detected when the phone is still but held.</b> A fresh GPS speed below the walking threshold is authoritative (candidate STOPPED) even if the accelerometer reports micro-vibrations; the accelerometer is only used when no fresh speed exists. Previously a still phone with speed=0 could stay classified “walking” for 20+ min because hand micro-motions kept the accelerometer flag on.</li>
+  <li><b>Diagnostic log no longer erases its own evidence.</b> findme.log now rotates to findme.log.old at the size cap (a setting, default 2 MB) instead of being deleted — the log now keeps the history around an ANR instead of only the last few minutes.</li>
+</ul>
+</div>
+
+<div class="improvement">
+<h3>Improvements</h3>
+<ul>
+  <li><b>ANR culprit logging (debug builds).</b> StrictMode detectAll with violations written to findme.log/logcat, so a recurring “not responding” dialog leaves its cause in the diagnostic log.</li>
+  <li><b>Significant-motion storm debounced.</b> The one-shot motion sensor can fire dozens of times per minute; motion-triggered cycles are now debounced (min delay between cycles, a setting, default 60 s) instead of each triggering a full GPS + network publish.</li>
+  <li><b>Recording-gap events.</b> When a cycle finds the last point older than 2× the expected interval, a <code>recording_gap</code> event is logged with the gap length — visible in backups even after log rotation.</li>
+  <li><b>Kept (reused) points show the latest motion type</b>, not the stale one from when the point was first recorded.</li>
+  <li><b>Quieter recording notification</b> — silent, non-ongoing, minimal priority: it appears when recording is (re)activated and can be dismissed.</li>
+  <li><b>No more “fixing…” label</b> — a provisional (coarse) fix is displayed like a normal point (icon + datetime + accuracy) with a larger circle while it refines.</li>
+</ul>
+</div>
+
 <h2>0.1.0-beta14 <span class="version">(vs 0.1.0-beta13)</span></h2>
 
 <div class="fix">

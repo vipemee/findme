@@ -45,8 +45,17 @@ object LogFile {
         ioExecutor.execute {
             try {
                 val f = File(ctx.filesDir, FILE_NAME)
-                if (f.length() > 512 * 1024) {
-                    f.delete() // cap the debug file
+                // Rotate (keep findme.log.old) instead of deleting: the previous log holds the
+                // evidence around an ANR or a recording gap, which a fresh log would erase.
+                val cap = try {
+                    org.findme.app.auth.SecureStore.loadLogMaxBytes(ctx)
+                } catch (e: Exception) {
+                    2L * 1024 * 1024
+                }
+                if (f.length() > cap) {
+                    val old = File(ctx.filesDir, "$FILE_NAME.old")
+                    if (old.exists()) old.delete()
+                    f.renameTo(old)
                 }
                 FileWriter(f, true).use { it.write(line) }
             } catch (ignored: Exception) {

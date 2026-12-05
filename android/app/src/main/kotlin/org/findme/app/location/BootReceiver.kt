@@ -20,8 +20,9 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         LogFile.init(context)
-        LogFile.log(TAG, "BOOT_COMPLETED: rescheduling the sync alarm")
+        // Reschedule FIRST, before any disk I/O: a kill mid-receive must not lose the alarm chain.
         SyncScheduler.enqueue(context)
+        LogFile.log(TAG, "BOOT_COMPLETED: sync alarm rescheduled")
     }
 
     companion object {

@@ -36,15 +36,17 @@ class SyncReceiver : BroadcastReceiver() {
         if (intent.action != ACTION_SYNC) return
         LogFile.init(context)
         val appContext = context.applicationContext
-        SecureStore.logEvent(appContext, "alarm_wake", "state=${SecureStore.loadMovementClass(appContext)}")
-        // Safety net scheduled FIRST: even if the process is killed mid-work, the next alarm exists.
+        // Safety net scheduled FIRST, before ANY disk/Keystore I/O: if the process is killed
+        // mid-receive (ANR "close"), the consumed alarm is already replaced and the chain survives.
         SyncScheduler.enqueue(appContext)
+        SecureStore.logEvent(appContext, "alarm_wake", "state=${SecureStore.loadMovementClass(appContext)}")
         // goAsync: keeps the process alive until the sync coroutine finishes — otherwise
         // Doze freezes the process right after onReceive and the night cycles never run.
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
             try {
                 val now = System.currentTimeMillis()
+                SyncScheduler.checkRecordingGap(appContext, now)
                 if (Heartbeat.isDue(appContext, now)) {
                     // Stopped motion: refresh the shared position's datetime WITHOUT a GPS
                     // fix (cheap PUT) — the heartbeat interval can be much shorter than the
@@ -78,10 +80,18 @@ class SyncReceiver : BroadcastReceiver() {
                         val detail = "state=${SecureStore.loadMovementClass(appContext)}"
                         SecureStore.logEvent(appContext, "significant_motion", detail)
                         SecureStore.saveOwnTraceEvent(appContext, "significant_motion", detail, SecureStore.loadUserRetentionDays(appContext))
-                        try {
-                            runDaemonCycle(appContext)
-                        } catch (e: Exception) {
-                            LogFile.log(TAG, "SyncReceiver motion-triggered cycle error: ${e.message}")
+                        // Debounce: the one-shot sensor can fire repeatedly (observed: dozens per
+                        // minute); each trigger must not start a full GPS+network cycle.
+                        val minMotion = SecureStore.loadMotionCycleMinIntervalMs(appContext)
+                        val sinceLast = System.currentTimeMillis() - SecureStore.loadLastCycleTs(appContext)
+                        if (sinceLast >= minMotion) {
+                            try {
+                                runDaemonCycle(appContext)
+                            } catch (e: Exception) {
+                                LogFile.log(TAG, "SyncReceiver motion-triggered cycle error: ${e.message}")
+                            }
+                        } else {
+                            LogFile.log(TAG, "significant_motion debounced (${sinceLast / 1000} s since last cycle < ${minMotion / 1000} s)")
                         }
                     }
                 } finally {
@@ -101,6 +111,7 @@ class SyncReceiver : BroadcastReceiver() {
      * group positions, solo purge) and — when sharing is active — record a fresh position.
      */
     private suspend fun runDaemonCycle(appContext: Context) {
+        SecureStore.saveLastCycleTs(appContext, System.currentTimeMillis())
         // Refresh the movement state first, so the next alarm uses the interval matching
         // the detected movement — the same rule as the foreground loop (app open or closed).
         try {
@@ -321,6 +332,27 @@ class SyncReceiver : BroadcastReceiver() {
 object SyncScheduler {
 
     private const val REQUEST_CODE = 4242
+
+    /**
+     * Logs a recording_gap event when the last recorded point is older than
+     * [factor] × the expected interval — events survive log rotation, unlike findme.log.
+     */
+    fun checkRecordingGap(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        try {
+            val last = SecureStore.loadOwnLastPosition(context) ?: return
+            val lastTs = org.findme.app.location.PositionPolicy.timestampMs(last)
+            if (lastTs <= 0) return
+            val interval = SecureStore.loadLastIntervalMs(context)
+            val factor = SecureStore.loadGapDetectFactor(context)
+            if (interval > 0 && nowMs - lastTs > (interval * factor).toLong()) {
+                val gapS = (nowMs - lastTs) / 1000
+                SecureStore.logEvent(context, "recording_gap", "gap=${gapS}s expected=${interval / 1000}s")
+                LogFile.log("SyncScheduler", "recording gap detected: ${gapS}s (expected ~${interval / 1000}s)")
+            }
+        } catch (e: Exception) {
+            LogFile.log("SyncScheduler", "gap check error: ${e.message}")
+        }
+    }
 
     fun enqueue(context: Context) {
         // Sharing off: no background wakeup at all — the user opens the app to see positions,

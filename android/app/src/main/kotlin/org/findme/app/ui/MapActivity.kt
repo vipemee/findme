@@ -286,7 +286,7 @@ class MapActivity : AppCompatActivity() {
         uiScope.launch(Dispatchers.IO) {
             try {
                 // onProvisional fires on a background looper (never the main one, ANR):
-                // the provisional fix is displayed immediately (larger circle + "fixing…"),
+                // the provisional fix is displayed immediately (larger circle),
                 // updated in place on each refinement.
                 val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity) { prov ->
                     runOnUiThread { drawProvisionalPoint(prov) }
@@ -614,7 +614,7 @@ class MapActivity : AppCompatActivity() {
                 }
                 try {
                     // Coarse fixes received while waiting are displayed as provisional
-                    // (larger circle + "fixing…"), updated in place; only the qualified fix
+                    // (larger circle), updated in place; only the qualified fix
                     // is recorded in the filtered trace, the coarse ones go to RAW verbatim.
                     val loc = org.findme.app.location.LocationProvider.getFreshLocation(this@MapActivity) { prov ->
                         runOnUiThread { drawProvisionalPoint(prov) }
@@ -756,7 +756,7 @@ class MapActivity : AppCompatActivity() {
 
     /**
      * Provisional fix displayed immediately while the location request is refining:
-     * larger accuracy circle + "fixing…" label. Each new provisional fix replaces the
+     * larger accuracy circle. Each new provisional fix replaces the
      * previous one in place; the final (qualified) fix replaces it via drawPoints().
      */
     private fun drawProvisionalPoint(loc: android.location.Location) {
@@ -772,10 +772,14 @@ class MapActivity : AppCompatActivity() {
             ?.takeIf { !it.isNaN() && it > 0 } ?: 50.0
         provisionalMarker?.let { m.removeMarker(it) }
         provisionalPolygon?.let { m.removePolygon(it) }
+        // Provisional fix shown like a normal point (icon + datetime + accuracy) with a
+        // larger circle while it refines — no "fixing…" text. If the coarse fix is filtered
+        // out, the last position stays displayed until the refinement completes.
+        val pp = f.optJSONObject("properties")
         provisionalMarker = m.addMarker(
             MarkerOptions()
                 .position(ll)
-                .title(motionIcon(f.optJSONObject("properties")) + getString(R.string.fixing))
+                .title(motionIcon(pp) + formatLocalTs(org.findme.app.location.PositionPolicy.displayTimestamp(pp).ifEmpty { "?" }))
                 .snippet(String.format(Locale.US, "±%.0f m", acc))
         )
         // Larger circle than the final accuracy circle: the point is not qualified yet.

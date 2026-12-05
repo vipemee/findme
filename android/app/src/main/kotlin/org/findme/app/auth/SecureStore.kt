@@ -650,6 +650,10 @@ object SecureStore {
     private const val KEY_NEXT_HB_DUE_TS = "next_hb_due_ts"
     private const val KEY_NEXT_FIX_DUE_TS = "next_fix_due_ts"
     private const val KEY_HELP_TOUR_SHOWN = "help_tour_shown"
+    private const val KEY_MOTION_CYCLE_MIN_INTERVAL_MS = "motion_cycle_min_interval_ms"
+    private const val KEY_LAST_CYCLE_TS = "last_cycle_ts"
+    private const val KEY_LOG_MAX_BYTES = "log_max_bytes"
+    private const val KEY_GAP_DETECT_FACTOR = "gap_detect_factor"
 
     /** Epoch ms of the newest position successfully published to pos/ (group or solo) — out-of-order guard. */
     fun saveLastPublishedTs(context: Context, tsMs: Long) = putLongPref(context, KEY_LAST_PUBLISHED_TS, tsMs)
@@ -674,6 +678,20 @@ object SecureStore {
     fun saveHelpTourShown(context: Context, shown: Boolean) =
         putLongPref(context, KEY_HELP_TOUR_SHOWN, if (shown) 1L else 0L)
     fun loadHelpTourShown(context: Context): Boolean = getLongPref(context, KEY_HELP_TOUR_SHOWN, 0L) == 1L
+
+    /** Min delay between two cycles (any trigger) — debounces the significant-motion storm. */
+    fun loadMotionCycleMinIntervalMs(context: Context): Long =
+        getLongPref(context, KEY_MOTION_CYCLE_MIN_INTERVAL_MS, 60_000L)
+
+    /** Timestamp of the last daemon/foreground cycle (for the motion debounce). */
+    fun saveLastCycleTs(context: Context, ts: Long) = putLongPref(context, KEY_LAST_CYCLE_TS, ts)
+    fun loadLastCycleTs(context: Context): Long = getLongPref(context, KEY_LAST_CYCLE_TS, 0L)
+
+    /** findme.log size cap before rotation to findme.log.old. */
+    fun loadLogMaxBytes(context: Context): Long = getLongPref(context, KEY_LOG_MAX_BYTES, 2_097_152L)
+
+    /** Gap detection: a recording gap is logged when last point age > factor × expected interval. */
+    fun loadGapDetectFactor(context: Context): Float = getFloatPref(context, KEY_GAP_DETECT_FACTOR, 2.0f)
 
     private fun getLongPref(context: Context, key: String, def: Long): Long =
         try { prefs(context).getLong(key, def) } catch (e: Exception) { def }
