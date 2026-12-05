@@ -2,6 +2,13 @@
 
 Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
 
+## 0.1.0-beta18 (vs 0.1.0-beta17)
+
+### Improvements
+
+- **Automated release pipeline.** Pushing a `v*` tag now triggers a GitHub Actions workflow that builds the APK and creates a pre-release named after the tag, with `WHATSNEW.md` as the description and the APK attached.
+- **`WHATSNEW.md`** added (markdown mirror of WHATSNEW.html) so release descriptions render on GitHub.
+
 ## 0.1.0-beta17 (vs 0.1.0-beta16)
 
 ### Fixes
