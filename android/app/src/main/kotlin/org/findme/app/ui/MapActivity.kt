@@ -98,10 +98,6 @@ class MapActivity : AppCompatActivity() {
         // Startup state reads (EncryptedSharedPreferences) are done OFF the main thread
         // below (StrictMode/ANR): freshInstall etc. are computed in the IO block at the end.
 
-        // ADR 16: on app open, offer once to enable the sealed trace
-        // for the PC webapp (only shown if no password is remembered yet).
-        SealedKeyPrompt.maybePrompt(this, uiScope)
-
         // Init the native SDK BEFORE inflating the layout (the MapView XML requires MapLibre initialized).
         MapLibre.getInstance(this)
         binding = ActivityMapBinding.inflate(layoutInflater)

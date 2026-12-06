@@ -132,17 +132,6 @@
     <string name="member_id_hint">memberId to exclude</string>
     <string name="member_excluded">Member %1$s… excluded (new MLS epoch, files deleted).</string>
     <string name="members_title">Group members</string>
-    <string name="section_sealed_key">Decryption key (PC webapp)</string>
-    <string name="sealed_key_summary">Publishes keystore.sealed in FindMe/solo/: the local webapp on PC can then decrypt your trace with your passphrase. Never enter your Murena password here.</string>
-    <string name="export_sealed_key">Export sealed key…</string>
-    <string name="sealed_key_passphrase">Your Murena account password (local derivation, never transmitted)</string>
-    <string name="sealed_key_passphrase_confirm">Confirm Murena password</string>
-    <string name="sealed_key_mismatch">Passwords do not match</string>
-    <string name="sealed_key_too_short">Password too short (8 characters min.)</string>
-    <string name="sealed_key_done">Sealed key published (FindMe/solo/keystore.sealed). On PC: open the webapp, enter this passphrase, "Unlock".</string>
-    <string name="sealed_key_remember">Remember on this device (encrypted at rest, Keystore) for automatic webapp updates</string>
-    <string name="sealed_key_note">Nextcloud E2E model: the sealed trace key is derived from your Murena password, entered once here and in the webapp — never sent to the server.</string>
-    <string name="sealed_key_prompt_title">Enable the PC webapp?</string>
 
     <!-- Setup screen (sign in / create / join) -->
     <string name="group_title">Group</string>

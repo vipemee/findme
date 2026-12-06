@@ -2,6 +2,12 @@
 
 Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
 
+## 0.1.0-beta24 (vs 0.1.0-beta23)
+
+### Improvements
+
+- **"Enable the PC webapp?" dialog removed.** The one-time prompt asking for the Murena password on sign-in/app open (and all the logic behind it: remembered-passphrase auto re-seal, sealed-key storage) is gone — desktop access now goes through the pairing flow only (`keystore.sealed.viewer`).
+
 ## 0.1.0-beta23 (vs 0.1.0-beta22)
 
 ### Fixes

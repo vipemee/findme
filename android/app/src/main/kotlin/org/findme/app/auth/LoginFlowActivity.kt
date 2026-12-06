@@ -235,8 +235,6 @@ class LoginFlowActivity : AppCompatActivity() {
                         "Sign-in authorized for «${result.loginName}»",
                         Toast.LENGTH_LONG,
                     ).show()
-                    // ADR 16: offer once to seal the trace for the PC webapp.
-                    org.findme.app.ui.SealedKeyPrompt.maybePrompt(this@LoginFlowActivity, scope)
                     setResult(RESULT_OK)
                     finish()
                 }

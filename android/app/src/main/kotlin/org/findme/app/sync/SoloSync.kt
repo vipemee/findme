@@ -170,13 +170,6 @@ class SoloSync private constructor(
             TAG, SecureStore.loadHistAppendMaxAttempts(context),
         )
 
-        // Re-seals the trace for the PC webapp if the passphrase is remembered on this device
-        // (otherwise keystore.sealed is only updated via Settings → manual export).
-        runCatching {
-            val pass = SecureStore.loadSealedKeyPassphrase(context)
-            if (!pass.isNullOrEmpty()) publishSealedTrace(context, pass)
-        }.onFailure { LogFile.log(TAG, "trace re-seal: ${it.message}") }
-
         LogFile.log(TAG, "solo position published (pos.bin + hist/${dayStamp()}.bin)")
         } finally {
             PublishSerializer.lock.unlock()

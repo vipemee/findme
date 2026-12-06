@@ -63,12 +63,6 @@ object SecureStore {
     // messages after a state restore (transient sentKeys) -> local cache.
     private const val KEY_OWN_LAST_POSITION = "own_last_position_json"
 
-    // Passphrase of the sealed key (keystore.sealed), remembered ONLY if
-    // the user checked "remember on this device": stored encrypted at rest
-    // (EncryptedSharedPreferences, Android Keystore master key). Used for automatic re-seals
-    // of the trace at each position publication (PC webapp kept up to date).
-    private const val KEY_SEALED_PASSPHRASE = "sealed_key_passphrase"
-
     // Local plaintext trace (GeoJSON array of our own points): same MLS limitation
     // (our own hist/ blobs become unreadable after a state restore), so the solo trace
     // is also kept locally, purged according to the chosen retention (ADR 9/15).
@@ -427,24 +421,6 @@ object SecureStore {
             Log.e(TAG, "Failed to cache trace event", e)
         }
     }
-
-    /** Remembers (or forgets) the sealed key passphrase, encrypted at rest. */
-    fun saveSealedKeyPassphrase(context: Context, passphrase: String?) {
-        try {
-            val e = prefs(context).edit()
-            if (passphrase.isNullOrEmpty()) e.remove(KEY_SEALED_PASSPHRASE) else e.putString(KEY_SEALED_PASSPHRASE, passphrase)
-            e.apply()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to store sealed key passphrase", e)
-        }
-    }
-
-    fun loadSealedKeyPassphrase(context: Context): String? =
-        try {
-            prefs(context).getString(KEY_SEALED_PASSPHRASE, null)
-        } catch (e: Exception) {
-            null
-        }
 
     /** Local FILTERED trace (GeoJSON JSONArray) — the one displayed on the map. */
     fun loadOwnTrace(context: Context): JSONArray {

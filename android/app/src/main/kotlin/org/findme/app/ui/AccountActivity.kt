@@ -110,8 +110,6 @@ class AccountActivity : AppCompatActivity() {
             } catch (ignored: Exception) {
             }
             binding.tvStatus.text = "Signed in as « ${saved.loginName} »."
-            // ADR 16: if the sealed trace is not yet enabled, offer once.
-            SealedKeyPrompt.maybePrompt(this, uiScope)
         } else {
             binding.tvStatus.text = "Not signed in."
         }
