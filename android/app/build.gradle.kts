@@ -12,7 +12,28 @@ android {
         minSdk = 26 // requis par mls-android (MLS, ADR 15)
         targetSdk = 34
         versionCode = 24
-        versionName = "0.1.0-beta25-dev9"
+        versionName = "0.1.0-beta25-dev10"
+        // Ship only arm64 (virtually all phones since 2019): the 4-ABI build was ~58 MB
+        // because of 4 copies of libmaplibre.so — huge APK = slow cold start = ANR when an
+        // alarm wakes a dead process.
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+    }
+
+    signingConfigs {
+        // Local testing: sign release with the standard local debug keystore (well-known
+        // default credentials, not a secret) so release test builds are signature-compatible
+        // with debug installs. Real releases must use a dedicated key (never committed).
+        create("release") {
+            val ks = File(System.getProperty("user.home"), ".android/debug.keystore")
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
     }
 
     buildTypes {
@@ -20,6 +41,7 @@ android {
             // Signature de release à configurer (clé dédiée, jamais commitée).
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {
