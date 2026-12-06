@@ -212,7 +212,22 @@ object Pairing {
             if (entries.size != 1) throw Exception("${entries.size} pairing request(s) pending — give the file id")
             entries[0].href.substringAfterLast('/').removeSuffix(".json")
         }
-        val fileJson = JSONObject(String(dav.get("$pairingRoot/$id.json", creds), Charsets.UTF_8))
+        // The viewer shows the QR before it publishes the pairing file (it waits for our
+        // phone-pub.json first, polling every ~3 s): poll the file for a few seconds
+        // instead of failing instantly with 404.
+        var fileBytes: ByteArray? = null
+        val deadline = System.currentTimeMillis() + 20_000L
+        while (fileBytes == null && System.currentTimeMillis() < deadline) {
+            try {
+                fileBytes = dav.get("$pairingRoot/$id.json", creds)
+            } catch (e: java.io.IOException) {
+                if (!e.message.orEmpty().contains("404")) throw e
+                LogFile.log(TAG, "pairing file not published yet, waiting…")
+                Thread.sleep(1_000L)
+            }
+        }
+        if (fileBytes == null) throw Exception("Pairing request not found on the server yet (is the desktop app waiting?)")
+        val fileJson = JSONObject(String(fileBytes, Charsets.UTF_8))
 
         // TTL: refuse expired files; clamp the file's ttl to the user setting.
         val ttlSec = fileJson.optLong("ttlSec", 600L)
