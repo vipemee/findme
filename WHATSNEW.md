@@ -2,6 +2,12 @@
 
 Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
 
+## 0.1.0-beta23 (vs 0.1.0-beta22)
+
+### Fixes
+
+- **Remaining ANRs ("App not responding") — root cause removed.** `SecureStore.prefs()` rebuilt the Android Keystore master key and the `EncryptedSharedPreferences` object on *every* call (Keystore disk I/O each time — visible as StrictMode violations even after beta20). The prefs instance is now created once and cached, so only the very first access (warmed on a background thread at startup) pays the Keystore cost.
+
 ## 0.1.0-beta22 (vs 0.1.0-beta21)
 
 ### Fixes

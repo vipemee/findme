@@ -89,18 +89,32 @@ object SecureStore {
     // applied to the active group session (hist/ purge).
     private const val KEY_USER_RETENTION_DAYS = "user_retention_days"
 
+    // Cached: MasterKey.Builder.build() + EncryptedSharedPreferences.create() do Android
+    // Keystore DISK I/O on every call (keyExists/getKey/cipher init) — recreating the
+    // prefs object per access caused main-thread StrictMode violations and ANRs.
+    // The instance is created once (warmed off the main thread by FindMeApp) and reused;
+    // EncryptedSharedPreferences is thread-safe and caches its content in memory.
+    @Volatile
+    private var prefsInstance: SharedPreferences? = null
+
     @Throws(Exception::class)
     private fun prefs(context: Context): SharedPreferences {
-        val masterKey = MasterKey.Builder(context.applicationContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        return EncryptedSharedPreferences.create(
-            context.applicationContext,
-            PREFS_FILE,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
+        prefsInstance?.let { return it }
+        synchronized(this) {
+            prefsInstance?.let { return it }
+            val masterKey = MasterKey.Builder(context.applicationContext)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            val p = EncryptedSharedPreferences.create(
+                context.applicationContext,
+                PREFS_FILE,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+            )
+            prefsInstance = p
+            return p
+        }
     }
 
     fun saveAccount(context: Context, creds: MurenaClient.AppCredentials) {

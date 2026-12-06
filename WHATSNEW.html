@@ -17,6 +17,15 @@
 <h1>FindMe — What's new</h1>
 <p>Per-release novelties, by category. Newest first.</p>
 
+<h2>0.1.0-beta23 <span class="version">(vs 0.1.0-beta22)</span></h2>
+
+<div class="fix">
+<h3>Fixes</h3>
+<ul>
+  <li><b>Remaining ANRs ("App not responding") — root cause removed.</b> <code>SecureStore.prefs()</code> rebuilt the Android Keystore master key and the <code>EncryptedSharedPreferences</code> object on <i>every</i> call (Keystore disk I/O each time — visible as StrictMode violations even after beta20). The prefs instance is now created once and cached, so only the very first access (warmed on a background thread at startup) pays the Keystore cost.</li>
+</ul>
+</div>
+
 <h2>0.1.0-beta22 <span class="version">(vs 0.1.0-beta21)</span></h2>
 
 <div class="fix">
