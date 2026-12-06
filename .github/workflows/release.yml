@@ -31,6 +31,22 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # Debug builds are signed with ~/.android/debug.keystore. Restore the pinned
+      # keystore from the DEBUG_KEYSTORE_B64 secret so CI APKs carry the SAME signature
+      # as local builds (otherwise Obtainium/Android refuse updates: "different
+      # signature certificate", because each runner would generate a fresh debug key).
+      - name: Restore debug signing key
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_B64" ]; then
+            mkdir -p ~/.android
+            echo "$DEBUG_KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+            echo "debug keystore restored"
+          else
+            echo "DEBUG_KEYSTORE_B64 secret not set: runner will generate a fresh debug key"
+          fi
+
       # ubuntu-latest ships an Android SDK at /usr/local/lib/android/sdk, but its
       # preinstalled cmdline-tools (20.0) predates the stable API 37 platform
       # (compileSdk in app/build.gradle.kts). Replace cmdline-tools with the
