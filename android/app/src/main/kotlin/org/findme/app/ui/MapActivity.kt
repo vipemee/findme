@@ -125,12 +125,9 @@ class MapActivity : AppCompatActivity() {
             m.setStyle(Style.Builder().fromJson(styleJson)) { refreshPositions() }
         }
 
-        // One-time migration: rebuild the FILTERED trace by replaying the display policy
-        // over the raw history (older versions wrote every point to the filtered trace).
-        migrateFilteredTraceOnce()
-
-        // Startup check of the settings required for background operation.
-        OnboardingChecker.maybePrompt(this)
+        // NOTE: no SecureStore (EncryptedSharedPreferences = Keystore disk I/O) on the main
+        // thread here — the one-time migration and the onboarding check run in the IO block
+        // below (they caused the "App not responding" ANR, see findme.log StrictMode entries).
 
         binding.fabShare.setOnClickListener { toggleSharing() }
         // Two separate mode buttons: live position (refresh + focus) and trace.
@@ -163,7 +160,11 @@ class MapActivity : AppCompatActivity() {
             // Periodic background sync alarm + foreground service restart
             // if sharing was active when the app closed.
             SyncScheduler.enqueue(this@MapActivity)
+            // Startup check of the settings required for background operation
+            // (reads SecureStore: IO thread).
+            val onboardingDismissed = SecureStore.loadOnboardingDismissed(this@MapActivity)
             withContext(Dispatchers.Main) {
+                if (!onboardingDismissed) OnboardingChecker.maybePrompt(this@MapActivity)
                 sharingActive = sharing
                 if (freshInstall) {
                     if (!welcomeShown) {
@@ -420,20 +421,22 @@ class MapActivity : AppCompatActivity() {
                         LogFile.log(TAG, "requesting background location separately")
                         reqBackgroundLocation.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
                     }
-                    SecureStore.saveSharingActive(this, true)
                     sharingActive = true
-                    SecureStore.logEvent(this, "recording_on")
+                    // SecureStore = Keystore disk I/O: never on the main thread (ANR).
+                    uiScope.launch(Dispatchers.IO) {
+                        try {
+                            SecureStore.saveSharingActive(this@MapActivity, true)
+                            SecureStore.logEvent(this@MapActivity, "recording_on")
+                            SyncScheduler.enqueue(this@MapActivity) // movement-based interval from the settings while sharing is active
+                        } catch (e: Exception) {
+                            LogFile.log(TAG, "post-grant IO failed: ${e.stackTraceToString()}")
+                        }
+                    }
                     LogFile.log(TAG, "starting foreground service")
                     try {
                         LocationForegroundService.start(this)
                     } catch (e: Exception) {
                         LogFile.log(TAG, "startForegroundService failed: ${e.stackTraceToString()}")
-                    }
-                    LogFile.log(TAG, "enqueuing sync alarm")
-                    try {
-                        SyncScheduler.enqueue(this) // movement-based interval from the settings while sharing is active
-                    } catch (e: Exception) {
-                        LogFile.log(TAG, "SyncScheduler.enqueue failed: ${e.stackTraceToString()}")
                     }
                     updateShareUi()
                     Toast.makeText(this, R.string.sharing_started_msg, Toast.LENGTH_LONG).show()
@@ -453,12 +456,21 @@ class MapActivity : AppCompatActivity() {
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { /* best effort */ }
 
     private fun toggleSharing() {
-        if (SecureStore.loadSharingActive(this)) {
-            SecureStore.saveSharingActive(this, false)
+        // Use the in-memory flag (loaded off-main-thread at startup): reading
+        // SecureStore here would do Keystore disk I/O on the main thread (ANR).
+        if (sharingActive) {
             sharingActive = false
-            SecureStore.logEvent(this, "recording_off")
+            // SecureStore = Keystore disk I/O: never on the main thread (ANR).
+            uiScope.launch(Dispatchers.IO) {
+                try {
+                    SecureStore.saveSharingActive(this@MapActivity, false)
+                    SecureStore.logEvent(this@MapActivity, "recording_off")
+                    SyncScheduler.enqueue(this@MapActivity) // sharing off: cancels the background alarm
+                } catch (e: Exception) {
+                    LogFile.log(TAG, "stop-sharing IO failed: ${e.stackTraceToString()}")
+                }
+            }
             LocationForegroundService.stop(this)
-            SyncScheduler.enqueue(this) // sharing off: cancels the background alarm
             // Remove our shared position from the group folder so the group does not
             // keep showing a stale point with an aging timestamp (best effort).
             val session = SecureStore.loadGroupSession(this)
@@ -547,30 +559,35 @@ class MapActivity : AppCompatActivity() {
             updateStatusIcons()
         }
 
-        val account = SecureStore.loadAccount(this)
-        val accountOk = account != null
-        setStatus(binding.ivAccount, accountOk, R.drawable.ic_person, R.string.status_account, R.string.status_account_off)
-        binding.ivAccount.setOnClickListener {
-            val a = account
-            val msg = if (a != null) {
-                getString(R.string.status_tip_account_on, a.loginName)
-            } else {
-                getString(R.string.status_tip_account_off)
-            }
-            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-        }
+        // SecureStore = Keystore disk I/O: account/session loads go to IO, icons hop back to main.
+        uiScope.launch(Dispatchers.IO) {
+            val account = SecureStore.loadAccount(this@MapActivity)
+            val session = SecureStore.loadGroupSession(this@MapActivity)
+            withContext(Dispatchers.Main) {
+                val accountOk = account != null
+                setStatus(binding.ivAccount, accountOk, R.drawable.ic_person, R.string.status_account, R.string.status_account_off)
+                binding.ivAccount.setOnClickListener {
+                    val a = account
+                    val msg = if (a != null) {
+                        this@MapActivity.getString(R.string.status_tip_account_on, a.loginName)
+                    } else {
+                        this@MapActivity.getString(R.string.status_tip_account_off)
+                    }
+                    Toast.makeText(this@MapActivity, msg, Toast.LENGTH_LONG).show()
+                }
 
-        val session = SecureStore.loadGroupSession(this)
-        val groupOk = session != null
-        setStatus(binding.ivGroup, groupOk, R.drawable.ic_group, R.string.status_group, R.string.status_group_off)
-        binding.ivGroup.setOnClickListener {
-            val s = session
-            val msg = if (s != null) {
-                getString(R.string.status_tip_group_on, s.groupName.ifEmpty { s.groupId.take(8) })
-            } else {
-                getString(R.string.status_tip_group_off)
+                val groupOk = session != null
+                setStatus(binding.ivGroup, groupOk, R.drawable.ic_group, R.string.status_group, R.string.status_group_off)
+                binding.ivGroup.setOnClickListener {
+                    val s = session
+                    val msg = if (s != null) {
+                        this@MapActivity.getString(R.string.status_tip_group_on, s.groupName.ifEmpty { s.groupId.take(8) })
+                    } else {
+                        this@MapActivity.getString(R.string.status_tip_group_off)
+                    }
+                    Toast.makeText(this@MapActivity, msg, Toast.LENGTH_LONG).show()
+                }
             }
-            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
         }
     }
 

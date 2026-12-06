@@ -55,39 +55,49 @@ class FindMeApp : Application() {
         // App context for the HTTP clients, so their timeouts are user settings (AGENTS.md rule).
         org.findme.app.auth.MurenaClient.appContext = this
         org.findme.app.webdav.WebDavClient.appContext = this
-        // MLS engine (mls-kmp, RFC 9420) + restore of the encrypted persisted group state.
-        // The MLS state is only restored if it matches the group of the saved session
-        // (otherwise decryption of the active group's blobs would fail).
-        var engine = MlsKmpEngine()
-        val session = SecureStore.loadGroupSession(this)
-        SecureStore.loadMlsState(this)?.let { state ->
+        // SecureStore = EncryptedSharedPreferences = Android Keystore disk I/O: NEVER on the
+        // main thread (startup ANR — see findme.log StrictMode DiskRead/DiskWrite bursts at
+        // process start). MLS engine restore + sync alarm therefore run on a background thread;
+        // MlsEngines.engine/soloEngine are @Volatile, safe to publish from here.
+        Thread {
             try {
-                engine.importState(state)
-                if (session != null && engine.groupId != session.groupId) {
-                    // State of an old group: discarded (inconsistent decryption).
-                    LogFile.log("FindMeApp", "MLS state of another group ignored (${engine.groupId?.take(8)}… != ${session.groupId.take(8)}…)")
-                    engine = MlsKmpEngine()
-                } else {
-                    LogFile.log("FindMeApp", "MLS state restored (group ${engine.groupId?.take(8)}…, epoch ${engine.epoch})")
+                // MLS engine (mls-kmp, RFC 9420) + restore of the encrypted persisted group state.
+                // The MLS state is only restored if it matches the group of the saved session
+                // (otherwise decryption of the active group's blobs would fail).
+                var engine = MlsKmpEngine()
+                val session = SecureStore.loadGroupSession(this)
+                SecureStore.loadMlsState(this)?.let { state ->
+                    try {
+                        engine.importState(state)
+                        if (session != null && engine.groupId != session.groupId) {
+                            // State of an old group: discarded (inconsistent decryption).
+                            LogFile.log("FindMeApp", "MLS state of another group ignored (${engine.groupId?.take(8)}… != ${session.groupId.take(8)}…)")
+                            engine = MlsKmpEngine()
+                        } else {
+                            LogFile.log("FindMeApp", "MLS state restored (group ${engine.groupId?.take(8)}…, epoch ${engine.epoch})")
+                        }
+                    } catch (e: Exception) {
+                        LogFile.log("FindMeApp", "MLS state restore failed: ${e.message}")
+                    }
                 }
+                MlsEngines.engine = engine
+                // Solo-mode MLS engine (ADR 15): restore of the persisted state, if any.
+                val solo = MlsKmpEngine()
+                SecureStore.loadSoloMlsState(this)?.let { state ->
+                    try {
+                        solo.importState(state)
+                        LogFile.log("FindMeApp", "solo MLS state restored (group ${solo.groupId?.take(8)}…)")
+                    } catch (e: Exception) {
+                        LogFile.log("FindMeApp", "solo MLS state restore failed: ${e.message}")
+                    }
+                }
+                MlsEngines.soloEngine = solo
+                // Sync alarm at startup: also needed when no group session is active
+                // (join request pending admin approval).
+                SyncScheduler.enqueue(this)
             } catch (e: Exception) {
-                LogFile.log("FindMeApp", "MLS state restore failed: ${e.message}")
+                LogFile.log("FindMeApp", "background init failed: ${e.stackTraceToString()}")
             }
-        }
-        MlsEngines.engine = engine
-        // Solo-mode MLS engine (ADR 15): restore of the persisted state, if any.
-        val solo = MlsKmpEngine()
-        SecureStore.loadSoloMlsState(this)?.let { state ->
-            try {
-                solo.importState(state)
-                LogFile.log("FindMeApp", "solo MLS state restored (group ${solo.groupId?.take(8)}…)")
-            } catch (e: Exception) {
-                LogFile.log("FindMeApp", "solo MLS state restore failed: ${e.message}")
-            }
-        }
-        MlsEngines.soloEngine = solo
-        // Sync alarm at startup: also needed when no group session is active
-        // (join request pending admin approval).
-        SyncScheduler.enqueue(this)
+        }.start()
     }
 }

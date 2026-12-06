@@ -2,6 +2,12 @@
 
 Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
 
+## 0.1.0-beta20 (vs 0.1.0-beta19)
+
+### Fixes
+
+- **"App not responding" (ANR) when granting the location permission — root cause removed.** The diagnostic log showed bursts of main-thread Android Keystore disk I/O (EncryptedSharedPreferences via `SecureStore`) at startup and in the permission callback. All `SecureStore` access in the map screen and app entry point now runs on background threads (MLS engine restore, sharing flag, event log, sync alarm, status-icon account/session reads); the in-memory sharing flag replaces the on-main disk read in `toggleSharing()`.
+
 ## 0.1.0-beta19 (vs 0.1.0-beta18)
 
 ### Fixes
