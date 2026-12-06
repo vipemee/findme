@@ -93,9 +93,7 @@ jobs:
           fi
 
       - name: Name the APK after the tag
-        run: >
-          cp android/app/build/outputs/apk/debug/app-debug.apk
-             "android/app/build/outputs/apk/debug/findme-${{ steps.tag.outputs.name }}.apk"
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk "android/app/build/outputs/apk/debug/findme-${{ steps.tag.outputs.name }}.apk"
 
       - name: Create pre-release (WHATSNEW.md as description + APK asset)
         env:
