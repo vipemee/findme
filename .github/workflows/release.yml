@@ -46,7 +46,12 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           sdkmanager --list | grep -E "platforms;android-37|build-tools;37" || true
           yes | sdkmanager --licenses
-          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0"
+          # Google publishes API 37 as platforms;android-37.0 (installs to
+          # platforms/android-37.0), but AGP 8.5.2 looks up platforms/android-37.
+          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            mv "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
 
       # The wrapper jar's HttpURLConnection cannot follow the
       # services.gradle.org -> github.com release-asset redirect on runners
