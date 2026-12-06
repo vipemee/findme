@@ -77,28 +77,43 @@ class LocationForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         LogFile.init(this)
-        createNotificationChannel()
-        detector = MovementDetector(this)
-        detector?.start()
-        // Ultra-low-power wake-up on movement start (one-shot hardware trigger, re-armed).
-        motionWatcher = SignificantMotionWatcher(this).also { it.start() }
+        LogFile.log(TAG, "onCreate")
+        try {
+            createNotificationChannel()
+            detector = MovementDetector(this)
+            detector?.start()
+            // Ultra-low-power wake-up on movement start (one-shot hardware trigger, re-armed).
+            motionWatcher = SignificantMotionWatcher(this).also { it.start() }
+            LogFile.log(TAG, "onCreate OK")
+        } catch (e: Exception) {
+            LogFile.log(TAG, "onCreate failed: ${e.stackTraceToString()}")
+            throw e
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            shutdown()
-            return START_NOT_STICKY
+        LogFile.log(TAG, "onStartCommand action=${intent?.action}")
+        try {
+            if (intent?.action == ACTION_STOP) {
+                shutdown()
+                return START_NOT_STICKY
+            }
+            startForeground(NOTIF_ID, buildNotification())
+            running = true
+            if (!loopStarted) {
+                loopStarted = true
+                scope.launch { loop() }
+            }
+            LogFile.log(TAG, "onStartCommand OK")
+            return START_STICKY
+        } catch (e: Exception) {
+            LogFile.log(TAG, "onStartCommand failed: ${e.stackTraceToString()}")
+            throw e
         }
-        startForeground(NOTIF_ID, buildNotification())
-        running = true
-        if (!loopStarted) {
-            loopStarted = true
-            scope.launch { loop() }
-        }
-        return START_STICKY
     }
 
     private suspend fun loop() {
+        LogFile.log(TAG, "loop started")
         val engine = try {
             MlsEngines.get()
         } catch (e: Exception) {

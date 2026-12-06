@@ -20,6 +20,16 @@ class FindMeApp : Application() {
     override fun onCreate() {
         super.onCreate()
         LogFile.init(this)
+        // Log every uncaught crash (any thread) to findme.log BEFORE the process dies,
+        // so a "FindMe s'arrête" leaves its full stack trace in the diagnostic log.
+        val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try {
+                LogFile.log("Crash", "uncaught on thread '${t.name}': ${e.stackTraceToString()}")
+            } catch (_: Exception) {
+            }
+            defaultHandler?.uncaughtException(t, e)
+        }
         // Debug builds only: log every main-thread violation (disk, network, slow calls)
         // to findme.log + logcat, so a recurring ANR ("FindMe ne répond pas") leaves its
         // culprit in the diagnostic log instead of being a mystery.

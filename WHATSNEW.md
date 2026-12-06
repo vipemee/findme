@@ -2,6 +2,12 @@
 
 Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
 
+## 0.1.0-beta19 (vs 0.1.0-beta18)
+
+### Fixes
+
+- **Crash diagnostics when granting the location permission.** A global uncaught-exception handler now writes the full stack trace of any crash (any thread) to `findme.log` before the process dies, and every step of the location-permission callback (grant, background-location request, sharing flag, foreground service start, sync alarm) is logged and individually guarded — a failing step can no longer kill the app silently. Send `findme.log` if a crash still occurs.
+
 ## 0.1.0-beta18 (vs 0.1.0-beta17)
 
 ### Improvements

@@ -408,23 +408,44 @@ class MapActivity : AppCompatActivity() {
 
     private val reqPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-            if (result[Manifest.permission.ACCESS_FINE_LOCATION] == true) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                    ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                    != PackageManager.PERMISSION_GRANTED
-                ) {
-                    // API 29+: background location is requested separately.
-                    reqBackgroundLocation.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+            LogFile.log(TAG, "permission result: $result")
+            try {
+                if (result[Manifest.permission.ACCESS_FINE_LOCATION] == true) {
+                    LogFile.log(TAG, "fine location GRANTED, enabling sharing")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                        != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        // API 29+: background location is requested separately.
+                        LogFile.log(TAG, "requesting background location separately")
+                        reqBackgroundLocation.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+                    }
+                    SecureStore.saveSharingActive(this, true)
+                    sharingActive = true
+                    SecureStore.logEvent(this, "recording_on")
+                    LogFile.log(TAG, "starting foreground service")
+                    try {
+                        LocationForegroundService.start(this)
+                    } catch (e: Exception) {
+                        LogFile.log(TAG, "startForegroundService failed: ${e.stackTraceToString()}")
+                    }
+                    LogFile.log(TAG, "enqueuing sync alarm")
+                    try {
+                        SyncScheduler.enqueue(this) // movement-based interval from the settings while sharing is active
+                    } catch (e: Exception) {
+                        LogFile.log(TAG, "SyncScheduler.enqueue failed: ${e.stackTraceToString()}")
+                    }
+                    updateShareUi()
+                    Toast.makeText(this, R.string.sharing_started_msg, Toast.LENGTH_LONG).show()
+                    LogFile.log(TAG, "sharing enabled OK")
+                } else {
+                    LogFile.log(TAG, "location permission DENIED")
+                    Toast.makeText(this, "Location permission denied", Toast.LENGTH_LONG).show()
                 }
-                SecureStore.saveSharingActive(this, true)
-                sharingActive = true
-                SecureStore.logEvent(this, "recording_on")
-                LocationForegroundService.start(this)
-                SyncScheduler.enqueue(this) // movement-based interval from the settings while sharing is active
-                updateShareUi()
-                Toast.makeText(this, R.string.sharing_started_msg, Toast.LENGTH_LONG).show()
-            } else {
-                Toast.makeText(this, "Location permission denied", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                // Never let the permission callback kill the activity: log the full trace.
+                LogFile.log(TAG, "permission callback crashed: ${e.stackTraceToString()}")
+                Toast.makeText(this, "Could not start sharing (see findme.log)", Toast.LENGTH_LONG).show()
             }
         }
 
