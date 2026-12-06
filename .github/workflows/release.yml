@@ -29,13 +29,19 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # ubuntu-latest ships an Android SDK at /usr/local/lib/android/sdk with
-      # cmdline-tools/latest preinstalled, but sdkmanager is not on PATH.
-      # The SDK ships without the platform level this app compiles against.
+      # ubuntu-latest ships an Android SDK at /usr/local/lib/android/sdk, but its
+      # preinstalled cmdline-tools (20.0) is too old to know platforms;android-37
+      # (compileSdk in app/build.gradle.kts). Replace cmdline-tools with the
+      # current one from dl.google.com, then install the needed packages.
       - name: Install Android SDK packages (compileSdk 37)
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
         run: |
+          curl -fsSL -o /tmp/cmdline-tools.zip "https://dl.google.com/android/repository/commandlinetools-linux-12266719_latest.zip"
+          rm -rf "$ANDROID_HOME/cmdline-tools/latest"
+          mkdir -p "$ANDROID_HOME/cmdline-tools/latest"
+          unzip -q /tmp/cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools"/* "$ANDROID_HOME/cmdline-tools/latest/"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           yes | sdkmanager --licenses
           sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0"
