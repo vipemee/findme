@@ -14,7 +14,7 @@ permissions:
   contents: write # needed to create the release on the tag
 
 env:
-  GRADLE_VERSION: 8.7.2 # keep in sync with android/gradle/wrapper/gradle-wrapper.properties
+  GRADLE_VERSION: 8.7 # keep in sync with android/gradle/wrapper/gradle-wrapper.properties (8.7.2 does not exist upstream)
 
 jobs:
   release:
