@@ -58,9 +58,12 @@ jobs:
           rm -rf "$ANDROID_HOME/platforms/android-37" "$ANDROID_HOME/platforms/android-37.0"
           unzip -q -o /tmp/platform-37.zip -d "$ANDROID_HOME/platforms"
           mv "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
-          # Raw platform zips carry no package.xml / Pkg.Path (those are added by
-          # sdkmanager); the classic platforms/android-37 layout is enough for AGP.
-          [ -f "$ANDROID_HOME/platforms/android-37/package.xml" ] && sed -i 's|path="platforms;android-37.0"|path="platforms;android-37"|' "$ANDROID_HOME/platforms/android-37/package.xml"
+          # Raw platform zips ship no package.xml; AGP's sdklib only recognizes a
+          # platform via package.xml, so write the classic platforms;android-37
+          # registration (same content as a known-good local install).
+          cat > "$ANDROID_HOME/platforms/android-37/package.xml" <<'XML'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?><ns2:repository xmlns:ns2="http://schemas.android.com/repository/android/common/02" xmlns:ns9="http://schemas.android.com/sdk/android/repo/repository2/01" xmlns:ns11="http://schemas.android.com/sdk/android/repo/repository2/03"><license id="license-44085DB9" type="text"/><localPackage path="platforms;android-37" obsolete="false"><type-details xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="ns11:platformDetailsType"><api-level>37</api-level><extension-level>24</extension-level><base-extension>true</base-extension><layoutlib api="15"/></type-details><revision><major>2</major></revision><display-name>Android SDK Platform 37, rev 2</display-name><uses-license ref="license-44085DB9"/></localPackage></ns2:repository>
+XML
           sed -i '/^Pkg\.Path=/d' "$ANDROID_HOME/platforms/android-37/source.properties"
           grep -E "ApiLevel|Pkg.Revision" "$ANDROID_HOME/platforms/android-37/source.properties"
 
