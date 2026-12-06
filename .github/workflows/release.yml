@@ -29,8 +29,12 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # ubuntu-latest ships the Android SDK (ANDROID_HOME preset, sdkmanager on
-      # PATH) but not the platform level this app compiles against.
+      # ubuntu-latest ships an Android SDK but without sdkmanager on PATH;
+      # this action installs cmdline-tools and exposes sdkmanager.
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      # The SDK ships without the platform level this app compiles against.
       - name: Install Android SDK packages (compileSdk 37)
         run: |
           yes | sdkmanager --licenses
