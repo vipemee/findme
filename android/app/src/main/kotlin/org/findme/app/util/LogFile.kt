@@ -62,4 +62,34 @@ object LogFile {
             }
         }
     }
+
+    /**
+     * Copies findme.log to the public Downloads folder (via MediaStore on API 29+,
+     * legacy external storage below) so the log can be recovered WITHOUT dev mode/adb
+     * (e.g. after a crash, from MTP). Called by the crash handler in FindMeApp.
+     */
+    fun exportToDownloads(context: Context, label: String = "findme") {
+        val ctx = appContext ?: context.applicationContext
+        try {
+            val f = File(ctx.filesDir, FILE_NAME)
+            if (!f.exists()) return
+            val name = "$label-${System.currentTimeMillis()}.log"
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/")
+                }
+                val uri = ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
+                ctx.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { inp -> inp.copyTo(out) } }
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+                f.copyTo(File(dir, name), overwrite = true)
+            }
+            Log.d("LogFile", "log exported to Downloads/$name")
+        } catch (e: Exception) {
+            Log.d("LogFile", "export to Downloads failed: ${e.message}")
+        }
+    }
 }

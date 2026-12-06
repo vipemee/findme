@@ -26,6 +26,8 @@ class FindMeApp : Application() {
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             try {
                 LogFile.log("Crash", "uncaught on thread '${t.name}': ${e.stackTraceToString()}")
+                // Make the log recoverable without dev mode/adb: copy it to Downloads.
+                LogFile.exportToDownloads(this, "findme-crash")
             } catch (_: Exception) {
             }
             defaultHandler?.uncaughtException(t, e)

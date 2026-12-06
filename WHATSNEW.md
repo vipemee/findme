@@ -2,6 +2,12 @@
 
 Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
 
+## 0.1.0-beta21 (vs 0.1.0-beta20)
+
+### New features
+
+- **Crash log auto-export.** On any uncaught crash, `findme.log` is now also copied to the public `Download/` folder as `findme-crash-<timestamp>.log` (MediaStore), so the log can be recovered over MTP **without developer mode or adb**.
+
 ## 0.1.0-beta20 (vs 0.1.0-beta19)
 
 ### Fixes
