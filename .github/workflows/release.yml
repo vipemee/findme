@@ -55,8 +55,8 @@ jobs:
           ANDROID_HOME: /usr/local/lib/android/sdk
         run: |
           curl -fsSL -o /tmp/platform-37.zip "https://dl.google.com/android/repository/platform-37.0_r02.zip"
-          unzip -q /tmp/platform-37.zip -d "$ANDROID_HOME/platforms"
-          rm -rf "$ANDROID_HOME/platforms/android-37"
+          rm -rf "$ANDROID_HOME/platforms/android-37" "$ANDROID_HOME/platforms/android-37.0"
+          unzip -q -o /tmp/platform-37.zip -d "$ANDROID_HOME/platforms"
           mv "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           sed -i 's|path="platforms;android-37.0"|path="platforms;android-37"|' "$ANDROID_HOME/platforms/android-37/package.xml"
           sed -i '/^Pkg\.Path=/d' "$ANDROID_HOME/platforms/android-37/source.properties"
