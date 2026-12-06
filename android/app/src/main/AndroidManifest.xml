@@ -94,9 +94,10 @@
             android:name=".sync.SyncReceiver"
             android:exported="false" />
 
-        <!-- QR scanner (zxing): force portrait — the library manifest lets it rotate. -->
+        <!-- QR scanner (zxing-android-embedded 4.x launches the journeyapps CaptureActivity,
+             whose library manifest locks it to sensorLandscape): force portrait. -->
         <activity
-            android:name="com.google.zxing.client.android.CaptureActivity"
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
             android:screenOrientation="portrait"
             tools:replace="android:screenOrientation" />
 

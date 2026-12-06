@@ -159,7 +159,7 @@ class SettingsActivity : AppCompatActivity() {
             hint = getString(R.string.pair_desktop_code)
         }
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle(R.string.pair_desktop_title)
+            .setTitle(if (prefillId != null) R.string.pair_desktop_code_title else R.string.pair_desktop_title)
             .setMessage(R.string.pair_desktop_hint)
             .setView(codeInput)
             .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -187,6 +187,8 @@ class SettingsActivity : AppCompatActivity() {
             .setNeutralButton(R.string.pair_desktop_scan_qr) { _, _ -> scanPairingQr() }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+        // After a QR scan the only missing input is the code: focus it.
+        if (prefillId != null) codeInput.requestFocus()
     }
 
     /** Launches the QR scanner; the viewer's QR carries findme-pair://<file-id> (public material only). */

@@ -190,6 +190,7 @@
     <string name="last_seen_day_ago">%1$d d ago</string>
     <string name="pair_desktop">Pair a desktop app…</string>
     <string name="pair_desktop_title">Pair a desktop app</string>
+    <string name="pair_desktop_code_title">Enter the 6-digit code</string>
     <string name="pair_desktop_hint">Scan the QR code shown by the desktop app, or enter its 6-digit code:</string>
     <string name="pair_desktop_code">6-digit code</string>
     <string name="pair_desktop_scan_qr">Scan QR</string>
