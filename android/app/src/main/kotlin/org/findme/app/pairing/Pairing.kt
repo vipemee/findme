@@ -221,8 +221,10 @@ object Pairing {
             try {
                 fileBytes = dav.get("$pairingRoot/$id.json", creds)
             } catch (e: java.io.IOException) {
-                if (!e.message.orEmpty().contains("404")) throw e
-                LogFile.log(TAG, "pairing file not published yet, waiting…")
+                // 404 = not published yet; 423 = exists but locked by the viewer's upload.
+                // Both are transient — keep waiting.
+                if (!e.message.orEmpty().contains("404") && !e.message.orEmpty().contains("423")) throw e
+                LogFile.log(TAG, "pairing file not ready yet (${e.message}), waiting…")
                 Thread.sleep(1_000L)
             }
         }
