@@ -13,6 +13,9 @@ on:
 permissions:
   contents: write # needed to create the release on the tag
 
+env:
+  GRADLE_VERSION: 8.7.2 # keep in sync with android/gradle/wrapper/gradle-wrapper.properties
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -26,9 +29,19 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Build debug APK (via wrapper jar directly — robust to gradlew quirks)
+      # The wrapper jar's HttpURLConnection cannot follow the
+      # services.gradle.org -> github.com release-asset redirect on runners
+      # (FileNotFoundException), so download the distribution with curl -L
+      # and invoke the unzipped gradle binary directly.
+      - name: Install Gradle
+        run: |
+          curl -fsSL -o /tmp/gradle.zip "https://services.gradle.org/distributions/gradle-${{ env.GRADLE_VERSION }}-bin.zip"
+          sudo unzip -q /tmp/gradle.zip -d /opt/gradle
+          /opt/gradle/gradle-${{ env.GRADLE_VERSION }}/bin/gradle --version
+
+      - name: Build debug APK
         working-directory: android
-        run: java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain :app:assembleDebug
+        run: /opt/gradle/gradle-${{ env.GRADLE_VERSION }}/bin/gradle :app:assembleDebug --no-daemon
 
       - name: Resolve release tag (pushed tag, or latest tag on manual dispatch)
         id: tag
