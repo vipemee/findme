@@ -12,7 +12,7 @@ android {
         minSdk = 26 // requis par mls-android (MLS, ADR 15)
         targetSdk = 34
         versionCode = 17
-        versionName = "0.1.0-beta18-dev16"
+        versionName = "0.1.0-beta18-dev17"
     }
 
     buildTypes {
