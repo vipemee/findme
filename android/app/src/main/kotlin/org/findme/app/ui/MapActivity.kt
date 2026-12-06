@@ -112,13 +112,21 @@ class MapActivity : AppCompatActivity() {
                     userMovedCamera = true
                 }
             }
-            val styleJson = try {
-                loadAsset("osm-style.json")
-            } catch (e: Exception) {
-                LogFile.log(TAG, "unreadable style: ${e.message}")
-                return@getMapAsync
+            // Reading the style from the APK zip on the main thread caused StrictMode
+            // DiskReadViolations (ZipFile) and contributed to ANRs — load it on IO.
+            uiScope.launch(Dispatchers.IO) {
+                val styleJson = try {
+                    loadAsset("osm-style.json")
+                } catch (e: Exception) {
+                    LogFile.log(TAG, "unreadable style: ${e.message}")
+                    null
+                }
+                if (styleJson != null) {
+                    withContext(Dispatchers.Main) {
+                        m.setStyle(Style.Builder().fromJson(styleJson)) { refreshPositions() }
+                    }
+                }
             }
-            m.setStyle(Style.Builder().fromJson(styleJson)) { refreshPositions() }
         }
 
         // NOTE: no SecureStore (EncryptedSharedPreferences = Keystore disk I/O) on the main
