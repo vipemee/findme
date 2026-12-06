@@ -32,9 +32,8 @@ jobs:
       # ubuntu-latest ships an Android SDK at /usr/local/lib/android/sdk, but its
       # preinstalled cmdline-tools (20.0) predates the stable API 37 platform
       # (compileSdk in app/build.gradle.kts). Replace cmdline-tools with the
-      # current build (15859902 = cmdline-tools 22.0) from dl.google.com, then
-      # install the needed packages.
-      - name: Install Android SDK packages (compileSdk 37)
+      # current build (15859902 = cmdline-tools 22.0) from dl.google.com.
+      - name: Update Android cmdline-tools
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
         run: |
@@ -44,19 +43,24 @@ jobs:
           unzip -q /tmp/cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
           mv "$ANDROID_HOME/cmdline-tools/cmdline-tools"/* "$ANDROID_HOME/cmdline-tools/latest/"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          sdkmanager --list | grep -E "platforms;android-37|build-tools;37" || true
           yes | sdkmanager --licenses
-          # Google publishes API 37 as platforms;android-37.0 (installs to
-          # platforms/android-37.0), but AGP 8.5.2 looks up platforms;android-37.
-          # Expose it under that id: rename the dir and rewrite the package
-          # metadata (package.xml path + source.properties Pkg.Path) to match,
-          # mirroring a classic platforms/android-37 install.
-          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
-          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
-            mv "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
-            sed -i 's|path="platforms;android-37.0"|path="platforms;android-37"|' "$ANDROID_HOME/platforms/android-37/package.xml"
-            sed -i '/^Pkg\.Path=/d' "$ANDROID_HOME/platforms/android-37/source.properties"
-          fi
+          sdkmanager "platform-tools" "build-tools;37.0.0"
+
+      # AGP 8.5.2 looks up platforms/android-37, but the published package is
+      # platforms;android-37.0. Install the pinned platform zip directly and lay
+      # it out as platforms/android-37 with classic metadata (same layout as a
+      # known-good local install), instead of relying on sdkmanager's package.
+      - name: Install Android platform 37 as platforms/android-37
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+        run: |
+          curl -fsSL -o /tmp/platform-37.zip "https://dl.google.com/android/repository/platform-37.0_r02.zip"
+          unzip -q /tmp/platform-37.zip -d "$ANDROID_HOME/platforms"
+          rm -rf "$ANDROID_HOME/platforms/android-37"
+          mv "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          sed -i 's|path="platforms;android-37.0"|path="platforms;android-37"|' "$ANDROID_HOME/platforms/android-37/package.xml"
+          sed -i '/^Pkg\.Path=/d' "$ANDROID_HOME/platforms/android-37/source.properties"
+          grep -E "ApiLevel|Pkg.Revision" "$ANDROID_HOME/platforms/android-37/source.properties"
 
       # The wrapper jar's HttpURLConnection cannot follow the
       # services.gradle.org -> github.com release-asset redirect on runners
