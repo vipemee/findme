@@ -224,7 +224,7 @@ class SettingsActivity : AppCompatActivity() {
             val result = try {
                 org.findme.app.pairing.Pairing.completePairing(this@SettingsActivity, code, fileId)
             } catch (e: Exception) {
-                LogFile.log("SettingsActivity", "pairing failed: ${e.message}")
+                LogFile.log("SettingsActivity", "pairing failed: ${e.stackTraceToString()}")
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@SettingsActivity, "Pairing failed: ${e.message}", Toast.LENGTH_LONG).show()
                 }

@@ -50,10 +50,10 @@ object Pairing {
     // --- Pure crypto (unit-testable, no Android deps beyond Base64/JSON) ---
 
     /** Viewer side: encrypt [payload] for the phone holding [phonePub]. Returns the pairing-file fields. */
-    fun encryptPayloadForPhone(phonePubB64: String, passphrase: String, code6: String, iter: Int, nowMs: Long, ttlSec: Long): JSONObject {
+    fun encryptPayloadForPhone(phonePubRawB64: String, passphrase: String, code6: String, iter: Int, nowMs: Long, ttlSec: Long): JSONObject {
         val kpg = KeyPairGenerator.getInstance("X25519")
         val viewerKp = kpg.generateKeyPair()
-        val shared = x25519(viewerKp.private, phonePubB64)
+        val shared = x25519(viewerKp.private, phonePubRawB64)
         val salt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
         val nonce = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
         val key = kdf(shared, code6, salt, iter)
@@ -64,7 +64,7 @@ object Pairing {
             .put("v", 1)
             .put("createdAt", nowMs)
             .put("ttlSec", ttlSec)
-            .put("viewerPub", java.util.Base64.getEncoder().encodeToString(viewerKp.public.encoded))
+            .put("viewerPub", java.util.Base64.getEncoder().encodeToString(rawPub(java.util.Base64.getEncoder().encodeToString(viewerKp.public.encoded))))
             .put("salt", java.util.Base64.getEncoder().encodeToString(salt))
             .put("nonce", java.util.Base64.getEncoder().encodeToString(nonce))
             .put("iter", iter)
@@ -87,9 +87,23 @@ object Pairing {
         return String(cipher.doFinal(payload), Charsets.UTF_8)
     }
 
-    private fun x25519(priv: java.security.PrivateKey, peerPubB64: String): ByteArray {
+    // X.509 SubjectPublicKeyInfo prefix for a raw X25519 public key (id-X25519).
+    private val X25519_X509_PREFIX = byteArrayOf(
+        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00,
+    )
+
+    /** Raw 32-byte X25519 public key from an X.509-encoded one (what Java's KeyPair gives). */
+    private fun rawPub(x509B64: String): ByteArray {
+        val enc = java.util.Base64.getDecoder().decode(x509B64)
+        return enc.copyOfRange(enc.size - 32, enc.size)
+    }
+
+    private fun x25519(priv: java.security.PrivateKey, peerPubRawB64: String): ByteArray {
+        // Wire format is the RAW 32-byte key (what the viewer's X25519 lib uses);
+        // wrap it into X.509 for Java's KeyFactory.
+        val raw = java.util.Base64.getDecoder().decode(peerPubRawB64)
         val pub = KeyFactory.getInstance("X25519")
-            .generatePublic(X509EncodedKeySpec(java.util.Base64.getDecoder().decode(peerPubB64)))
+            .generatePublic(X509EncodedKeySpec(X25519_X509_PREFIX + raw))
         val ka = KeyAgreement.getInstance("X25519")
         ka.init(priv)
         ka.doPhase(pub, true)
@@ -114,12 +128,15 @@ object Pairing {
         return Pair(stored.substringBefore(':'), stored.substringAfter(':'))
     }
 
-    /** SHA-256 of the phone's long-term identity public key, grouped hex — the "safety number". */
+    /** Phone identity PUBLIC key in wire format (raw 32-byte X25519, base64) — what the viewer expects. */
+    fun identityPubRawB64(context: Context): String =
+        java.util.Base64.getEncoder().encodeToString(rawPub(identityKeyPair(context).second))
+
+    /** SHA-256 of the phone's long-term identity public key (raw bytes), grouped hex — the "safety number". */
     fun identityFingerprint(context: Context): String {
         if (Build.VERSION.SDK_INT < 33) return "unsupported (Android < 13)"
-        val pubB64 = identityKeyPair(context).second
         val digest = MessageDigest.getInstance("SHA-256")
-            .digest(java.util.Base64.getDecoder().decode(pubB64))
+            .digest(rawPub(identityKeyPair(context).second))
         return digest.joinToString("") { "%02x".format(it) }
             .chunked(4).joinToString(" ")
     }
@@ -139,10 +156,9 @@ object Pairing {
             val base = dav.findAccountBase(account.server, creds)
             val root = "$base/FindMe/$PAIRING_FOLDER"
             dav.mkcol(root, creds) // 405 = already exists
-            val (_, pub) = identityKeyPair(context)
             val f = JSONObject()
                 .put("v", 1)
-                .put("pub", pub)
+                .put("pub", identityPubRawB64(context))
                 .put("fingerprint", identityFingerprint(context))
                 .put("publishedAt", System.currentTimeMillis())
             dav.put("$root/phone-pub.json", f.toString().toByteArray(Charsets.UTF_8), creds)
