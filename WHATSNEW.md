@@ -2,6 +2,12 @@
 
 Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
 
+## 0.1.0-beta25 (vs 0.1.0-beta24)
+
+### Fixes
+
+- **Remaining main-thread disk reads on app open removed.** The MapLibre style (`osm-style.json`) was read from the APK on the main thread inside `getMapAsync` (StrictMode `ZipFile` DiskReadViolations, ANR contribution) — it is now loaded on a background thread.
+
 ## 0.1.0-beta24 (vs 0.1.0-beta23)
 
 ### Improvements

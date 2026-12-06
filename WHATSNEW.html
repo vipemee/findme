@@ -17,6 +17,15 @@
 <h1>FindMe — What's new</h1>
 <p>Per-release novelties, by category. Newest first.</p>
 
+<h2>0.1.0-beta25 <span class="version">(vs 0.1.0-beta24)</span></h2>
+
+<div class="fix">
+<h3>Fixes</h3>
+<ul>
+  <li><b>Remaining main-thread disk reads on app open removed.</b> The MapLibre style (<code>osm-style.json</code>) was read from the APK on the main thread inside <code>getMapAsync</code> (StrictMode <code>ZipFile</code> DiskReadViolations, ANR contribution) — it is now loaded on a background thread.</li>
+</ul>
+</div>
+
 <h2>0.1.0-beta24 <span class="version">(vs 0.1.0-beta23)</span></h2>
 
 <div class="improvement">
