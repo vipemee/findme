@@ -4,8 +4,10 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <org.maplibre.android.maps.MapView
-        android:id="@+id/mapView"
+    <!-- MapView is created programmatically AFTER the first frame (doOnPreDraw):
+         loading MapLibre's native lib on the main thread during onCreate caused ANRs. -->
+    <FrameLayout
+        android:id="@+id/mapContainer"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 

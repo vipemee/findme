@@ -14,6 +14,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnPreDraw
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -72,6 +73,7 @@ class MapActivity : AppCompatActivity() {
     }
 
     private lateinit var binding: ActivityMapBinding
+    private lateinit var mapView: org.maplibre.android.maps.MapView
     private val dav = WebDavClient()
     private val uiScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var pollJob: Job? = null
@@ -98,35 +100,18 @@ class MapActivity : AppCompatActivity() {
         // Startup state reads (EncryptedSharedPreferences) are done OFF the main thread
         // below (StrictMode/ANR): freshInstall etc. are computed in the IO block at the end.
 
-        // Init the native SDK BEFORE inflating the layout (the MapView XML requires MapLibre initialized).
-        MapLibre.getInstance(this)
         binding = ActivityMapBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        binding.mapView.onCreate(savedInstanceState)
-        binding.mapView.getMapAsync { m ->
-            map = m
-            // A manual pan (finger) or zoom cuts auto-follow.
-            m.addOnCameraMoveStartedListener { reason ->
-                if (reason == org.maplibre.android.maps.MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
-                    userMovedCamera = true
-                }
-            }
-            // Reading the style from the APK zip on the main thread caused StrictMode
-            // DiskReadViolations (ZipFile) and contributed to ANRs — load it on IO.
-            uiScope.launch(Dispatchers.IO) {
-                val styleJson = try {
-                    loadAsset("osm-style.json")
-                } catch (e: Exception) {
-                    LogFile.log(TAG, "unreadable style: ${e.message}")
-                    null
-                }
-                if (styleJson != null) {
-                    withContext(Dispatchers.Main) {
-                        m.setStyle(Style.Builder().fromJson(styleJson)) { refreshPositions() }
-                    }
-                }
-            }
+        // Init the native SDK + create the MapView only AFTER the first frame is drawn:
+        // MapLibre's native-lib load reads tens of MB from the APK on the main thread and
+        // blocked onCreate long enough to trigger "App not responding" at startup.
+        binding.mapContainer.doOnPreDraw {
+            MapLibre.getInstance(this)
+            mapView = org.maplibre.android.maps.MapView(this)
+            binding.mapContainer.addView(mapView)
+            mapView.onCreate(savedInstanceState)
+            initMap()
         }
 
         // NOTE: no SecureStore (EncryptedSharedPreferences = Keystore disk I/O) on the main
@@ -599,7 +584,7 @@ class MapActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        binding.mapView.onResume()
+        if (::mapView.isInitialized) mapView.onResume()
         // Join pending admin approval: HomeActivity resumes it and will open
         // the map as soon as the Welcome arrives. SecureStore reads off the main thread.
         uiScope.launch(Dispatchers.IO) {
@@ -649,7 +634,7 @@ class MapActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         pollJob?.cancel()
-        binding.mapView.onPause()
+        if (::mapView.isInitialized) mapView.onPause()
     }
 
     /**
@@ -1375,6 +1360,33 @@ class MapActivity : AppCompatActivity() {
         return pts
     }
 
+    private fun initMap() {
+        mapView.getMapAsync { m ->
+            map = m
+            // A manual pan (finger) or zoom cuts auto-follow.
+            m.addOnCameraMoveStartedListener { reason ->
+                if (reason == org.maplibre.android.maps.MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                    userMovedCamera = true
+                }
+            }
+            // Reading the style from the APK zip on the main thread caused StrictMode
+            // DiskReadViolations (ZipFile) and contributed to ANRs — load it on IO.
+            uiScope.launch(Dispatchers.IO) {
+                val styleJson = try {
+                    loadAsset("osm-style.json")
+                } catch (e: Exception) {
+                    LogFile.log(TAG, "unreadable style: ${e.message}")
+                    null
+                }
+                if (styleJson != null) {
+                    withContext(Dispatchers.Main) {
+                        m.setStyle(Style.Builder().fromJson(styleJson)) { refreshPositions() }
+                    }
+                }
+            }
+        }
+    }
+
     private fun loadAsset(name: String): String {
         assets.open(name).use { input ->
             return String(input.readBytes(), Charsets.UTF_8)
@@ -1383,21 +1395,21 @@ class MapActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        binding.mapView.onStart()
+        if (::mapView.isInitialized) mapView.onStart()
     }
 
     override fun onStop() {
         super.onStop()
-        binding.mapView.onStop()
+        if (::mapView.isInitialized) mapView.onStop()
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
-        binding.mapView.onLowMemory()
+        if (::mapView.isInitialized) mapView.onLowMemory()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        binding.mapView.onSaveInstanceState(outState)
+        if (::mapView.isInitialized) mapView.onSaveInstanceState(outState)
     }
 }
