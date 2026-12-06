@@ -27,6 +27,8 @@ class FindMeApp : Application() {
             try {
                 LogFile.log("Crash", "uncaught on thread '${t.name}': ${e.stackTraceToString()}")
                 // Make the log recoverable without dev mode/adb: copy it to Downloads.
+                // flush() first so the Crash line above is written before the copy.
+                LogFile.flush()
                 LogFile.exportToDownloads(this, "findme-crash")
             } catch (_: Exception) {
             }

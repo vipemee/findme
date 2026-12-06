@@ -17,6 +17,16 @@
 <h1>FindMe — What's new</h1>
 <p>Per-release novelties, by category. Newest first.</p>
 
+<h2>0.1.0-beta22 <span class="version">(vs 0.1.0-beta21)</span></h2>
+
+<div class="fix">
+<h3>Fixes</h3>
+<ul>
+  <li><b>Crash on Android 16 when granting location permission — fixed.</b> The sync fallback alarm (<code>setAndAllowWhileIdle</code>, an <i>exact</i> alarm) threw <code>SecurityException: needs SCHEDULE_EXACT_ALARM/USE_EXACT_ALARM</code>; called unguarded from the foreground-service loop, it killed the app. The fallback is now skipped unless <code>canScheduleExactAlarms()</code> is true, and <code>SyncScheduler.enqueue</code> can no longer throw to its callers.</li>
+  <li><b>Crash-log export now includes the crash itself.</b> The log queue is flushed before <code>findme-crash-*.log</code> is copied to <code>Download/</code>, so the <code>Crash:</code> stack trace line is no longer lost to the async writer race.</li>
+</ul>
+</div>
+
 <h2>0.1.0-beta21 <span class="version">(vs 0.1.0-beta20)</span></h2>
 
 <div class="feature">

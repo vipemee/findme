@@ -2,6 +2,13 @@
 
 Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
 
+## 0.1.0-beta22 (vs 0.1.0-beta21)
+
+### Fixes
+
+- **Crash on Android 16 when granting location permission — fixed.** The sync fallback alarm (`setAndAllowWhileIdle`, an *exact* alarm) threw `SecurityException: needs SCHEDULE_EXACT_ALARM/USE_EXACT_ALARM`; called unguarded from the foreground-service loop, it killed the app. The fallback is now skipped unless `canScheduleExactAlarms()` is true, and `SyncScheduler.enqueue` can no longer throw to its callers.
+- **Crash-log export now includes the crash itself.** The log queue is flushed before `findme-crash-*.log` is copied to `Download/`, so the `Crash:` stack trace line is no longer lost to the async writer race.
+
 ## 0.1.0-beta21 (vs 0.1.0-beta20)
 
 ### New features

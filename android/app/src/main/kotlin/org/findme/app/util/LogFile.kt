@@ -64,6 +64,17 @@ object LogFile {
     }
 
     /**
+     * Blocks until all queued log lines are written. Called before exporting the log
+     * from the crash handler, so the "Crash" line itself is included in the export.
+     */
+    fun flush() {
+        try {
+            ioExecutor.submit { }.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
      * Copies findme.log to the public Downloads folder (via MediaStore on API 29+,
      * legacy external storage below) so the log can be recovered WITHOUT dev mode/adb
      * (e.g. after a crash, from MTP). Called by the crash handler in FindMeApp.

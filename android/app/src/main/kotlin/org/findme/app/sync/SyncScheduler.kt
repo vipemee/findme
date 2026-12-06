@@ -367,6 +367,16 @@ object SyncScheduler {
     }
 
     fun enqueue(context: Context) {
+        // Must NEVER throw: called from the foreground-service loop (uncaught there = crash)
+        // and from the app entry point.
+        try {
+            enqueueSafe(context)
+        } catch (e: Exception) {
+            LogFile.log("SyncScheduler", "enqueue failed (alarm not scheduled): ${e.message}")
+        }
+    }
+
+    private fun enqueueSafe(context: Context) {
         // Sharing off: no background wakeup at all — the user opens the app to see positions,
         // and recording/sync only happens while the app runs.
         if (!SecureStore.loadSharingActive(context)) {
@@ -419,8 +429,21 @@ object SyncScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or
                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0),
         )
-        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, firstTrigger, fallback)
-        LogFile.log("SyncScheduler", "sync alarm scheduled (in ${(firstTrigger - now) / 1000} s, setAlarmClock + setAndAllowWhileIdle fallback)")
+        // setAndAllowWhileIdle is an EXACT alarm: on Android 12+ (API 31+) it throws
+        // SecurityException unless the app holds SCHEDULE_EXACT_ALARM/USE_EXACT_ALARM
+        // (canScheduleExactAlarms). Skip the fallback in that case — setAlarmClock above
+        // is always allowed and still fires in Doze.
+        val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+        if (exactAllowed) {
+            try {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, firstTrigger, fallback)
+            } catch (e: SecurityException) {
+                LogFile.log("SyncScheduler", "setAndAllowWhileIdle refused: ${e.message}")
+            }
+        } else {
+            LogFile.log("SyncScheduler", "exact alarms not permitted on this device — setAlarmClock only")
+        }
+        LogFile.log("SyncScheduler", "sync alarm scheduled (in ${(firstTrigger - now) / 1000} s, setAlarmClock${if (exactAllowed) " + setAndAllowWhileIdle fallback" else ""})")
     }
 
     fun cancel(context: Context) {
