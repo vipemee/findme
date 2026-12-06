@@ -29,14 +29,14 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # ubuntu-latest ships an Android SDK but without sdkmanager on PATH;
-      # this action installs cmdline-tools and exposes sdkmanager.
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
+      # ubuntu-latest ships an Android SDK at /usr/local/lib/android/sdk with
+      # cmdline-tools/latest preinstalled, but sdkmanager is not on PATH.
       # The SDK ships without the platform level this app compiles against.
       - name: Install Android SDK packages (compileSdk 37)
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
         run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           yes | sdkmanager --licenses
           sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0"
 
