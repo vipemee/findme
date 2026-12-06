@@ -18,7 +18,6 @@ import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
@@ -111,9 +110,20 @@ object Pairing {
     }
 
     private fun kdf(shared: ByteArray, code6: String, salt: ByteArray, iter: Int): ByteArray {
-        val input = shared + code6.toByteArray(Charsets.UTF_8)
-        val spec = PBEKeySpec(input.toString(Charsets.ISO_8859_1).toCharArray(), salt, iter, 256)
-        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        // PBKDF2-HMAC-SHA256 over the RAW bytes shared||code — must match the viewer's
+        // WebCrypto PBKDF2 exactly. PBEKeySpec is NOT equivalent here: it re-encodes the
+        // password chars as UTF-8, so any shared-secret byte > 0x7F changes the key
+        // (that mismatch caused AEADBadTagException on decrypt).
+        val password = shared + code6.toByteArray(Charsets.UTF_8)
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(password, "HmacSHA256"))
+        var u = mac.doFinal(salt + byteArrayOf(0, 0, 0, 1))
+        var out = u.copyOf()
+        for (i in 2..iter) {
+            u = mac.doFinal(u)
+            for (j in out.indices) out[j] = (out[j].toInt() xor u[j].toInt()).toByte()
+        }
+        return out // 32 bytes = one PBKDF2 block = 256-bit key
     }
 
     /** Phone long-term X25519 identity keypair, generated once and persisted (privB64, pubB64). */
