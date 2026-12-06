@@ -65,6 +65,15 @@ class FindMeApp : Application() {
         // MlsEngines.engine/soloEngine are @Volatile, safe to publish from here.
         Thread {
             try {
+                // Preload MapLibre's 13 MB native lib OFF the main thread: once loaded,
+                // MapLibre.getInstance() in MapActivity (UI thread, required by MapLibre)
+                // is a cheap no-op instead of a multi-second APK read that triggered ANRs.
+                try {
+                    System.loadLibrary("maplibre")
+                    LogFile.log("FindMeApp", "maplibre native lib preloaded")
+                } catch (e: Throwable) {
+                    LogFile.log("FindMeApp", "maplibre preload failed: ${e.message}")
+                }
                 // MLS engine (mls-kmp, RFC 9420) + restore of the encrypted persisted group state.
                 // The MLS state is only restored if it matches the group of the saved session
                 // (otherwise decryption of the active group's blobs would fail).
