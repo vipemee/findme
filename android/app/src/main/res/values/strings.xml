@@ -190,10 +190,8 @@
     <string name="last_seen_day_ago">%1$d d ago</string>
     <string name="pair_desktop">Pair a desktop app…</string>
     <string name="pair_desktop_title">Pair a desktop app</string>
-    <string name="pair_desktop_hint">6-digit code shown by the desktop app (pairing file id optional, used when several requests are pending):</string>
+    <string name="pair_desktop_hint">Scan the QR code shown by the desktop app, or enter its 6-digit code:</string>
     <string name="pair_desktop_code">6-digit code</string>
-    <string name="pair_desktop_file_id">Pairing file id (optional)</string>
-    <string name="pair_desktop_file_id_auto">Pairing file id (auto-detected)</string>
     <string name="pair_desktop_scan_qr">Scan QR</string>
     <string name="pair_desktop_scan_prompt">Scan the QR code shown by the desktop app</string>
     <string name="pair_desktop_done">Paired! Compare this fingerprint with the one shown on the desktop app:\n\n%1$s</string>

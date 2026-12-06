@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Network + background location (foreground service of type location). -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -92,6 +93,12 @@
         <receiver
             android:name=".sync.SyncReceiver"
             android:exported="false" />
+
+        <!-- QR scanner (zxing): force portrait — the library manifest lets it rotate. -->
+        <activity
+            android:name="com.google.zxing.client.android.CaptureActivity"
+            android:screenOrientation="portrait"
+            tools:replace="android:screenOrientation" />
 
         <!-- Shares the diagnostic export file (Settings → Export backup) via the system share sheet. -->
         <provider

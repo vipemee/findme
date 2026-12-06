@@ -145,41 +145,29 @@ class SettingsActivity : AppCompatActivity() {
     private fun promptPairingCode(prefillId: String? = null) {
         // Publish our identity public key so the viewer can fetch it automatically.
         uiScope.launch(Dispatchers.IO) { org.findme.app.pairing.Pairing.publishIdentityPub(this@SettingsActivity) }
-        // Auto-detect the pending pairing file (exactly one → no need to type the id).
-        uiScope.launch(Dispatchers.IO) {
-            val pending = org.findme.app.pairing.Pairing.listPendingPairingIds(this@SettingsActivity)
-            val detected = pending.singleOrNull()
-            withContext(Dispatchers.Main) { showPairingDialog(prefillId ?: detected, detected != null) }
+        if (prefillId == null) {
+            scanPairingQr() // QR code is the main pairing path
+        } else {
+            showPairingDialog(prefillId)
         }
     }
 
-    private fun showPairingDialog(detectedId: String?, autoDetected: Boolean) {
+    /** Code dialog (fallback when the QR scan is cancelled, or after a findme-pair:// deep link). */
+    private fun showPairingDialog(prefillId: String?) {
         val codeInput = android.widget.EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             hint = getString(R.string.pair_desktop_code)
         }
-        val idInput = android.widget.EditText(this).apply {
-            hint = getString(if (autoDetected) R.string.pair_desktop_file_id_auto else R.string.pair_desktop_file_id)
-            if (detectedId != null) {
-                setText(detectedId)
-                isEnabled = !autoDetected
-            }
-        }
-        val layout = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            addView(codeInput)
-            addView(idInput)
-        }
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.pair_desktop_title)
             .setMessage(R.string.pair_desktop_hint)
-            .setView(layout)
+            .setView(codeInput)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val code = codeInput.text.toString().trim()
-                val fileId = idInput.text.toString().trim().ifEmpty { null }
                 uiScope.launch(Dispatchers.IO) {
                     val result = try {
-                        org.findme.app.pairing.Pairing.completePairing(this@SettingsActivity, code, fileId)
+                        // fileId null → the single pending pairing request is auto-detected.
+                        org.findme.app.pairing.Pairing.completePairing(this@SettingsActivity, code, prefillId)
                     } catch (e: Exception) {
                         LogFile.log("SettingsActivity", "pairing failed: ${e.message}")
                         withContext(Dispatchers.Main) {
@@ -212,9 +200,18 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         val result = com.google.zxing.integration.android.IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
-        if (result != null && result.contents != null) {
-            val id = result.contents.removePrefix("findme-pair://").substringBefore('/').ifEmpty { null }
-            promptPairingCode(prefillId = id)
+        if (result != null) {
+            if (result.contents != null) {
+                val raw = result.contents
+                LogFile.log("SettingsActivity", "QR scanned: ${raw.take(48)}")
+                val id = raw.removePrefix("findme-pair://").substringBefore('/').trim().ifEmpty { null }
+                showPairingDialog(id)
+            }
+            return
+        }
+        if (requestCode == com.google.zxing.integration.android.IntentIntegrator.REQUEST_CODE) {
+            // Scan cancelled without a result: fall back to the manual code dialog.
+            showPairingDialog(null)
             return
         }
         super.onActivityResult(requestCode, resultCode, data)

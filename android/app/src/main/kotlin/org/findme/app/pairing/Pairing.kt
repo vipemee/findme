@@ -168,7 +168,7 @@ object Pairing {
     @Throws(Exception::class)
     fun completePairing(context: Context, code6: String, fileId: String?): Result {
         if (Build.VERSION.SDK_INT < 33) throw Exception("Pairing needs Android 13+ (X25519)")
-        if (!Regex("^\\d{6}$").matches(code6)) throw Exception("The code is exactly 6 digits")
+        if (!Regex("^\\d{6}$").matches(code6)) throw Exception("The pairing code is the 6 digits shown by the desktop app")
         val account: MurenaClient.AppCredentials = SecureStore.loadAccount(context)
             ?: throw Exception("Sign in with a Murena account first (the WebDAV folder is the rendezvous channel)")
         val dav = WebDavClient()

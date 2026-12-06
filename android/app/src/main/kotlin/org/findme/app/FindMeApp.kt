@@ -65,6 +65,14 @@ class FindMeApp : Application() {
         // MlsEngines.engine/soloEngine are @Volatile, safe to publish from here.
         Thread {
             try {
+                // Warm up MapLibre's native library off the main thread: loading it in
+                // MapActivity.onCreate caused a BaseDexClassLoader disk read on the UI
+                // thread (ANR contribution). Idempotent if MapActivity already called it.
+                try {
+                    org.maplibre.android.MapLibre.getInstance(this)
+                } catch (e: Exception) {
+                    LogFile.log("FindMeApp", "MapLibre warm-up failed: ${e.message}")
+                }
                 // MLS engine (mls-kmp, RFC 9420) + restore of the encrypted persisted group state.
                 // The MLS state is only restored if it matches the group of the saved session
                 // (otherwise decryption of the active group's blobs would fail).
