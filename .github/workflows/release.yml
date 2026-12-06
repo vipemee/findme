@@ -29,6 +29,13 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # ubuntu-latest ships the Android SDK (ANDROID_HOME preset, sdkmanager on
+      # PATH) but not the platform level this app compiles against.
+      - name: Install Android SDK packages (compileSdk 37)
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0"
+
       # The wrapper jar's HttpURLConnection cannot follow the
       # services.gradle.org -> github.com release-asset redirect on runners
       # (FileNotFoundException), so download the distribution with curl -L
