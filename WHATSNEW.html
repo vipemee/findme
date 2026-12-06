@@ -17,6 +17,23 @@
 <h1>FindMe — What's new</h1>
 <p>Per-release novelties, by category. Newest first.</p>
 
+<h2>0.1.0-beta26 <span class="version">(vs 0.1.0-beta25)</span></h2>
+
+<div class="fix">
+<h3>Fixes</h3>
+<ul>
+  <li><b>"App not responding" (ANR) largely eliminated.</b> All EncryptedSharedPreferences/Keystore access moved off the main thread and the prefs instance is now cached (one Keystore access per process); the map style loads on a background thread; the 13 MB MapLibre native library is preloaded on a background thread and map creation deferred until after the first frame; the APK is arm64-only (58 MB → 16 MB) so cold starts are fast (+440 ms measured).</li>
+  <li><b>Pairing fixed end-to-end.</b> QR-only pairing (<code>findme-pair://&lt;id&gt;?code=…</code>), scanner pinned to portrait, pairing file polled for up to 20 s, X25519 keys in raw wire format, PBKDF2 over raw bytes matching the viewer's WebCrypto.</li>
+</ul>
+</div>
+
+<div class="improvement">
+<h3>Improvements</h3>
+<ul>
+  <li><b>Release pipeline builds release APKs.</b> Tag-triggered GitHub pre-releases now ship the minified arm64-only release APK (signed with the pinned debug key via <code>DEBUG_KEYSTORE_B64</code>), signature-compatible with local installs.</li>
+</ul>
+</div>
+
 <h2>0.1.0-beta25 <span class="version">(vs 0.1.0-beta24)</span></h2>
 
 <div class="fix">

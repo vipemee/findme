@@ -2,6 +2,17 @@
 
 Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
 
+## 0.1.0-beta26 (vs 0.1.0-beta25)
+
+### Fixes
+
+- **"App not responding" (ANR) largely eliminated.** All EncryptedSharedPreferences/Keystore access moved off the main thread and the prefs instance is now cached (one Keystore access per process); the map style loads on a background thread; the 13 MB MapLibre native library is preloaded on a background thread and map creation deferred until after the first frame; the APK is arm64-only (58 MB → 16 MB) so cold starts are fast (+440 ms measured).
+- **Pairing fixed end-to-end.** QR-only pairing (`findme-pair://<id>?code=…`), scanner pinned to portrait, pairing file polled for up to 20 s, X25519 keys in raw wire format, PBKDF2 over raw bytes matching the viewer's WebCrypto.
+
+### Improvements
+
+- **Release pipeline builds release APKs.** Tag-triggered GitHub pre-releases now ship the minified arm64-only release APK (signed with the pinned debug key via `DEBUG_KEYSTORE_B64`), signature-compatible with local installs.
+
 ## 0.1.0-beta25 (vs 0.1.0-beta24)
 
 ### Fixes
