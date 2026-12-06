@@ -163,26 +163,8 @@ class SettingsActivity : AppCompatActivity() {
             .setMessage(R.string.pair_desktop_hint)
             .setView(codeInput)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                val code = codeInput.text.toString().trim()
-                uiScope.launch(Dispatchers.IO) {
-                    val result = try {
-                        // fileId null → the single pending pairing request is auto-detected.
-                        org.findme.app.pairing.Pairing.completePairing(this@SettingsActivity, code, prefillId)
-                    } catch (e: Exception) {
-                        LogFile.log("SettingsActivity", "pairing failed: ${e.message}")
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(this@SettingsActivity, "Pairing failed: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
-                        return@launch
-                    }
-                    withContext(Dispatchers.Main) {
-                        androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
-                            .setTitle(R.string.pair_desktop_title)
-                            .setMessage(getString(R.string.pair_desktop_done, result.fingerprint))
-                            .setPositiveButton(android.R.string.ok, null)
-                            .show()
-                    }
-                }
+                // fileId null → the single pending pairing request is auto-detected.
+                completePairing(codeInput.text.toString().trim(), prefillId)
             }
             .setNeutralButton(R.string.pair_desktop_scan_qr) { _, _ -> scanPairingQr() }
             .setNegativeButton(android.R.string.cancel, null)
@@ -204,10 +186,8 @@ class SettingsActivity : AppCompatActivity() {
         val result = com.google.zxing.integration.android.IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
         if (result != null) {
             if (result.contents != null) {
-                val raw = result.contents
-                LogFile.log("SettingsActivity", "QR scanned: ${raw.take(48)}")
-                val id = raw.removePrefix("findme-pair://").substringBefore('/').trim().ifEmpty { null }
-                showPairingDialog(id)
+                LogFile.log("SettingsActivity", "QR scanned: ${result.contents.take(48)}")
+                handlePairingUri(result.contents)
             }
             return
         }
@@ -219,19 +199,60 @@ class SettingsActivity : AppCompatActivity() {
         super.onActivityResult(requestCode, resultCode, data)
     }
 
+    /**
+     * Handles a pairing URI (QR scan or findme-pair:// deep link):
+     * findme-pair://<file-id> or findme-pair://<file-id>?code=<6 digits>.
+     * When the QR carries the code, pairing completes immediately (QR-only path);
+     * otherwise the code dialog opens (manual 6-digit path, id pre-filled).
+     */
+    private fun handlePairingUri(raw: String) {
+        val body = raw.removePrefix("findme-pair://")
+        val id = body.substringBefore('?').substringBefore('/').trim().ifEmpty { null }
+        val code = body.substringAfter('?', "").split('&')
+            .firstOrNull { it.startsWith("code=") }
+            ?.removePrefix("code=")?.trim()
+        if (code != null && Regex("^\\d{6}$").matches(code)) {
+            completePairing(code, id)
+        } else {
+            showPairingDialog(id)
+        }
+    }
+
+    /** Runs the pairing in the background and shows the result (or the failure toast). */
+    private fun completePairing(code: String, fileId: String?) {
+        uiScope.launch(Dispatchers.IO) {
+            val result = try {
+                org.findme.app.pairing.Pairing.completePairing(this@SettingsActivity, code, fileId)
+            } catch (e: Exception) {
+                LogFile.log("SettingsActivity", "pairing failed: ${e.message}")
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(this@SettingsActivity, "Pairing failed: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+                return@launch
+            }
+            withContext(Dispatchers.Main) {
+                androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
+                    .setTitle(R.string.pair_desktop_title)
+                    .setMessage(getString(R.string.pair_desktop_done, result.fingerprint))
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+            }
+        }
+    }
+
     override fun onNewIntent(intent: android.content.Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
         handlePairingDeepLink(intent)
     }
 
-    /** findme-pair://<id> deep link (viewer QR): open the pair dialog with the id pre-filled. */
+    /** findme-pair:// deep link (viewer QR): QR-only pairing if it carries the code, else code dialog. */
     private fun handlePairingDeepLink(intent: android.content.Intent?) {
         val uri = intent?.data ?: return
         if (uri.scheme != "findme-pair") return
-        val id = (uri.host ?: uri.pathSegments.firstOrNull() ?: "").ifEmpty { null }
+        val raw = uri.toString()
         intent.data = null
-        promptPairingCode(prefillId = id)
+        handlePairingUri(raw)
     }
 
     /**
