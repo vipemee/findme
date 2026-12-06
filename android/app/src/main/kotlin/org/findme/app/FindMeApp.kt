@@ -1,6 +1,7 @@
 package org.findme.app
 
 import android.app.Application
+import android.os.Looper
 import android.os.StrictMode
 import org.findme.app.auth.SecureStore
 import org.findme.app.mls.MlsEngines
@@ -59,6 +60,27 @@ class FindMeApp : Application() {
         // App context for the HTTP clients, so their timeouts are user settings (AGENTS.md rule).
         org.findme.app.auth.MurenaClient.appContext = this
         org.findme.app.webdav.WebDavClient.appContext = this
+        // Main-thread watchdog: if the UI looper is blocked > 5 s (the ANR threshold), dump
+        // the main thread's stack to findme.log — release builds have no StrictMode, so this
+        // is how an "App not responding" leaves its culprit in the exportable log.
+        run {
+            val mainThread = Looper.getMainLooper().thread
+            val handler = android.os.Handler(Looper.getMainLooper())
+            var lastTick = android.os.SystemClock.uptimeMillis()
+            handler.post(object : Runnable {
+                override fun run() {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    val blockedMs = now - lastTick
+                    lastTick = now
+                    if (blockedMs > 5000) {
+                        val st = Thread.getAllStackTraces()[mainThread]
+                        val frames = st?.take(12)?.joinToString(" <- ") { it.toString() } ?: "?"
+                        LogFile.log("Watchdog", "main thread blocked ${blockedMs} ms: $frames")
+                    }
+                    handler.postDelayed(this, 1000)
+                }
+            })
+        }
         // SecureStore = EncryptedSharedPreferences = Android Keystore disk I/O: NEVER on the
         // main thread (startup ANR — see findme.log StrictMode DiskRead/DiskWrite bursts at
         // process start). MLS engine restore + sync alarm therefore run on a background thread;
