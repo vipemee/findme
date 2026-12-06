@@ -1,7 +1,7 @@
 name: Release
 
 # Tag-triggered release pipeline (GitHub equivalent of a GitLab tag pipeline):
-# on every pushed tag v*, build the debug APK and create a GitHub pre-release
+# on every pushed tag v*, build the release APK and create a GitHub pre-release
 # named after the tag, with WHATSNEW.md as the description and the APK attached.
 
 on:
@@ -95,9 +95,9 @@ jobs:
           sudo unzip -q /tmp/gradle.zip -d /opt/gradle
           /opt/gradle/gradle-${{ env.GRADLE_VERSION }}/bin/gradle --version
 
-      - name: Build debug APK
+      - name: Build release APK
         working-directory: android
-        run: /opt/gradle/gradle-${{ env.GRADLE_VERSION }}/bin/gradle :app:assembleDebug --no-daemon
+        run: /opt/gradle/gradle-${{ env.GRADLE_VERSION }}/bin/gradle :app:assembleRelease --no-daemon
 
       - name: Resolve release tag (pushed tag, or latest tag on manual dispatch)
         id: tag
@@ -109,7 +109,7 @@ jobs:
           fi
 
       - name: Name the APK after the tag
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk "android/app/build/outputs/apk/debug/findme-${{ steps.tag.outputs.name }}.apk"
+        run: cp android/app/build/outputs/apk/release/app-release.apk "android/app/build/outputs/apk/release/findme-${{ steps.tag.outputs.name }}.apk"
 
       - name: Create pre-release (WHATSNEW.md as description + APK asset)
         env:
@@ -120,4 +120,4 @@ jobs:
             --title "$TAG" \
             --prerelease \
             --notes-file WHATSNEW.md \
-            "android/app/build/outputs/apk/debug/findme-$TAG.apk"
+            "android/app/build/outputs/apk/release/findme-$TAG.apk"
