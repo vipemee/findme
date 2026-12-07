@@ -178,9 +178,8 @@ class SoloSync private constructor(
         PublishSerializer.lock.lock()
         try {
         SecureStore.saveOwnLastPosition(context, currentGeojson)
-        // RAW trace only here — the FILTERED trace is written by the caller (service/map)
-        // only when the point passes the PositionPolicy and becomes the displayed position.
-        SecureStore.saveOwnTracePointRaw(context, geojson, SecureStore.loadUserRetentionDays(context))
+        // The RAW point was already written once by the caller when it was measured
+        // (A0-2: one write per point; queued points were written when captured).
         val currentBlob = engine.encryptApplicationMessage(currentGeojson.toByteArray(Charsets.UTF_8))
         val histBlob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
 

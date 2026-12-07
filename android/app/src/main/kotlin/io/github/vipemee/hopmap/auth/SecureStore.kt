@@ -73,7 +73,8 @@ object SecureStore {
     // Offline queue of published positions (plaintext GeoJSON): if the WebDAV server
     // is unavailable (network down…), positions are stored locally and
     // re-sent in order as soon as the network is back (ADR 15).
-    private const val KEY_PENDING_POSITIONS = "pending_positions_json"
+    private const val KEY_PENDING_POSITIONS = "pending_positions_json" // legacy, migrated to TraceStore
+    private const val KEY_EVENT_LOG_MAX = "event_log_max"
 
     // Plaintext config of the active group (JSON): config.bin encrypted with MLS may become unreadable
     // after a restore (same reason) -> local copy encrypted by EncryptedSharedPreferences.
@@ -338,63 +339,49 @@ object SecureStore {
         }
     }
 
-    /** Adds a point (GeoJSON) to the local plaintext trace, purging it according to retention. */
-    /** Adds a point (GeoJSON) to a local plaintext trace, purging it according to retention. */
-    private fun appendTracePoint(context: Context, key: String, geojson: String, retentionDays: Int = 0) {
-        try {
-            val p = prefs(context)
-            val arr = try {
-                JSONArray(p.getString(key, null) ?: "[]")
-            } catch (e: Exception) {
-                JSONArray()
-            }
-            // Dedupe by timestamp (the service writes the local cache AND the publish path does too).
-            // Points flagged reused_last_known (last-known fix reused as a fallback) are NEVER
-            // deduped away: each reuse is a distinct recording event and must stay in the RAW trace.
-            val point = JSONObject(geojson)
-            val ts = point.optJSONObject("properties")?.optString("timestamp", "") ?: ""
-            val keepDuplicates = point.optJSONObject("properties")?.optBoolean("reused_last_known", false) == true
-            val deduped = JSONArray()
-            for (i in 0 until arr.length()) {
-                val existing = arr.optJSONObject(i) ?: continue
-                if (!keepDuplicates) {
-                    val ets = existing.optJSONObject("properties")?.optString("timestamp", "") ?: ""
-                    if (ets == ts) continue // replaced below
-                }
-                deduped.put(existing)
-            }
-            deduped.put(point)
-            // Local purge of points older than the retention (0 = unlimited).
-            if (retentionDays > 0) {
-                val cutoff = System.currentTimeMillis() - retentionDays * 24L * 60 * 60 * 1000
-                val kept = JSONArray()
-                for (i in 0 until deduped.length()) {
-                    val ts2 = deduped.optJSONObject(i)?.optJSONObject("properties")?.optString("timestamp", "") ?: ""
-                    val t = try {
-                        java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
-                            .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
-                            .parse(ts2)?.time
-                    } catch (e: Exception) {
-                        null
+    // --- Trace, event log and offline queue: encrypted SQLite store (A0-2, store/TraceStore.kt) ---
+
+    @Volatile private var legacyMigrated = false
+
+    /**
+     * The store, after a one-time import of the legacy JSON blobs that used to live in these
+     * encrypted prefs. The legacy keys are deleted only once the import has committed.
+     */
+    private fun store(context: Context): io.github.vipemee.hopmap.store.TraceStore {
+        val store = io.github.vipemee.hopmap.store.TraceStore.get(context)
+        if (!legacyMigrated) synchronized(this) {
+            if (!legacyMigrated) {
+                val p = prefs(context)
+                val keys = listOf(KEY_OWN_TRACE, KEY_OWN_TRACE_RAW, KEY_EVENT_LOG, KEY_PENDING_POSITIONS)
+                if (keys.any { p.contains(it) }) {
+                    fun arr(k: String) = p.getString(k, null)?.let { runCatching { JSONArray(it) }.getOrNull() }
+                    val ok = store.importLegacy(arr(KEY_OWN_TRACE), arr(KEY_OWN_TRACE_RAW), arr(KEY_EVENT_LOG), arr(KEY_PENDING_POSITIONS))
+                    if (ok) {
+                        val e = p.edit()
+                        keys.forEach { e.remove(it) }
+                        e.commit()
+                        // Counts only, never content.
+                        io.github.vipemee.hopmap.util.LogFile.log(
+                            TAG,
+                            "legacy data moved to the encrypted store: filtered=${store.loadTrace(0).length()} " +
+                                "raw=${store.loadTrace(1).length()} events=${store.loadEvents().length()} pending=${store.pendingCount()}",
+                        )
                     }
-                    if (t == null || t >= cutoff) kept.put(deduped.get(i))
                 }
-                p.edit().putString(key, kept.toString()).apply()
-            } else {
-                p.edit().putString(key, deduped.toString()).apply()
+                legacyMigrated = true
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to cache local trace", e)
         }
+        return store
     }
 
     /**
      * FILTERED trace (displayed on the map): a point is added only when it becomes the displayed
      * "current position" (PositionPolicy) — not when discarded in favor of a previous,
-     * more accurate one.
+     * more accurate one. Same timestamp = replaced; retention purge in the same transaction.
      */
     fun saveOwnTracePoint(context: Context, geojson: String, retentionDays: Int = 0) {
-        appendTracePoint(context, KEY_OWN_TRACE, geojson, retentionDays)
+        try { store(context).appendTrace(io.github.vipemee.hopmap.store.TraceStore.KIND_FILTERED, geojson, retentionDays) }
+        catch (e: Exception) { Log.e(TAG, "Failed to cache local trace", e) }
     }
 
     /**
@@ -402,8 +389,14 @@ object SecureStore {
      * ones discarded by the display policy — for investigation/debugging.
      */
     fun saveOwnTracePointRaw(context: Context, geojson: String, retentionDays: Int = 0) {
-        appendTracePoint(context, KEY_OWN_TRACE_RAW, geojson, retentionDays)
+        try { store(context).appendTrace(io.github.vipemee.hopmap.store.TraceStore.KIND_RAW, geojson, retentionDays) }
+        catch (e: Exception) { Log.e(TAG, "Failed to cache raw trace", e) }
     }
+
+    private fun isoNowUtc(): String =
+        java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+            .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+            .format(java.util.Date())
 
     /**
      * Appends a non-position EVENT to the RAW trace (wake-ups, movement-state changes, manual
@@ -412,47 +405,31 @@ object SecureStore {
      */
     fun saveOwnTraceEvent(context: Context, event: String, detail: String = "", retentionDays: Int = 0) {
         try {
-            val ts = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
-                .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
-                .format(java.util.Date())
             val f = JSONObject()
                 .put("type", "Feature")
                 .put("geometry", JSONObject.NULL)
                 .put("properties", JSONObject()
-                    .put("timestamp", ts)
+                    .put("timestamp", isoNowUtc())
                     .put("event", event)
                     .put("detail", detail))
-            appendTracePoint(context, KEY_OWN_TRACE_RAW, f.toString(), retentionDays)
+            store(context).appendTrace(io.github.vipemee.hopmap.store.TraceStore.KIND_RAW, f.toString(), retentionDays)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to cache trace event", e)
         }
     }
 
     /** Local FILTERED trace (GeoJSON JSONArray) — the one displayed on the map. */
-    fun loadOwnTrace(context: Context): JSONArray {
-        return try {
-            JSONArray(prefs(context).getString(KEY_OWN_TRACE, null) ?: "[]")
-        } catch (e: Exception) {
-            JSONArray()
-        }
-    }
+    fun loadOwnTrace(context: Context): JSONArray =
+        try { store(context).loadTrace(io.github.vipemee.hopmap.store.TraceStore.KIND_FILTERED) } catch (e: Exception) { JSONArray() }
 
     /** Local RAW trace (GeoJSON JSONArray) — every measured point, unfiltered. */
-    fun loadOwnTraceRaw(context: Context): JSONArray {
-        return try {
-            JSONArray(prefs(context).getString(KEY_OWN_TRACE_RAW, null) ?: "[]")
-        } catch (e: Exception) {
-            JSONArray()
-        }
-    }
+    fun loadOwnTraceRaw(context: Context): JSONArray =
+        try { store(context).loadTrace(io.github.vipemee.hopmap.store.TraceStore.KIND_RAW) } catch (e: Exception) { JSONArray() }
 
     /** Overwrites the FILTERED trace (used once to rebuild it from the raw history). */
     fun saveOwnTrace(context: Context, points: JSONArray) {
-        try {
-            prefs(context).edit().putString(KEY_OWN_TRACE, points.toString()).apply()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to overwrite local trace", e)
-        }
+        try { store(context).replaceTrace(io.github.vipemee.hopmap.store.TraceStore.KIND_FILTERED, points) }
+        catch (e: Exception) { Log.e(TAG, "Failed to overwrite local trace", e) }
     }
 
     private const val KEY_FILTERED_TRACE_REBUILT = "filtered_trace_rebuilt"
@@ -464,49 +441,31 @@ object SecureStore {
         try { prefs(context).edit().putBoolean(KEY_FILTERED_TRACE_REBUILT, v).apply() } catch (e: Exception) {}
     }
 
-    // Event log for the diagnostic export: recording on/off, manual refreshes, etc.
+    // Legacy prefs key of the event log (only read once, by the migration).
     private const val KEY_EVENT_LOG = "event_log_json"
-    private const val EVENT_LOG_MAX = 500
+
+    /** Max number of entries kept in the diagnostic event log (setting, default 500). */
+    fun loadEventLogMax(context: Context): Int = getLongPref(context, KEY_EVENT_LOG_MAX, 500L).toInt()
 
     /** Appends a timestamped event to the diagnostic event log (capped). */
     fun logEvent(context: Context, type: String, detail: String = "") {
         try {
-            val p = prefs(context)
-            val arr = try {
-                JSONArray(p.getString(KEY_EVENT_LOG, null) ?: "[]")
-            } catch (e: Exception) {
-                JSONArray()
-            }
-            arr.put(JSONObject()
-                .put("ts", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
-                    .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
-                    .format(java.util.Date()))
-                .put("type", type)
-                .put("detail", detail))
-            while (arr.length() > EVENT_LOG_MAX) arr.remove(0)
-            p.edit().putString(KEY_EVENT_LOG, arr.toString()).apply()
+            val e = JSONObject().put("ts", isoNowUtc()).put("type", type).put("detail", detail)
+            store(context).appendEvent(e.toString(), loadEventLogMax(context))
         } catch (e: Exception) {
             Log.e(TAG, "Failed to log event", e)
         }
     }
 
     /** The diagnostic event log (oldest first). */
-    fun loadEvents(context: Context): JSONArray {
-        return try {
-            JSONArray(prefs(context).getString(KEY_EVENT_LOG, null) ?: "[]")
-        } catch (e: Exception) {
-            JSONArray()
-        }
-    }
+    fun loadEvents(context: Context): JSONArray =
+        try { store(context).loadEvents() } catch (e: Exception) { JSONArray() }
 
     /** Deletes both local traces (and the cached last position) — user-initiated. */
     fun clearOwnTrace(context: Context) {
         try {
-            prefs(context).edit()
-                .remove(KEY_OWN_TRACE)
-                .remove(KEY_OWN_TRACE_RAW)
-                .remove(KEY_OWN_LAST_POSITION)
-                .apply()
+            store(context).clearTraces()
+            prefs(context).edit().remove(KEY_OWN_LAST_POSITION).apply()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to clear local trace", e)
         }
@@ -514,37 +473,25 @@ object SecureStore {
 
     /** Adds a position to the offline queue (most recent last). */
     fun enqueuePendingPosition(context: Context, geojson: String) {
-        try {
-            val p = prefs(context)
-            val arr = try {
-                JSONArray(p.getString(KEY_PENDING_POSITIONS, null) ?: "[]")
-            } catch (e: Exception) {
-                JSONArray()
-            }
-            arr.put(JSONObject(geojson))
-            p.edit().putString(KEY_PENDING_POSITIONS, arr.toString()).apply()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to enqueue positions", e)
-        }
+        try { store(context).enqueuePending(geojson) }
+        catch (e: Exception) { Log.e(TAG, "Failed to enqueue positions", e) }
     }
 
-    /** Positions pending upload (GeoJSON JSONArray, chronological order). */
-    fun loadPendingPositions(context: Context): JSONArray {
-        return try {
-            JSONArray(prefs(context).getString(KEY_PENDING_POSITIONS, null) ?: "[]")
-        } catch (e: Exception) {
-            JSONArray()
-        }
+    /** Oldest queued position (row id, GeoJSON) or null. Remove it with [removePendingPosition] once sent. */
+    fun oldestPendingPosition(context: Context): Pair<Long, String>? =
+        try { store(context).oldestPending() } catch (e: Exception) { null }
+
+    fun removePendingPosition(context: Context, id: Long) {
+        try { store(context).removePending(id) }
+        catch (e: Exception) { Log.e(TAG, "Failed to dequeue a position", e) }
     }
 
-    /** Rewrites the queue (after sending the first elements). */
-    fun savePendingPositions(context: Context, arr: JSONArray) {
-        try {
-            prefs(context).edit().putString(KEY_PENDING_POSITIONS, arr.toString()).apply()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to save the position queue", e)
-        }
-    }
+    fun pendingPositionCount(context: Context): Int =
+        try { store(context).pendingCount() } catch (e: Exception) { 0 }
+
+    /** Positions pending upload (GeoJSON JSONArray, chronological order) — for the diagnostic export. */
+    fun loadPendingPositions(context: Context): JSONArray =
+        try { store(context).loadPending() } catch (e: Exception) { JSONArray() }
 
     fun saveGroupConfig(context: Context, configJson: String) {
         try {
@@ -1180,6 +1127,8 @@ object SecureStore {
             )) e.remove(k)
             e.putBoolean(KEY_SHARING_ACTIVE, false)
             e.apply()
+            // The offline queue belongs to the account: drop it too (it now lives in the store).
+            runCatching { store(context).clearPending() }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to clear account data", e)
         }

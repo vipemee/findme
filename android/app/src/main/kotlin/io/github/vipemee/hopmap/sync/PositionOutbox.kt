@@ -3,16 +3,16 @@ package io.github.vipemee.hopmap.sync
 import android.content.Context
 import io.github.vipemee.hopmap.auth.SecureStore
 import io.github.vipemee.hopmap.util.LogFile
-import org.json.JSONArray
 
 /**
- * Offline queue of positions (ADR 15): if the WebDAV backend (Murena) is
- * temporarily unavailable (network down, server down), the current position is stored
- * locally in cleartext in SecureStore and re-sent in chronological order as soon as the
- * network is back — at the next foreground service cycle or the 15-min alarm wake-up.
+ * Offline queue of positions (ADR 15): if the WebDAV backend (Murena) is temporarily
+ * unavailable (network down, server down), the position is stored locally and re-sent in
+ * chronological order as soon as the network is back, at the next foreground service cycle or
+ * alarm wake-up.
  *
- * No MLS encryption here: the local cache is in EncryptedSharedPreferences (Keystore),
- * and points go back out encrypted via the usual publish.
+ * The queue lives in the encrypted local store (TraceStore, rows AES-GCM with a Keystore key);
+ * points go back out MLS-encrypted via the usual publish. Each sent point is removed by its row
+ * id, so a point queued during a flush is never lost (the old load-all / rewrite-rest was racy).
  */
 object PositionOutbox {
 
@@ -28,33 +28,27 @@ object PositionOutbox {
         // reentrant, so the publish() callback re-entering publishPosition is fine.
         PublishSerializer.lock.lock()
         try {
-        var sent = 0
-        while (true) {
-            val pending = SecureStore.loadPendingPositions(context)
-            if (pending.length() == 0) break
-            val first = pending.optString(0, "")
-            if (first.isEmpty()) break
-            try {
-                publish(first)
-                // Send OK: remove the point from the queue.
-                val rest = JSONArray()
-                for (i in 1 until pending.length()) rest.put(pending.get(i))
-                SecureStore.savePendingPositions(context, rest)
+            var sent = 0
+            while (true) {
+                val (id, geojson) = SecureStore.oldestPendingPosition(context) ?: break
+                try {
+                    publish(geojson)
+                } catch (e: Exception) {
+                    LogFile.log(TAG, "flush stopped (network still unavailable?): ${e.message}")
+                    break
+                }
+                SecureStore.removePendingPosition(context, id)
                 sent++
-            } catch (e: Exception) {
-                LogFile.log(TAG, "flush stopped (network still unavailable?): ${e.message}")
-                break
             }
-        }
-        if (sent > 0) LogFile.log(TAG, "$sent pending position(s) re-sent")
-        return sent
+            if (sent > 0) LogFile.log(TAG, "$sent pending position(s) re-sent")
+            return sent
         } finally {
             PublishSerializer.lock.unlock()
         }
     }
 
     /** Number of positions pending upload. */
-    fun pendingCount(context: Context): Int = SecureStore.loadPendingPositions(context).length()
+    fun pendingCount(context: Context): Int = SecureStore.pendingPositionCount(context)
 
     /** Adds a position to the queue (network unavailable). */
     fun enqueue(context: Context, geojson: String) {

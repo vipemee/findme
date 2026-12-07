@@ -78,9 +78,8 @@ class GroupSync(
             // Local cache of our own position/trace in plaintext: after an MLS state restore,
             // we can no longer decrypt our own blobs (transient sentKeys on the lib side).
             SecureStore.saveOwnLastPosition(context, stampedCurrent)
-            // RAW trace only here — the FILTERED trace is written by the caller (service/map)
-            // only when the point passes the PositionPolicy and becomes the displayed position.
-            SecureStore.saveOwnTracePointRaw(context, geojson, SecureStore.loadUserRetentionDays(context))
+            // The RAW point was already written once by the caller when it was measured
+            // (A0-2: one write per point; queued points were written when captured).
             val blob = engine.encryptApplicationMessage(stampedCurrent.toByteArray(Charsets.UTF_8))
             val histBlob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
 
