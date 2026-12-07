@@ -27,10 +27,10 @@ class HopMapApp : Application() {
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             try {
                 LogFile.log("Crash", "uncaught on thread '${t.name}': ${e.stackTraceToString()}")
-                // Make the log recoverable without dev mode/adb: copy it to Downloads.
-                // flush() first so the Crash line above is written before the copy.
+                // The log stays in private storage (A1-10): it is no longer copied to the public
+                // Downloads folder, where any app with storage access could read it. The user
+                // exports it on request (Settings > diagnostic export).
                 LogFile.flush()
-                LogFile.exportToDownloads(this, "hopmap-crash")
             } catch (_: Exception) {
             }
             defaultHandler?.uncaughtException(t, e)

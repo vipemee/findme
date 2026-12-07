@@ -502,7 +502,7 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
             .build()
         http.newCall(req).execute().use { resp ->
             val body = resp.body?.string() ?: ""
-            LogFile.log(TAG, "OCS POST shares (user) path=$path shareWith=$shareWith -> ${resp.code}")
+            LogFile.log(TAG, "OCS POST shares (user) path=$path -> ${resp.code}")
             if (resp.code == 401 || resp.code == 403) {
                 throw AuthException("HTTP ${resp.code}: app password rejected.")
             }

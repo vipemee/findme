@@ -51,6 +51,22 @@ class LoginFlowActivity : AppCompatActivity() {
         const val EXTRA_SIGNUP_MODE = "signup_mode"
 
         private const val TAG = "LoginFlowActivity"
+
+        /**
+         * A1-13: may the sign-in page navigate to [host]? Allowed: the server host itself, any
+         * host of the server's domain (last two labels, e.g. *.murena.io for the SSO portal), and
+         * the user's extra entries (exact host, or ".suffix").
+         */
+        fun isAllowedLoginHost(host: String?, serverHost: String, extra: List<String>): Boolean {
+            if (host.isNullOrEmpty() || serverHost.isEmpty()) return false
+            val h = host.lowercase()
+            val s = serverHost.lowercase()
+            if (h == s) return true
+            val labels = s.split('.')
+            val domain = if (labels.size >= 2) labels.takeLast(2).joinToString(".") else s
+            if (h == domain || h.endsWith(".$domain")) return true
+            return extra.any { e -> if (e.startsWith(".")) h.endsWith(e) || h == e.drop(1) else h == e }
+        }
     }
 
     private var serverHost: String = ""
@@ -130,6 +146,15 @@ class LoginFlowActivity : AppCompatActivity() {
         }
         root.addView(buttons)
 
+        // A1-13: always show which site the page comes from (the WebView has no URL bar).
+        val tvHost = TextView(this).apply {
+            text = getString(io.github.vipemee.hopmap.R.string.login_page_host, serverHost)
+            textSize = 13f
+            setPadding(0, pad / 4, 0, pad / 4)
+        }
+        root.addView(tvHost)
+        val extraHosts = SecureStore.loadLoginExtraHosts(this)
+
         val wv = WebView(this)
         val s = wv.settings
         s.javaScriptEnabled = true // the Murena login page is a Vue app
@@ -147,19 +172,24 @@ class LoginFlowActivity : AppCompatActivity() {
                 }
                 val https = u != null && "https".equals(u.protocol, ignoreCase = true)
                 val host = u?.host
-                if (https) {
-                    // Any HTTPS navigation is allowed (the Murena flow may go through
-                    // other hosts of the group, e.g. account portal); everything is logged.
-                    val interne = host != null && host.equals(serverHost, ignoreCase = true)
-                    LogFile.log(TAG, "navigation " + (if (interne) "internal" else "external https") + ": " + url)
-                    return false // on laisse la WebView charger
-                }
-                if (url == "about:blank") {
+                if (url == "about:blank") return false
+                if (https && isAllowedLoginHost(host, serverHost, extraHosts)) {
+                    // Host only: sign-in URLs carry tokens (A1-10).
+                    LogFile.log(TAG, "navigation allowed: $host")
                     return false
                 }
-                LogFile.log(TAG, "BLOCKED navigation (non-https scheme): $url")
-                Toast.makeText(this@LoginFlowActivity, "Non-HTTPS navigation blocked", Toast.LENGTH_SHORT).show()
+                LogFile.log(TAG, "BLOCKED navigation: ${if (https) host else "non-https scheme"}")
+                Toast.makeText(
+                    this@LoginFlowActivity,
+                    getString(io.github.vipemee.hopmap.R.string.login_blocked_host, host ?: url.substringBefore(':')),
+                    Toast.LENGTH_LONG,
+                ).show()
                 return true
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                val host = runCatching { URL(url).host }.getOrNull() ?: return
+                tvHost.text = getString(io.github.vipemee.hopmap.R.string.login_page_host, host)
             }
         }
         webView = wv
@@ -228,7 +258,7 @@ class LoginFlowActivity : AppCompatActivity() {
             val result = creds
             if (result != null) {
                 SecureStore.saveAccount(this@LoginFlowActivity, result)
-                LogFile.log(TAG, "app password received for ${result.loginName}")
+                LogFile.log(TAG, "app password received") // no login name in the log (A1-10)
                 withContext(Dispatchers.Main) {
                     Toast.makeText(
                         this@LoginFlowActivity,

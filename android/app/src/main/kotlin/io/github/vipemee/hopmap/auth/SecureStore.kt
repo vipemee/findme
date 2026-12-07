@@ -586,6 +586,7 @@ object SecureStore {
     private const val KEY_DAV_HTTP_TIMEOUT_MS = "dav_http_timeout_ms"
     private const val KEY_LOGIN_POLL_INTERVAL_MS = "login_poll_interval_ms"
     private const val KEY_LOGIN_POLL_MAX_ATTEMPTS = "login_poll_max_attempts"
+    private const val KEY_LOGIN_EXTRA_HOSTS = "login_extra_hosts"
 
     private const val KEY_LAST_PUBLISHED_TS = "last_published_ts"
     private const val KEY_HIST_APPEND_MAX_ATTEMPTS = "hist_append_max_attempts"
@@ -851,6 +852,17 @@ object SecureStore {
     }
     fun loadLoginPollMaxAttempts(context: Context): Int =
         try { prefs(context).getInt(KEY_LOGIN_POLL_MAX_ATTEMPTS, 36) } catch (e: Exception) { 36 }
+
+    /**
+     * Extra hosts the sign-in page may navigate to, besides the server's own domain (A1-13):
+     * comma-separated host names or ".suffix" entries, for self-hosted servers whose SSO lives on
+     * another domain. Empty by default.
+     */
+    fun loadLoginExtraHosts(context: Context): List<String> =
+        try {
+            (prefs(context).getString(KEY_LOGIN_EXTRA_HOSTS, "") ?: "")
+                .split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        } catch (e: Exception) { emptyList() }
 
     /** Last GPS speed (m/s), null when unknown. */
     fun loadLastSpeedMps(context: Context): Float? =

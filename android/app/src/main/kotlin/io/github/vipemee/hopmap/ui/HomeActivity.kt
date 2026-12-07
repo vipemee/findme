@@ -316,7 +316,7 @@ class HomeActivity : AppCompatActivity() {
                     SecureStore.addGroupSession(this@HomeActivity, session)
                     SecureStore.saveMlsState(this@HomeActivity, engine.exportState())
                     SecureStore.clearPendingJoin(this@HomeActivity)
-                    LogFile.log(TAG, "join approved, group ${session.groupId} joined, session persisted")
+                    LogFile.log(TAG, "join approved, group ${session.groupId.take(8)} joined, session persisted")
                     withContext(Dispatchers.Main) {
                         Toast.makeText(this@HomeActivity, "Group « ${session.groupName} » joined", Toast.LENGTH_SHORT).show()
                         askGroupSharingThenOpenMap(session)
@@ -463,7 +463,7 @@ class HomeActivity : AppCompatActivity() {
                         LogFile.log(TAG, "share to member failed: ${e.message}")
                     }
                 }
-                LogFile.log(TAG, "group ${session.groupId} created, session persisted (${memberEmails.size} member(s) invited)")
+                LogFile.log(TAG, "group ${session.groupId.take(8)} created, session persisted (${memberEmails.size} member(s) invited)")
                 SecureStore.clearPendingGroupCreation(this@HomeActivity)
                 withContext(Dispatchers.Main) {
                     renderGroups()
@@ -537,7 +537,7 @@ class HomeActivity : AppCompatActivity() {
                 SecureStore.saveGroupSession(this@HomeActivity, session)
                     SecureStore.addGroupSession(this@HomeActivity, session)
                 SecureStore.saveMlsState(this@HomeActivity, engine.exportState())
-                LogFile.log(TAG, "group ${session.groupId} joined (member), session persisted")
+                LogFile.log(TAG, "group ${session.groupId.take(8)} joined (member), session persisted")
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@HomeActivity, "Group « ${session.groupName} » joined", Toast.LENGTH_SHORT).show()
                     askGroupSharingThenOpenMap(session)

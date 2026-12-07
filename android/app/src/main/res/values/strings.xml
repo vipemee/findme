@@ -164,6 +164,8 @@
     <string name="invite_dialog_message">You have been invited to join a HopMap group. Do you want to join it?</string>
     <string name="invite_dialog_details">Invited by: %1$s\nGroup: %2$s\nServer: %3$s\n\nJoining does not share your position yet: you will be asked.</string>
     <string name="invite_unknown">(not given)</string>
+    <string name="login_page_host">Page from: %1$s</string>
+    <string name="login_blocked_host">Blocked: the sign-in page tried to open %1$s, which is not your server.</string>
     <string name="group_share_ask_title">Share your position?</string>
     <string name="group_share_ask_msg">Send your position to the members of « %1$s »? You can change this at any time on the home screen.</string>
     <string name="group_share_yes">Share</string>

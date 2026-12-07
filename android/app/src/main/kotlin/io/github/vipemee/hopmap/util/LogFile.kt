@@ -32,8 +32,22 @@ object LogFile {
         appContext = context.applicationContext
     }
 
+    // A1-10: account names travel inside WebDAV/OCS URLs (…/dav/files/<login>/…,
+    // …/dav/uploads/<login>/…) and some exception messages; e-mail addresses may appear in
+    // server errors. Every line is scrubbed before it reaches logcat or the file.
+    private val DAV_USER = Regex("(/(?:remote\\.php/)?(?:web)?dav/(?:files|uploads|trashbin|versions)/)[^/\\s?#]+")
+    private val EMAIL = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+    private val CREDS_IN_URL = Regex("(https?://)[^/@\\s]+@")
+
+    /** Removes account names, e-mail addresses and URL credentials from a log message. */
+    fun redact(msg: String): String = msg
+        .replace(DAV_USER, "$1<user>")
+        .replace(EMAIL, "<email>")
+        .replace(CREDS_IN_URL, "$1<creds>@")
+
     @Synchronized
-    fun log(tag: String, msg: String) {
+    fun log(tag: String, rawMsg: String) {
+        val msg = redact(rawMsg)
         try {
             Log.d(tag, msg)
         } catch (ignored: Exception) {
@@ -74,33 +88,4 @@ object LogFile {
         }
     }
 
-    /**
-     * Copies hopmap.log to the public Downloads folder (via MediaStore on API 29+,
-     * legacy external storage below) so the log can be recovered WITHOUT dev mode/adb
-     * (e.g. after a crash, from MTP). Called by the crash handler in HopMapApp.
-     */
-    fun exportToDownloads(context: Context, label: String = "hopmap") {
-        val ctx = appContext ?: context.applicationContext
-        try {
-            val f = File(ctx.filesDir, FILE_NAME)
-            if (!f.exists()) return
-            val name = "$label-${System.currentTimeMillis()}.log"
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                val values = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
-                    put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain")
-                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/")
-                }
-                val uri = ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
-                ctx.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { inp -> inp.copyTo(out) } }
-            } else {
-                @Suppress("DEPRECATION")
-                val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-                f.copyTo(File(dir, name), overwrite = true)
-            }
-            Log.d("LogFile", "log exported to Downloads/$name")
-        } catch (e: Exception) {
-            Log.d("LogFile", "export to Downloads failed: ${e.message}")
-        }
-    }
 }

@@ -138,7 +138,7 @@ class GroupRepository(
         dav.put("$base/config.bin", engine.encryptApplicationMessage(config.toJson().toByteArray(Charsets.UTF_8)), account)
         // The creator is already a member (in config.bin + MLS state) — its KeyPackage is NOT
         // published to keypackages/, otherwise it would show up as a pending join request.
-        LogFile.log(TAG, "group $groupId created on WebDAV (config.bin)")
+        LogFile.log(TAG, "group ${groupId.take(8)} created on WebDAV (config.bin)")
 
         // 4. Invite link WITHOUT credential: members join with their own Murena account
         // (the folder is shared to each declared e-mail — see addMemberByEmail).
@@ -449,7 +449,7 @@ class GroupRepository(
                 continue
             }
             if (kpMember !in expectedHashes) {
-                LogFile.log(TAG, "KeyPackage $kpMember… not matching any expected email — left pending")
+                LogFile.log(TAG, "KeyPackage ${kpMember.take(8)}… not matching any expected member — left pending")
                 continue
             }
             val secret = inviteSecrets[kpMember]
@@ -474,7 +474,7 @@ class GroupRepository(
                 added.add(kpMember to newMember)
                 LogFile.log(TAG, "Welcome + Commit emitted for member $kpMember (memberId ${newMember?.take(8)}…)")
             } catch (ex: Exception) {
-                LogFile.log(TAG, "KeyPackage of $kpMember ignored: ${ex.message}")
+                LogFile.log(TAG, "KeyPackage of ${kpMember.take(8)}… ignored: ${ex.message}")
             }
         }
         return ProcessJoinResult(added.size, added)
@@ -508,7 +508,7 @@ class GroupRepository(
             dav.deleteShare(server, account, revokeShareId)
             LogFile.log(TAG, "OCS share $revokeShareId revoked (folder access removed)")
         }
-        LogFile.log(TAG, "member $memberId excluded (MLS commit + DELETE of files + share revoked)")
+        LogFile.log(TAG, "member ${memberId.take(8)}… excluded (MLS commit + DELETE of files + share revoked)")
     }
 
     /** Admin: deletes the whole group folder (recursive WebDAV DELETE) — the group is gone for everyone. */

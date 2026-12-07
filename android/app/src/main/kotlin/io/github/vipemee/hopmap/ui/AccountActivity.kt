@@ -220,7 +220,7 @@ class AccountActivity : AppCompatActivity() {
             try {
                 val server = MurenaClient.normalizeServerUrl(creds.server)
                 dav.findAccountBase(server, DavCredentials.Account(creds.loginName, creds.appPassword))
-                LogFile.log(TAG, "signed in to $server as ${creds.loginName}")
+                LogFile.log(TAG, "signed in (server ${runCatching { java.net.URL(server).host }.getOrDefault("?")})")
                 withContext(Dispatchers.Main) {
                     binding.tvStatus.text = "Signed in to $server as « ${creds.loginName} »."
                     Toast.makeText(this@AccountActivity, "Sign-in successful", Toast.LENGTH_SHORT).show()
