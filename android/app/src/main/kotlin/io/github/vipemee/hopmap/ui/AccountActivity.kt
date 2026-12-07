@@ -126,6 +126,11 @@ class AccountActivity : AppCompatActivity() {
                 uiScope.launch(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
                     io.github.vipemee.hopmap.location.LocationForegroundService.stop(this@AccountActivity)
                     io.github.vipemee.hopmap.sync.SyncScheduler.cancel(this@AccountActivity)
+                    // While the credentials still work: remove the paired desktop app's copy of the trace.
+                    if (io.github.vipemee.hopmap.pairing.Pairing.isPaired(this@AccountActivity)) {
+                        runCatching { io.github.vipemee.hopmap.pairing.Pairing.unpair(this@AccountActivity) }
+                            .onFailure { LogFile.log(TAG, "logout: unpair failed: ${it.message}") }
+                    }
                     val revoked = SecureStore.loadAccount(this@AccountActivity)?.let { MurenaClient.revokeAppPassword(it) } ?: false
                     SecureStore.clearAccountData(this@AccountActivity)
                     WebDavClient.clearAccountBaseCache()

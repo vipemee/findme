@@ -413,11 +413,20 @@ class SoloSync private constructor(
     fun deleteAllServerSide() {
         runCatching { dav.delete("$root/pos.bin", creds) }
         runCatching { dav.delete("$root/keystore.sealed", creds) }
+        // The desktop app's copy is the same trace: it must go too.
+        runCatching { dav.delete("$root/${io.github.vipemee.hopmap.pairing.Pairing.VIEWER_SEALED_NAME}", creds) }
         for (e in dav.list("$root/hist", creds)) {
             if (!e.isCollection) runCatching { dav.delete(e.href, creds) }
         }
         runCatching { dav.delete("$root/hist", creds) }
-        LogFile.log(TAG, "server-side solo trace fully deleted (pos.bin, keystore.sealed, hist/)")
+        LogFile.log(TAG, "server-side solo trace fully deleted (pos.bin, keystore.sealed[.viewer], hist/)")
+    }
+
+    /** Deletes one file of the solo folder (404 = already gone). */
+    @Throws(Exception::class)
+    fun deleteFile(name: String) {
+        require(!name.contains('/')) { "file name only" }
+        dav.delete("$root/$name", creds)
     }
 
     /** Cooperative purge of the solo history (ADR 9): deletes old hist/ files. */

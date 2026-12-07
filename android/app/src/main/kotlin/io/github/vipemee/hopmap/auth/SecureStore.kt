@@ -654,12 +654,12 @@ object SecureStore {
     private const val KEY_ENGINE_INIT_TIMEOUT_MS = "engine_init_timeout_ms"
     private const val KEY_USE_ALARM_CLOCK = "use_alarm_clock"
     private const val KEY_WATCHDOG_BLOCK_MS = "watchdog_block_ms"
-    private const val KEY_PAIRING_FILE_WAIT_MS = "pairing_file_wait_ms"
+    private const val KEY_VIEWER_PASSPHRASE = "viewer_passphrase"
+    private const val KEY_VIEWER_RESEALED_AT = "viewer_resealed_at"
+    private const val KEY_VIEWER_RESEAL_INTERVAL_MS = "viewer_reseal_interval_ms"
     private const val KEY_PAIRING_CLOCK_SKEW_MS = "pairing_clock_skew_ms"
     private const val KEY_LAST_STEP_COUNT = "last_step_count"
-    private const val KEY_PAIRING_IDENTITY = "pairing_identity"
     private const val KEY_PAIRING_MAX_TTL_SEC = "pairing_max_ttl_sec"
-    private const val KEY_PAIRING_KDF_MAX_ITERATIONS = "pairing_kdf_max_iterations"
 
     /** Epoch ms of the newest position successfully published to pos/ (group or solo) — out-of-order guard. */
     fun saveLastPublishedTs(context: Context, tsMs: Long) = putLongPref(context, KEY_LAST_PUBLISHED_TS, tsMs)
@@ -703,8 +703,7 @@ object SecureStore {
     fun loadReceiverWorkTimeoutMs(context: Context): Long =
         getLongPref(context, KEY_RECEIVER_WORK_TIMEOUT_MS, 25_000L)
 
-    /** Max wait (ms) for the viewer's pairing file to appear, and accepted clock skew (ms) of its createdAt. */
-    fun loadPairingFileWaitMs(context: Context): Long = getLongPref(context, KEY_PAIRING_FILE_WAIT_MS, 60_000L)
+    /** Accepted clock difference (ms) between the phone and the desktop app when checking a pairing QR expiry. */
     fun loadPairingClockSkewMs(context: Context): Long = getLongPref(context, KEY_PAIRING_CLOCK_SKEW_MS, 120_000L)
 
     /** Main-thread block duration (ms) above which the watchdog logs the main stack. */
@@ -729,24 +728,27 @@ object SecureStore {
     fun saveLastStepCount(context: Context, count: Long) = putLongPref(context, KEY_LAST_STEP_COUNT, count)
     fun loadLastStepCount(context: Context): Long = getLongPref(context, KEY_LAST_STEP_COUNT, -1L)
 
-    /** Phone long-term X25519 identity key for pairing fingerprints ("privB64:pubB64"). */
-    fun savePairingIdentity(context: Context, privB64: String, pubB64: String) {
-        try {
-            prefs(context).edit().putString(KEY_PAIRING_IDENTITY, "$privB64:$pubB64").apply()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to store pairing identity", e)
-        }
+    /**
+     * Desktop pairing v2: the viewer passphrase (base64url of P) the trace is sealed with for the
+     * paired desktop app. Kept in this encrypted store only; null = not paired.
+     */
+    fun saveViewerPassphrase(context: Context, passphrase: String) {
+        try { prefs(context).edit().putString(KEY_VIEWER_PASSPHRASE, passphrase).commit() }
+        catch (e: Exception) { Log.e(TAG, "Failed to store the viewer passphrase", e) }
     }
-    fun loadPairingIdentity(context: Context): String? =
-        try { prefs(context).getString(KEY_PAIRING_IDENTITY, null) } catch (e: Exception) { null }
-    fun loadPairingIdentityPub(context: Context): String? =
-        try {
-            prefs(context).getString(KEY_PAIRING_IDENTITY, null)?.substringAfter(':', "")
-        } catch (e: Exception) { null }
+    fun loadViewerPassphrase(context: Context): String? =
+        try { prefs(context).getString(KEY_VIEWER_PASSPHRASE, null) } catch (e: Exception) { null }
+    fun clearViewerPassphrase(context: Context) {
+        try { prefs(context).edit().remove(KEY_VIEWER_PASSPHRASE).remove(KEY_VIEWER_RESEALED_AT).commit() }
+        catch (e: Exception) { Log.e(TAG, "Failed to clear the viewer passphrase", e) }
+    }
+    fun saveViewerResealedAt(context: Context, ts: Long) = putLongPref(context, KEY_VIEWER_RESEALED_AT, ts)
+    fun loadViewerResealedAt(context: Context): Long = getLongPref(context, KEY_VIEWER_RESEALED_AT, 0L)
+    /** How often (ms) the desktop app's sealed copy is refreshed while paired (setting, default 1 h). */
+    fun loadViewerResealIntervalMs(context: Context): Long = getLongPref(context, KEY_VIEWER_RESEAL_INTERVAL_MS, 3_600_000L)
 
-    /** Max accepted TTL (s) of a pairing file, and max KDF iterations accepted from a file. */
+    /** Max accepted validity (s) of a pairing QR code (setting, default 10 min). */
     fun loadPairingMaxTtlSec(context: Context): Long = getLongPref(context, KEY_PAIRING_MAX_TTL_SEC, 600L)
-    fun loadPairingKdfMaxIterations(context: Context): Long = getLongPref(context, KEY_PAIRING_KDF_MAX_ITERATIONS, 1_000_000L)
 
     private fun getLongPref(context: Context, key: String, def: Long): Long =
         try { prefs(context).getLong(key, def) } catch (e: Exception) { def }
@@ -1160,7 +1162,7 @@ object SecureStore {
     /** Clears all local secrets (sign-out). */
     /**
      * Logout: removes everything bound to the Murena account (credentials, groups, MLS states,
-     * pending joins/invites, offline queue, pairing identity, sync caches) but KEEPS the local
+     * pending joins/invites, offline queue, desktop pairing, sync caches) but KEEPS the local
      * trace (the primary store, ADR 17), the event log, the stable device id and the settings.
      * Sharing is switched off.
      */
@@ -1174,7 +1176,7 @@ object SecureStore {
                 KEY_MLS_STATE, KEY_SOLO_MLS_STATE, KEY_SYNC_ETAGS, KEY_PENDING_POSITIONS, KEY_GROUP_CONFIG,
                 KEY_PENDING_GROUP_CREATION, KEY_PENDING_INVITE, KEY_PENDING_BUNDLE, KEY_GROUP_SESSIONS,
                 KEY_EXPECTED_MEMBER_EMAILS, KEY_EXPECTED_MEMBER_SHARES, KEY_MEMBER_ID_BY_EMAIL_HASH,
-                KEY_PAIRING_IDENTITY, KEY_LAST_PUBLISHED_TS,
+                KEY_VIEWER_PASSPHRASE, KEY_VIEWER_RESEALED_AT, KEY_LAST_PUBLISHED_TS,
             )) e.remove(k)
             e.putBoolean(KEY_SHARING_ACTIVE, false)
             e.apply()

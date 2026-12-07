@@ -289,6 +289,7 @@ class LocationForegroundService : Service() {
                     }
                     solo!!.publishPosition(this, geojson, currentGeojson = current)
                     solo!!.purgeRetention(SecureStore.loadUserRetentionDays(this))
+                    io.github.vipemee.hopmap.pairing.Pairing.resealViewerIfDue(this, solo!!)
                 } else {
                     LogFile.log(TAG, "cycle OK (solo, trace in the private folder)")
                 }

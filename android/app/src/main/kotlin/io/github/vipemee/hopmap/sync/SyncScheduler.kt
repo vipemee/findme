@@ -171,6 +171,7 @@ class SyncReceiver : BroadcastReceiver() {
                                 solo.publishPosition(appContext, pending, currentGeojson = SecureStore.loadOwnLastPosition(appContext) ?: pending)
                             }
                             solo.purgeRetention(SecureStore.loadUserRetentionDays(appContext))
+                            io.github.vipemee.hopmap.pairing.Pairing.resealViewerIfDue(appContext, solo)
                             // Daemon mode: if sharing is active, the wake-up also
                             // grabs a GPS position and publishes it (the app doesn't need to be open).
                             publishCurrentIfSharing(appContext, solo, null)
@@ -199,6 +200,7 @@ class SyncReceiver : BroadcastReceiver() {
                         )
                         val solo = SoloSync.prepare(appContext, WebDavClient(), account, base, SecureStore.getOrCreateMemberId(appContext))
                         publishCurrentIfSharing(appContext, solo, sync)
+                        io.github.vipemee.hopmap.pairing.Pairing.resealViewerIfDue(appContext, solo)
                     } catch (e: Exception) {
                         LogFile.log(TAG, "SyncReceiver daemon solo error: ${e.message}")
                     }

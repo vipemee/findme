@@ -1,6 +1,7 @@
 # Desktop ↔ phone pairing, protocol v2
 
-Status: **proposed** (2026-12-07). Replaces pairing v1 (`phone-pub.json` + 6-digit code).
+Status: **implemented on the phone** (HopMap 0.1.0-beta26-dev11, `pairing/Pairing.kt`, tests in
+`PairingTest`); viewer side pending. Replaces pairing v1 (`phone-pub.json` + 6-digit code).
 Fixes work-plan items A1-1 (server MITM), A1-2 (silent deep link) and W0-1/W0-2 (viewer stuck).
 Both sides must implement it: the Android app (this repo) and the viewer (`vipemee/hopmap-viewer`).
 
@@ -25,6 +26,9 @@ authenticated and encrypted with a key derived from a secret the server never ha
 Goal: the phone gives the viewer a fresh random **viewer passphrase `P`**, then publishes the trace
 sealed with `P` as `HopMap/solo/<deviceId>/keystore.sealed.viewer` (format unchanged, see
 `SealedKey`). Only the viewer that displayed the QR can learn `P`.
+
+`P` is 32 random bytes. The `SealedKey` passphrase is the **base64url encoding of `P` without
+padding** (43 ASCII characters), used exactly like a typed passphrase.
 
 ## 3. Primitives
 
@@ -129,8 +133,11 @@ This catches a swapped QR (for example the phone scanned someone else's screen).
   every `viewer_reseal_interval_ms` (user setting) while paired, so the desktop stays current.
 - **Unpair** (phone Settings): deletes `keystore.sealed.viewer`, forgets `P`. Pairing again
   creates a new `P`.
-- Cleanup on both sides: delete `pairing/<id>.resp.json` after use. On upgrade the phone deletes
-  the v1 leftovers `pairing/phone-pub.json` and `pairing/<id>.json` (A1-11).
+- Cleanup on both sides: delete `pairing/<id>.resp.json` after use. There are no v1 leftovers to
+  clean: HopMap is a new app writing to a new `HopMap/` folder; the old `FindMe/pairing/` files
+  belong to the old app (A1-11).
+- "Delete all my trace" and sign-out also delete `keystore.sealed.viewer` (sign-out unpairs first,
+  while the credentials still work).
 
 ## 10. What the server still sees
 
@@ -139,12 +146,12 @@ the trace content.
 
 ## 11. Compatibility and rollout
 
-- The phone keeps reading v1 QR codes (`hopmap-pair://<id>`) for one release, shows a warning
-  "Update your desktop app", then drops v1.
+- No v1 at all on the phone: the rename to HopMap already forces a viewer update (new folder), so
+  keeping the vulnerable path for one release bought nothing. A v1 QR (`hopmap-pair://<id>`) is
+  refused with "This desktop app uses an old pairing method: update it".
 - The viewer switches to v2 only (no v1 fallback, since v1 is the vulnerable path).
-- Test vectors (fixed keys, s, id, exp, P, nonce → th, K_enc, K_sas, ct, SAS) will be generated
-  by the Android unit test `PairingV2Test` and copied into the viewer tests, so both sides prove
-  byte-for-byte agreement.
+- A `hopmap-pair:` link opened from another app or a web page never pairs: the phone explains
+  that pairing goes through its own scanner and offers to open it.
 
 ## 12. Viewer checklist
 
@@ -154,4 +161,39 @@ the trace content.
       "Check that your phone shows the same code".
 - [ ] Poll `keystore.sealed.viewer`, open it with `P`, store `P` with `safeStorage`.
 - [ ] Delete the response file. Remove all `phone-pub.json` and 6-digit-code code paths.
-- [ ] Unit test with the shared test vectors.
+- [ ] Unit test with the shared test vectors (§13).
+
+## 13. Test vectors
+
+Generated and checked by `PairingTest` ("test vectors are stable"). The primitives are also
+checked against RFC 7748 §6.1 (X25519) and RFC 5869 test case 1 (HKDF). All values hex unless noted.
+
+Inputs:
+
+```
+viewer_priv = a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf
+phone_priv  = c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf
+id          = 00112233445566778899aabbccddeeff
+s           = 101112131415161718191a1b1c1d1e1f
+exp         = 1800000000            (decimal, seconds)
+P           = e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff
+nonce       = 202122232425262728292a2b
+createdAt   = 1799999990000         (decimal, ms; not part of any hash)
+```
+
+QR: `hopmap-pair:v2?id=00112233445566778899aabbccddeeff&vk=YFpyXSpK3-6xop4X7dYhwbdZPujNvESsbEq24vgF0jw&s=EBESExQVFhcYGRobHB0eHw&exp=1800000000`
+
+Outputs:
+
+```
+vk         = 605a725d2a4adfeeb1a29e17edd621c1b7593ee8cdbc44ac6c4ab6e2f805d23c
+pk         = dc2cca31e8e43bbd91dff7e475cca3347eb478107d5bd765aba4ae4a30c35d44
+shared     = 3b87c5035cce13678dd93d2dbc3a3d42039ebec86444a1ff82cd61b84c6fe968
+th         = 87503fb55fafeb13964c61bf978ab63c6297d8c48685c44f46c71c93f8238735
+K_enc      = c39c2b5b20a42b1e35f29b8daf2f4182752f3927d3dc24fd5e491e19fc5b13f8
+K_sas      = 787320e51a424768cc586c209570e86ee0fc959ce9d4248db17a97d3a8df00d5
+ct         = b3a8f526b7c95db99d731a02a6975270f47cfda961c7d5ac9b0109c6a88476c36d081cce6fabe1d0d7bdf3e196f5d51c
+             (32-byte ciphertext || 16-byte GCM tag, as WebCrypto returns it)
+SAS        = 300 277
+passphrase = 4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3-Pn6-_z9_v8   (base64url of P, no padding)
+```

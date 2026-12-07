@@ -14,7 +14,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import io.github.vipemee.hopmap.pairing.Pairing
 import io.github.vipemee.hopmap.R
 import org.json.JSONArray
 import org.json.JSONObject
@@ -133,47 +135,20 @@ class SettingsActivity : AppCompatActivity() {
         // --- Diagnostic backup export (share sheet: LocalSend, mail, …) ---
         binding.btnExportBackup.setOnClickListener { exportBackupWithConsent() }
 
-        // --- Desktop pairing: enter the 6-digit code shown by the viewer ---
-        binding.btnPairDesktop.setOnClickListener { promptPairingCode() }
-    }
-
-    /**
-     * Pairing dialog: 6-digit code from the desktop app. The pairing file id is
-     * auto-detected when exactly one request is pending (the field is then hidden);
-     * it can also come from a hopmap-pair:// deep link or a scanned QR.
-     */
-    private fun promptPairingCode(prefillId: String? = null) {
-        // Publish our identity public key so the viewer can fetch it automatically.
-        uiScope.launch(Dispatchers.IO) { io.github.vipemee.hopmap.pairing.Pairing.publishIdentityPub(this@SettingsActivity) }
-        if (prefillId == null) {
-            scanPairingQr() // QR code is the main pairing path
-        } else {
-            showPairingDialog(prefillId)
+        // --- Desktop pairing (v2, docs/PAIRING-V2.md): QR from the in-app scanner + code check ---
+        binding.btnPairDesktop.setOnClickListener {
+            if (Pairing.isPaired(this)) confirmUnpair() else scanPairingQr()
         }
+        refreshPairingButton()
     }
 
-    /** Code dialog (fallback when the QR scan is cancelled, or after a hopmap-pair:// deep link). */
-    private fun showPairingDialog(prefillId: String?) {
-        val codeInput = android.widget.EditText(this).apply {
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            hint = getString(R.string.pair_desktop_code)
-        }
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle(if (prefillId != null) R.string.pair_desktop_code_title else R.string.pair_desktop_title)
-            .setMessage(R.string.pair_desktop_hint)
-            .setView(codeInput)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                // fileId null → the single pending pairing request is auto-detected.
-                completePairing(codeInput.text.toString().trim(), prefillId)
-            }
-            .setNeutralButton(R.string.pair_desktop_scan_qr) { _, _ -> scanPairingQr() }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-        // After a QR scan the only missing input is the code: focus it.
-        if (prefillId != null) codeInput.requestFocus()
+    private fun refreshPairingButton() {
+        binding.btnPairDesktop.setText(
+            if (Pairing.isPaired(this)) R.string.unpair_desktop else R.string.pair_desktop,
+        )
     }
 
-    /** Launches the QR scanner; the viewer's QR carries hopmap-pair://<file-id> (public material only). */
+    /** In-app scanner: the ONLY way a pairing QR is accepted (A1-2). */
     private fun scanPairingQr() {
         com.google.zxing.integration.android.IntentIntegrator(this)
             .setDesiredBarcodeFormats(com.google.zxing.integration.android.IntentIntegrator.QR_CODE)
@@ -185,66 +160,97 @@ class SettingsActivity : AppCompatActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         val result = com.google.zxing.integration.android.IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
         if (result != null) {
-            if (result.contents != null) {
-                // Never log QR contents (pairing ids/codes, A1-10).
-                LogFile.log("SettingsActivity", "pairing QR scanned")
-                handlePairingUri(result.contents, fromInAppScanner = true)
-            }
-            return
-        }
-        if (requestCode == com.google.zxing.integration.android.IntentIntegrator.REQUEST_CODE) {
-            // Scan cancelled without a result: fall back to the manual code dialog.
-            showPairingDialog(null)
+            // Never log QR contents: the v2 QR carries the pairing secret (A1-10).
+            result.contents?.let { onPairingQrScanned(it) }
             return
         }
         super.onActivityResult(requestCode, resultCode, data)
     }
 
-    /**
-     * Handles a pairing URI (QR scan or hopmap-pair:// deep link):
-     * hopmap-pair://<file-id> or hopmap-pair://<file-id>?code=<6 digits>.
-     * A1-2: a code is accepted ONLY from the in-app scanner, and even then the user confirms
-     * first. A hopmap-pair:// deep link (any app or web page can fire one) never completes
-     * pairing: it only opens the code dialog with the id pre-filled, the user types the code.
-     */
-    private fun handlePairingUri(raw: String, fromInAppScanner: Boolean) {
-        val body = raw.removePrefix("hopmap-pair://")
-        val id = body.substringBefore('?').substringBefore('/').trim().ifEmpty { null }
-        val code = body.substringAfter('?', "").split('&')
-            .firstOrNull { it.startsWith("code=") }
-            ?.removePrefix("code=")?.trim()
-        if (fromInAppScanner && code != null && Regex("^\\d{6}$").matches(code)) {
-            androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle(R.string.pair_desktop_title)
-                .setMessage(R.string.pair_confirm_msg)
-                .setPositiveButton(R.string.pair_confirm_ok) { _, _ -> completePairing(code, id) }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
-        } else {
-            showPairingDialog(id)
+    /** Scanned QR: parse it, then ask the user to confirm they started the pairing themselves. */
+    private fun onPairingQrScanned(raw: String) {
+        LogFile.log("SettingsActivity", "pairing QR scanned")
+        try {
+            Pairing.parseQr(raw)
+        } catch (e: IllegalArgumentException) {
+            Toast.makeText(this, e.message, Toast.LENGTH_LONG).show()
+            return
         }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.pair_desktop_title)
+            .setMessage(R.string.pair_confirm_msg)
+            .setPositiveButton(R.string.pair_confirm_ok) { _, _ -> startPairing(raw) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
-    /** Runs the pairing in the background and shows the result (or the failure toast). */
-    private fun completePairing(code: String, fileId: String?) {
+    /** Step 1 on IO: answer the viewer, then show the code to compare. */
+    private fun startPairing(raw: String) {
         uiScope.launch(Dispatchers.IO) {
-            val result = try {
-                io.github.vipemee.hopmap.pairing.Pairing.completePairing(this@SettingsActivity, code, fileId)
+            val pending = try {
+                Pairing.start(this@SettingsActivity, raw)
             } catch (e: Exception) {
-                LogFile.log("SettingsActivity", "pairing failed: ${e.stackTraceToString()}")
+                LogFile.log("SettingsActivity", "pairing failed: ${e.message}")
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@SettingsActivity, "Pairing failed: ${e.message}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@SettingsActivity, getString(R.string.pair_failed, e.message), Toast.LENGTH_LONG).show()
                 }
                 return@launch
             }
-            withContext(Dispatchers.Main) {
-                androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
-                    .setTitle(R.string.pair_desktop_title)
-                    .setMessage(getString(R.string.pair_desktop_done, result.fingerprint))
-                    .setPositiveButton(android.R.string.ok, null)
-                    .show()
-            }
+            withContext(Dispatchers.Main) { showSasDialog(pending) }
         }
+    }
+
+    /** Step 2: the user compares the code on both screens; only "Matches" publishes anything. */
+    private fun showSasDialog(pending: Pairing.Pending) {
+        if (isFinishing || isDestroyed) {
+            uiScope.launch(Dispatchers.IO + NonCancellable) { Pairing.abort(applicationContext, pending) }
+            return
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.pair_sas_title)
+            .setMessage(getString(R.string.pair_sas_msg, pending.sas))
+            .setCancelable(false)
+            .setPositiveButton(R.string.pair_sas_match) { _, _ ->
+                uiScope.launch(Dispatchers.IO + NonCancellable) {
+                    val ok = runCatching { Pairing.confirm(applicationContext, pending) }
+                        .onFailure { LogFile.log("SettingsActivity", "pairing seal failed: ${it.message}") }
+                    withContext(Dispatchers.Main) {
+                        refreshPairingButton()
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            if (ok.isSuccess) getString(R.string.pair_done) else getString(R.string.pair_failed, ok.exceptionOrNull()?.message),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }
+            .setNegativeButton(R.string.pair_sas_mismatch) { _, _ ->
+                uiScope.launch(Dispatchers.IO + NonCancellable) { Pairing.abort(applicationContext, pending) }
+                Toast.makeText(this, R.string.pair_aborted, Toast.LENGTH_LONG).show()
+            }
+            .show()
+    }
+
+    private fun confirmUnpair() {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.unpair_desktop)
+            .setMessage(R.string.unpair_confirm_msg)
+            .setPositiveButton(R.string.unpair_confirm_ok) { _, _ ->
+                uiScope.launch(Dispatchers.IO + NonCancellable) {
+                    val ok = runCatching { Pairing.unpair(applicationContext) }
+                        .onFailure { LogFile.log("SettingsActivity", "unpair failed: ${it.message}") }
+                    withContext(Dispatchers.Main) {
+                        refreshPairingButton()
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            if (ok.isSuccess) R.string.unpair_done else R.string.unpair_failed,
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     override fun onNewIntent(intent: android.content.Intent?) {
@@ -253,13 +259,20 @@ class SettingsActivity : AppCompatActivity() {
         handlePairingDeepLink(intent)
     }
 
-    /** hopmap-pair:// deep link (viewer QR): QR-only pairing if it carries the code, else code dialog. */
+    /**
+     * hopmap-pair: link opened from another app or a web page (anyone can fire one): it NEVER
+     * pairs. It explains that pairing goes through the in-app scanner and offers to open it.
+     */
     private fun handlePairingDeepLink(intent: android.content.Intent?) {
         val uri = intent?.data ?: return
-        if (uri.scheme != "hopmap-pair") return
-        val raw = uri.toString()
+        if (!Pairing.isPairingUri(uri.toString())) return
         intent.data = null
-        handlePairingUri(raw, fromInAppScanner = false)
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.pair_desktop_title)
+            .setMessage(R.string.pair_deeplink_msg)
+            .setPositiveButton(R.string.pair_desktop_scan_qr) { _, _ -> scanPairingQr() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     /**

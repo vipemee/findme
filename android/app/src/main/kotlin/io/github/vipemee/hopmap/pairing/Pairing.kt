@@ -2,8 +2,6 @@ package io.github.vipemee.hopmap.pairing
 
 import android.content.Context
 import android.os.Build
-// java.util.Base64 (API 26+, also works in JVM unit tests)
-import io.github.vipemee.hopmap.auth.MurenaClient
 import io.github.vipemee.hopmap.auth.SecureStore
 import io.github.vipemee.hopmap.sync.SoloSync
 import io.github.vipemee.hopmap.util.LogFile
@@ -13,255 +11,316 @@ import org.json.JSONObject
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.SecureRandom
+import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
-import javax.crypto.SecretKeyFactory
+import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Desktop↔phone pairing (APP side, Signal-style), bootstrapping the seal passphrase of the
- * PC webapp without typing it on the phone:
+ * Desktop ↔ phone pairing, protocol v2 (spec: docs/PAIRING-V2.md).
  *
- * - The viewer publishes `HopMap/pairing/<random-id>.json` containing ONLY public material
- *   (its ephemeral X25519 public key, nonce, salt, KDF iterations, creation time, TTL) plus
- *   the payload: a fresh random passphrase encrypted with key = KDF(ECDH(phone, viewer) || code6).
- * - The phone fetches the file (by id, or the single pending one), derives the same key from its
- *   ephemeral private key + the 6-digit code, decrypts the passphrase, and re-seals the trace as
- *   `keystore.sealed.viewer` with it — the phone's original keystore.sealed is never touched,
- *   so the original passphrase never leaves the phone.
- * - The pairing file is one-time: deleted right after use; files older than their TTL (clamped
- *   to a user setting) are refused.
+ * The trust anchor is the QR code the viewer shows on the user's screen: the phone reads it with
+ * its in-app scanner, so the WebDAV server (an untrusted relay) never sees the viewer's key `vk`
+ * nor the secret `s`. The phone answers with an ephemeral X25519 key and the viewer passphrase `P`
+ * encrypted under keys derived from ECDH + `s`, bound to the whole transcript. Both screens then
+ * show a short authentication string (SAS); the phone seals the trace for the viewer ONLY after the
+ * user confirmed both codes match.
  *
- * Hardening: the 6-digit code is never sent in clear and never logged; the payload key needs one
- * party's ECDH private key, so a WebDAV-only attacker cannot brute-force the code offline against
- * the payload. No secret (code, passphrase, keys) is ever written to the log.
+ * v1 (phone-pub.json + 6-digit code) is gone: it let the server swap the phone's public key and
+ * brute-force the code offline (work plan A1-1).
+ *
+ * Nothing secret (QR content, s, P, keys, SAS) is ever written to the log.
  */
 object Pairing {
 
     private const val TAG = "Pairing"
     const val PAIRING_FOLDER = "pairing"
     const val VIEWER_SEALED_NAME = "keystore.sealed.viewer"
+    const val QR_PREFIX = "hopmap-pair:v2?"
 
-    data class Result(val fileId: String, val fingerprint: String)
+    private val LABEL = "HopMap-pair-v2".toByteArray(Charsets.US_ASCII)
+    private val LABEL_KEYS = "HopMap-pair-v2 keys".toByteArray(Charsets.US_ASCII)
+    private val LABEL_SAS = "HopMap-pair-v2 sas".toByteArray(Charsets.US_ASCII)
 
-    // --- Pure crypto (unit-testable, no Android deps beyond Base64/JSON) ---
+    // ---------------------------------------------------------------- QR
 
-    /** Viewer side: encrypt [payload] for the phone holding [phonePub]. Returns the pairing-file fields. */
-    fun encryptPayloadForPhone(phonePubRawB64: String, passphrase: String, code6: String, iter: Int, nowMs: Long, ttlSec: Long): JSONObject {
-        val kpg = KeyPairGenerator.getInstance("X25519")
-        val viewerKp = kpg.generateKeyPair()
-        val shared = x25519(viewerKp.private, phonePubRawB64)
-        val salt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
-        val nonce = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
-        val key = kdf(shared, code6, salt, iter)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
-        val payload = cipher.doFinal(passphrase.toByteArray(Charsets.UTF_8))
-        return JSONObject()
-            .put("v", 1)
-            .put("createdAt", nowMs)
-            .put("ttlSec", ttlSec)
-            .put("viewerPub", java.util.Base64.getEncoder().encodeToString(rawPub(java.util.Base64.getEncoder().encodeToString(viewerKp.public.encoded))))
-            .put("salt", java.util.Base64.getEncoder().encodeToString(salt))
-            .put("nonce", java.util.Base64.getEncoder().encodeToString(nonce))
-            .put("iter", iter)
-            .put("payload", java.util.Base64.getEncoder().encodeToString(payload))
-    }
+    /** Parsed viewer QR. [id] = 16 raw bytes, [idHex] = their lowercase hex (file name). */
+    class Qr(val id: ByteArray, val idHex: String, val vk: ByteArray, val s: ByteArray, val exp: Long)
 
-    /** Phone side: decrypt the payload from [fileJson] with the phone identity private key + 6-digit code. */
-    fun decryptPayload(fileJson: JSONObject, identityPrivB64: String, code6: String, maxIter: Int): String {
-        val viewerPubB64 = fileJson.getString("viewerPub")
-        val salt = java.util.Base64.getDecoder().decode(fileJson.getString("salt"))
-        val nonce = java.util.Base64.getDecoder().decode(fileJson.getString("nonce"))
-        val iter = fileJson.getInt("iter").coerceIn(1, maxIter)
-        val payload = java.util.Base64.getDecoder().decode(fileJson.getString("payload"))
-        val priv = KeyFactory.getInstance("X25519")
-            .generatePrivate(java.security.spec.PKCS8EncodedKeySpec(java.util.Base64.getDecoder().decode(identityPrivB64)))
-        val shared = x25519(priv, viewerPubB64)
-        val key = kdf(shared, code6, salt, iter)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
-        return String(cipher.doFinal(payload), Charsets.UTF_8)
-    }
+    /** True for anything that looks like a pairing QR / link, v1 or v2 (used to route deep links). */
+    fun isPairingUri(raw: String): Boolean = raw.startsWith("hopmap-pair:")
 
-    // X.509 SubjectPublicKeyInfo prefix for a raw X25519 public key (id-X25519).
-    private val X25519_X509_PREFIX = byteArrayOf(
-        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00,
-    )
-
-    /** Raw 32-byte X25519 public key from an X.509-encoded one (what Java's KeyPair gives). */
-    private fun rawPub(x509B64: String): ByteArray {
-        val enc = java.util.Base64.getDecoder().decode(x509B64)
-        return enc.copyOfRange(enc.size - 32, enc.size)
-    }
-
-    private fun x25519(priv: java.security.PrivateKey, peerPubRawB64: String): ByteArray {
-        // Wire format is the RAW 32-byte key (what the viewer's X25519 lib uses);
-        // wrap it into X.509 for Java's KeyFactory.
-        val raw = java.util.Base64.getDecoder().decode(peerPubRawB64)
-        val pub = KeyFactory.getInstance("X25519")
-            .generatePublic(X509EncodedKeySpec(X25519_X509_PREFIX + raw))
-        val ka = KeyAgreement.getInstance("X25519")
-        ka.init(priv)
-        ka.doPhase(pub, true)
-        return ka.generateSecret()
-    }
-
-    private fun kdf(shared: ByteArray, code6: String, salt: ByteArray, iter: Int): ByteArray {
-        // PBKDF2-HMAC-SHA256 over the RAW bytes shared||code — must match the viewer's
-        // WebCrypto PBKDF2 exactly. PBEKeySpec is NOT equivalent here: it re-encodes the
-        // password chars as UTF-8, so any shared-secret byte > 0x7F changes the key
-        // (that mismatch caused AEADBadTagException on decrypt).
-        val password = shared + code6.toByteArray(Charsets.UTF_8)
-        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(password, "HmacSHA256"))
-        var u = mac.doFinal(salt + byteArrayOf(0, 0, 0, 1))
-        var out = u.copyOf()
-        for (i in 2..iter) {
-            u = mac.doFinal(u)
-            for (j in out.indices) out[j] = (out[j].toInt() xor u[j].toInt()).toByte()
+    /** Parses `hopmap-pair:v2?id=<32 hex>&vk=<b64u>&s=<b64u>&exp=<unix s>`; throws on anything else. */
+    fun parseQr(raw: String): Qr {
+        require(raw.startsWith(QR_PREFIX)) {
+            if (raw.startsWith("hopmap-pair:")) "This desktop app uses an old pairing method: update it"
+            else "Not a HopMap pairing code"
         }
-        return out // 32 bytes = one PBKDF2 block = 256-bit key
-    }
-
-    /** Phone long-term X25519 identity keypair, generated once and persisted (privB64, pubB64). */
-    fun identityKeyPair(context: Context): Pair<String, String> {
-        val stored = SecureStore.loadPairingIdentity(context) ?: run {
-            val kp = KeyPairGenerator.getInstance("X25519").generateKeyPair()
-            val pub = java.util.Base64.getEncoder().encodeToString(kp.public.encoded)
-            val priv = java.util.Base64.getEncoder().encodeToString(kp.private.encoded)
-            SecureStore.savePairingIdentity(context, priv, pub)
-            return Pair(priv, pub)
+        val params = raw.removePrefix(QR_PREFIX).split('&').associate {
+            val k = it.substringBefore('=')
+            k to it.substringAfter('=', "")
         }
-        return Pair(stored.substringBefore(':'), stored.substringAfter(':'))
-    }
-
-    /** Phone identity PUBLIC key in wire format (raw 32-byte X25519, base64) — what the viewer expects. */
-    fun identityPubRawB64(context: Context): String =
-        java.util.Base64.getEncoder().encodeToString(rawPub(identityKeyPair(context).second))
-
-    /** SHA-256 of the phone's long-term identity public key (raw bytes), grouped hex — the "safety number". */
-    fun identityFingerprint(context: Context): String {
-        if (Build.VERSION.SDK_INT < 33) return "unsupported (Android < 13)"
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest(rawPub(identityKeyPair(context).second))
-        return digest.joinToString("") { "%02x".format(it) }
-            .chunked(4).joinToString(" ")
+        val idHex = params["id"].orEmpty().lowercase()
+        require(Regex("^[0-9a-f]{32}$").matches(idHex)) { "Invalid pairing code (id)" }
+        val vk = b64uDecode(params["vk"]) ?: throw IllegalArgumentException("Invalid pairing code (key)")
+        require(vk.size == 32) { "Invalid pairing code (key)" }
+        val s = b64uDecode(params["s"]) ?: throw IllegalArgumentException("Invalid pairing code (secret)")
+        require(s.size == 16) { "Invalid pairing code (secret)" }
+        val exp = params["exp"]?.toLongOrNull() ?: throw IllegalArgumentException("Invalid pairing code (expiry)")
+        return Qr(hexDecode(idHex), idHex, vk, s, exp)
     }
 
     /**
-     * Publishes the phone's pairing identity PUBLIC key to `HopMap/pairing/phone-pub.json`
-     * (public material only — no private key, no secret), so the viewer can fetch it
-     * automatically instead of asking the user to paste it. The fingerprint stays the
-     * verification value on both sides.
+     * Refuses an expired QR, or one claiming to live longer than [maxTtlSec]. [skewSec] tolerates a
+     * desktop clock that differs from the phone's.
      */
-    fun publishIdentityPub(context: Context) {
-        runCatching {
-            if (Build.VERSION.SDK_INT < 33) return
-            val account = SecureStore.loadAccount(context) ?: return
-            val dav = WebDavClient()
-            val creds = DavCredentials.Account(account.loginName, account.appPassword)
-            val base = dav.findAccountBase(account.server, creds)
-            val root = "$base/HopMap/$PAIRING_FOLDER"
-            dav.mkcol(root, creds) // 405 = already exists
-            val f = JSONObject()
-                .put("v", 1)
-                .put("pub", identityPubRawB64(context))
-                .put("fingerprint", identityFingerprint(context))
-                .put("publishedAt", System.currentTimeMillis())
-            dav.put("$root/phone-pub.json", f.toString().toByteArray(Charsets.UTF_8), creds)
-            LogFile.log(TAG, "phone identity pub published to $PAIRING_FOLDER/phone-pub.json (public only)")
-        }.onFailure { LogFile.log(TAG, "publish phone-pub failed: ${it.message}") }
+    fun checkExpiry(qr: Qr, nowSec: Long, maxTtlSec: Long, skewSec: Long) {
+        if (nowSec > qr.exp + skewSec) throw IllegalStateException("This pairing code has expired: start again on the computer")
+        if (qr.exp - nowSec > maxTtlSec + skewSec) throw IllegalStateException("This pairing code is valid for too long: refused")
     }
 
-    /** Lists the pending pairing file ids in HopMap/pairing/ (empty when none/unreachable). */
-    fun listPendingPairingIds(context: Context): List<String> {
-        val account = SecureStore.loadAccount(context) ?: return emptyList()
-        return runCatching {
-            val dav = WebDavClient()
-            val creds = DavCredentials.Account(account.loginName, account.appPassword)
-            val base = dav.findAccountBase(account.server, creds)
-            dav.list("$base/HopMap/$PAIRING_FOLDER", creds)
-                .filter { !it.isCollection && it.href.endsWith(".json") && !it.href.endsWith("phone-pub.json") }
-                .map { it.href.substringAfterLast('/').removeSuffix(".json") }
-        }.getOrDefault(emptyList())
+    // ---------------------------------------------------------------- crypto (pure, unit-tested)
+
+    /** th = SHA-256("HopMap-pair-v2" || id || vk || pk || be64(exp)). */
+    fun transcriptHash(qr: Qr, pk: ByteArray): ByteArray {
+        val md = MessageDigest.getInstance("SHA-256")
+        md.update(LABEL); md.update(qr.id); md.update(qr.vk); md.update(pk); md.update(be64(qr.exp))
+        return md.digest()
     }
 
-    // --- Full flow (needs a Murena account: the WebDAV folder is the rendezvous channel) ---
+    /** (K_enc, K_sas) = HKDF-SHA256(ikm = shared, salt = s, info = "HopMap-pair-v2 keys" || th, 64). */
+    fun deriveKeys(shared: ByteArray, s: ByteArray, th: ByteArray): Pair<ByteArray, ByteArray> {
+        val okm = hkdfSha256(shared, s, LABEL_KEYS + th, 64)
+        return okm.copyOfRange(0, 32) to okm.copyOfRange(32, 64)
+    }
 
+    /** SAS = be32(HMAC-SHA256(K_sas, "HopMap-pair-v2 sas")[0..4)) mod 1 000 000, shown "123 456". */
+    fun sas(kSas: ByteArray): String {
+        val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(kSas, "HmacSHA256")) }
+        val h = mac.doFinal(LABEL_SAS)
+        val v = ((h[0].toLong() and 0xff) shl 24) or ((h[1].toLong() and 0xff) shl 16) or
+            ((h[2].toLong() and 0xff) shl 8) or (h[3].toLong() and 0xff)
+        val n = "%06d".format(v % 1_000_000L)
+        return n.substring(0, 3) + " " + n.substring(3)
+    }
+
+    /** The phone's answer: response-file JSON, the SAS to show, and the viewer passphrase P. */
+    class Response(val json: JSONObject, val sas: String, val p: ByteArray)
+
+    /**
+     * Builds the response file from explicit inputs (deterministic, for test vectors);
+     * [respond] is the production entry point with fresh randomness.
+     */
+    fun buildResponse(qr: Qr, phonePriv32: ByteArray, p: ByteArray, nonce: ByteArray, createdAtMs: Long): Response {
+        require(p.size == 32 && nonce.size == 12)
+        val pk = x25519Public(phonePriv32)
+        val shared = x25519(phonePriv32, qr.vk)
+        val th = transcriptHash(qr, pk)
+        val (kEnc, kSas) = deriveKeys(shared, qr.s, th)
+        val ct = Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(kEnc, "AES"), GCMParameterSpec(128, nonce))
+            updateAAD(th)
+            doFinal(p)
+        }
+        val enc = Base64.getEncoder()
+        val json = JSONObject()
+            .put("v", 2)
+            .put("pk", enc.encodeToString(pk))
+            .put("nonce", enc.encodeToString(nonce))
+            .put("ct", enc.encodeToString(ct))
+            .put("createdAt", createdAtMs)
+        return Response(json, sas(kSas), p)
+    }
+
+    /** Production: fresh ephemeral key, P and nonce from a CSPRNG. */
+    fun respond(qr: Qr, nowMs: Long): Response {
+        val rnd = SecureRandom()
+        val priv = ByteArray(32).also { rnd.nextBytes(it) }
+        val p = ByteArray(32).also { rnd.nextBytes(it) }
+        val nonce = ByteArray(12).also { rnd.nextBytes(it) }
+        return buildResponse(qr, priv, p, nonce, nowMs)
+    }
+
+    /**
+     * Viewer side (kept here so the unit tests exercise both ends and produce the shared test
+     * vectors): opens a response with the viewer's private key, returns (P, SAS).
+     */
+    fun viewerOpen(qr: Qr, viewerPriv32: ByteArray, resp: JSONObject): Pair<ByteArray, String> {
+        require(resp.getInt("v") == 2) { "unsupported response version" }
+        val dec = Base64.getDecoder()
+        val pk = dec.decode(resp.getString("pk"))
+        val th = transcriptHash(qr, pk)
+        val (kEnc, kSas) = deriveKeys(x25519(viewerPriv32, pk), qr.s, th)
+        val p = Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.DECRYPT_MODE, SecretKeySpec(kEnc, "AES"), GCMParameterSpec(128, dec.decode(resp.getString("nonce"))))
+            updateAAD(th)
+            doFinal(dec.decode(resp.getString("ct")))
+        }
+        return p to sas(kSas)
+    }
+
+    /** SealedKey passphrase derived from P: base64url without padding (43 chars). */
+    fun passphraseOf(p: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(p)
+
+    // X25519 with raw 32-byte keys (wire format), wrapped for the JCA.
+    private val X509_PREFIX = byteArrayOf(0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00)
+    private val PKCS8_PREFIX = byteArrayOf(
+        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x04, 0x22, 0x04, 0x20,
+    )
+    private val BASE_POINT = ByteArray(32).also { it[0] = 9 }
+
+    private fun privateKey(raw32: ByteArray): PrivateKey =
+        KeyFactory.getInstance("X25519").generatePrivate(PKCS8EncodedKeySpec(PKCS8_PREFIX + raw32))
+
+    /** X25519(priv, peer); refuses an all-zero result (low-order peer key, spec §6). */
+    fun x25519(priv32: ByteArray, peerPub32: ByteArray): ByteArray {
+        require(peerPub32.size == 32) { "bad X25519 public key" }
+        val pub = KeyFactory.getInstance("X25519").generatePublic(X509EncodedKeySpec(X509_PREFIX + peerPub32))
+        val out = KeyAgreement.getInstance("X25519").run {
+            init(privateKey(priv32))
+            doPhase(pub, true)
+            generateSecret()
+        }
+        if (out.all { it == 0.toByte() }) throw SecurityException("X25519: low-order key refused")
+        return out
+    }
+
+    /** Public key of a raw private scalar = X25519(priv, 9). */
+    fun x25519Public(priv32: ByteArray): ByteArray = x25519(priv32, BASE_POINT)
+
+    /** HKDF-SHA256 (RFC 5869). */
+    fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray {
+        val prk = Mac.getInstance("HmacSHA256").run {
+            init(SecretKeySpec(if (salt.isEmpty()) ByteArray(32) else salt, "HmacSHA256"))
+            doFinal(ikm)
+        }
+        val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(prk, "HmacSHA256")) }
+        val out = java.io.ByteArrayOutputStream()
+        var t = ByteArray(0)
+        var i = 1
+        while (out.size() < length) {
+            mac.update(t); mac.update(info); mac.update(i.toByte())
+            t = mac.doFinal()
+            out.write(t)
+            i++
+        }
+        return out.toByteArray().copyOf(length)
+    }
+
+    private fun be64(v: Long) = ByteArray(8) { i -> (v ushr (56 - 8 * i)).toByte() }
+    private fun hexDecode(h: String) = ByteArray(h.length / 2) { i -> h.substring(2 * i, 2 * i + 2).toInt(16).toByte() }
+    private fun b64uDecode(v: String?): ByteArray? =
+        v?.let { runCatching { Base64.getUrlDecoder().decode(it.trimEnd('=')) }.getOrNull() }
+
+    // ---------------------------------------------------------------- phone flow
+
+    /** A response written to the server, waiting for the user to compare the SAS. Holds P in memory only. */
+    class Pending internal constructor(
+        val sas: String,
+        internal val respUrl: String,
+        internal val p: ByteArray,
+        internal val idHex: String,
+    )
+
+    private fun pairingRoot(dav: WebDavClient, creds: DavCredentials.Account, server: String): String =
+        "${dav.findAccountBase(server, creds)}/HopMap/$PAIRING_FOLDER"
+
+    /**
+     * Step 1 (after the in-app scan and the user's confirmation): checks the QR, writes
+     * `pairing/<id>.resp.json` (create-only) and returns the SAS to show. Nothing is sealed yet.
+     */
     @Throws(Exception::class)
-    fun completePairing(context: Context, code6: String, fileId: String?): Result {
-        if (Build.VERSION.SDK_INT < 33) throw Exception("Pairing needs Android 13+ (X25519)")
-        if (!Regex("^\\d{6}$").matches(code6)) throw Exception("The pairing code is the 6 digits shown by the desktop app")
-        val account: MurenaClient.AppCredentials = SecureStore.loadAccount(context)
-            ?: throw Exception("Sign in with a Murena account first (the WebDAV folder is the rendezvous channel)")
+    fun start(context: Context, rawQr: String): Pending {
+        if (Build.VERSION.SDK_INT < 33) throw Exception("Pairing needs Android 13 or newer (X25519)")
+        val qr = parseQr(rawQr)
+        checkExpiry(
+            qr, System.currentTimeMillis() / 1000,
+            SecureStore.loadPairingMaxTtlSec(context), SecureStore.loadPairingClockSkewMs(context) / 1000,
+        )
+        val account = SecureStore.loadAccount(context)
+            ?: throw Exception("Sign in with a Murena account first (the WebDAV folder carries the pairing)")
+        val dav = WebDavClient()
+        val creds = DavCredentials.Account(account.loginName, account.appPassword)
+        val root = pairingRoot(dav, creds, account.server)
+        dav.mkcol("${root.substringBeforeLast('/')}", creds)
+        dav.mkcol(root, creds)
+        val resp = respond(qr, System.currentTimeMillis())
+        val url = "$root/${qr.idHex}.resp.json"
+        try {
+            dav.putConditional(url, resp.json.toString().toByteArray(Charsets.UTF_8), creds, ifMatch = null)
+        } catch (e: WebDavClient.PreconditionFailedException) {
+            throw Exception("This pairing code was already used: start again on the computer")
+        }
+        LogFile.log(TAG, "pairing v2: response written (id ${qr.idHex.take(8)}…), waiting for the code check")
+        return Pending(resp.sas, url, resp.p, qr.idHex)
+    }
+
+    /**
+     * Step 2a, the user tapped "Matches": seals the trace for the viewer with P, publishes
+     * keystore.sealed.viewer, keeps P for the periodic re-seal, deletes the response file.
+     */
+    @Throws(Exception::class)
+    fun confirm(context: Context, pending: Pending) {
+        val account = SecureStore.loadAccount(context) ?: throw Exception("Not signed in")
         val dav = WebDavClient()
         val creds = DavCredentials.Account(account.loginName, account.appPassword)
         val base = dav.findAccountBase(account.server, creds)
-        val pairingRoot = "$base/HopMap/$PAIRING_FOLDER"
-        // The viewer waits for phone-pub.json before it publishes its encrypted request: publish
-        // it on EVERY path (the deep-link / scanner path never opened the dialog that did it,
-        // so the viewer waited forever).
-        publishIdentityPub(context)
-
-        // Locate the pairing file: explicit id, or the single pending one (phone-pub.json is
-        // our own public key, not a request).
-        val id = fileId ?: run {
-            val entries = try {
-                dav.list(pairingRoot, creds).filter {
-                    !it.isCollection && it.href.endsWith(".json") && !it.href.endsWith("phone-pub.json")
-                }
-            } catch (e: Exception) {
-                throw Exception("No pairing request found (is the desktop app waiting?)")
-            }
-            if (entries.size != 1) throw Exception("${entries.size} pairing request(s) pending — give the file id")
-            entries[0].href.substringAfterLast('/').removeSuffix(".json")
-        }
-        // The viewer shows the QR before it publishes the pairing file (it waits for our
-        // phone-pub.json first, polling every ~3 s): poll the file instead of failing
-        // instantly with 404. Wait budget = user setting.
-        var fileBytes: ByteArray? = null
-        val deadline = System.currentTimeMillis() + SecureStore.loadPairingFileWaitMs(context)
-        while (fileBytes == null && System.currentTimeMillis() < deadline) {
-            try {
-                fileBytes = dav.get("$pairingRoot/$id.json", creds)
-            } catch (e: java.io.IOException) {
-                // 404 = not published yet; 423 = exists but locked by the viewer's upload.
-                // Both are transient — keep waiting.
-                if (!e.message.orEmpty().contains("404") && !e.message.orEmpty().contains("423")) throw e
-                LogFile.log(TAG, "pairing file not ready yet (${e.message}), waiting…")
-                Thread.sleep(1_000L)
-            }
-        }
-        if (fileBytes == null) throw Exception("Pairing request not found on the server yet (is the desktop app waiting?)")
-        val fileJson = JSONObject(String(fileBytes, Charsets.UTF_8))
-
-        // TTL: refuse expired files; clamp the file's ttl to the user setting.
-        val ttlSec = fileJson.optLong("ttlSec", 600L)
-            .coerceAtMost(SecureStore.loadPairingMaxTtlSec(context))
-        val createdAt = fileJson.optLong("createdAt", 0L)
-        // A createdAt in the future (beyond the clock-skew allowance) would extend the TTL at will.
-        val ageMs = System.currentTimeMillis() - createdAt
-        if (createdAt <= 0 || ageMs > ttlSec * 1000L || ageMs < -SecureStore.loadPairingClockSkewMs(context)) {
-            runCatching { dav.delete("$pairingRoot/$id.json", creds) }
-            throw Exception("Pairing request expired")
-        }
-
-        // Decrypt the fresh passphrase (wrong code → GCM tag failure). The viewer encrypted to
-        // the phone's long-term identity key (shown as fingerprint), so decrypt with its private half.
-        val (identityPriv) = identityKeyPair(context)
-        val passphrase = decryptPayload(fileJson, identityPriv, code6, SecureStore.loadPairingKdfMaxIterations(context).toInt())
-
-        // Re-seal the trace for the viewer with that passphrase (original keystore.sealed untouched).
+        val passphrase = passphraseOf(pending.p)
         val solo = SoloSync.prepare(context, dav, account, base, SecureStore.getOrCreateMemberId(context))
         solo.publishSealedTraceAs(context, passphrase, VIEWER_SEALED_NAME)
+        SecureStore.saveViewerPassphrase(context, passphrase)
+        SecureStore.saveViewerResealedAt(context, System.currentTimeMillis())
+        runCatching { dav.delete(pending.respUrl, creds) }
+        pending.p.fill(0)
+        SecureStore.logEvent(context, "pairing_completed", "id=${pending.idHex.take(8)}…")
+        LogFile.log(TAG, "pairing v2 completed (viewer copy published, response deleted)")
+    }
 
-        // One-time use: delete the pairing file. Never log code/passphrase/keys.
-        dav.delete("$pairingRoot/$id.json", creds)
-        SecureStore.logEvent(context, "pairing_completed", "id=${id.take(8)}…")
-        LogFile.log(TAG, "pairing completed (file $id…, viewer sealed copy published, file deleted)")
-        return Result(id, identityFingerprint(context))
+    /** Step 2b, the user tapped "Doesn't match" (or cancelled): deletes the response, publishes nothing. */
+    fun abort(context: Context, pending: Pending) {
+        pending.p.fill(0)
+        runCatching {
+            val account = SecureStore.loadAccount(context) ?: return
+            WebDavClient().delete(pending.respUrl, DavCredentials.Account(account.loginName, account.appPassword))
+        }
+        SecureStore.logEvent(context, "pairing_aborted", "id=${pending.idHex.take(8)}…")
+        LogFile.log(TAG, "pairing v2 aborted by the user (response deleted, nothing published)")
+    }
+
+    fun isPaired(context: Context): Boolean = SecureStore.loadViewerPassphrase(context) != null
+
+    /** Unpair: deletes keystore.sealed.viewer from the server and forgets P. */
+    @Throws(Exception::class)
+    fun unpair(context: Context) {
+        SecureStore.loadAccount(context)?.let { account ->
+            val dav = WebDavClient()
+            val creds = DavCredentials.Account(account.loginName, account.appPassword)
+            val base = dav.findAccountBase(account.server, creds)
+            val solo = SoloSync.prepare(context, dav, account, base, SecureStore.getOrCreateMemberId(context))
+            solo.deleteFile(VIEWER_SEALED_NAME)
+        }
+        SecureStore.clearViewerPassphrase(context)
+        SecureStore.logEvent(context, "pairing_removed", "")
+        LogFile.log(TAG, "desktop app unpaired (viewer copy deleted)")
+    }
+
+    /**
+     * Called from the sync cycles: re-seals keystore.sealed.viewer when paired and the last
+     * re-seal is older than the user setting, so the desktop app stays current (spec §9).
+     */
+    fun resealViewerIfDue(context: Context, solo: SoloSync) {
+        val passphrase = SecureStore.loadViewerPassphrase(context) ?: return
+        val now = System.currentTimeMillis()
+        if (now - SecureStore.loadViewerResealedAt(context) < SecureStore.loadViewerResealIntervalMs(context)) return
+        runCatching {
+            solo.publishSealedTraceAs(context, passphrase, VIEWER_SEALED_NAME)
+            SecureStore.saveViewerResealedAt(context, now)
+        }.onFailure { LogFile.log(TAG, "viewer re-seal failed: ${it.message}") }
     }
 }
