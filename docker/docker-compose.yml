@@ -6,7 +6,9 @@
 
 services:
   db:
-    image: postgres:16-alpine
+    # Pinned by digest (multi-arch index of postgres:16-alpine, 2026-11-22): a re-tag upstream
+    # cannot change what runs here. Bump tag + digest together.
+    image: docker.io/library/postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     restart: unless-stopped
     environment:
       POSTGRES_USER: findme
@@ -22,9 +24,9 @@ services:
 
   ntfy:
     # Push UnifiedPush sans Google (FCM). Les payloads ne contiennent jamais de coordonnées.
-    # Official image is binwiederhier/ntfy ("binwieder" was a typo = typosquat risk). Pinned
-    # version, not :latest — pin the digest too (image@sha256:…) when deploying (A1-14).
-    image: docker.io/binwiederhier/ntfy:v2.11.0
+    # Official image is binwiederhier/ntfy ("binwieder" was a typo = typosquat risk). Pinned by
+    # version AND digest (multi-arch index of v2.38.3, 2026-11-27, A1-14). Bump both together.
+    image: docker.io/binwiederhier/ntfy:v2.38.3@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51
     restart: unless-stopped
     command: serve --base-url "${PUBLIC_BASE_URL:-http://localhost}" --cache-file /var/cache/ntfy/cache.db
     volumes:
