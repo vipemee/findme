@@ -1,6 +1,6 @@
 # Beta release process (Android)
 
-This document describes the exact procedure for publishing a **beta version** of FindMe,
+This document describes the exact procedure for publishing a **beta version** of HopMap,
 intended for testers (e.g. the developer's second phone) via **GitHub Releases
 + Obtainium**. The production version (Google Play, F-Droid) is not covered here.
 
@@ -33,11 +33,11 @@ gradlew.bat assembleDebug
    (mandatory for each beta, otherwise Android refuses the update) and set
    `versionName` to `0.1.0-betaN`.
 2. **Build**: `assembleDebug` → copy the APK into `android/.apkbuild/` (gitignored):
-   `findme-0.1.0-betaN.apk`.
+   `hopmap-0.1.0-betaN.apk`.
 3. **Commit**: `git add -A && git commit -m "..."`.
 4. **Tag**: `git tag -a v0.1.0-betaN -m "Beta 0.1.0-betaN"`.
 5. **Push**: `git push origin main && git push origin v0.1.0-betaN`.
-6. **Create the GitHub pre-release**: github.com/vipemee/findme → Releases →
+6. **Create the GitHub pre-release**: github.com/vipemee/hopmap → Releases →
    "Draft a new release" → choose the tag → check **"Set as a pre-release"** →
    attach the APK as an asset → publish.
    (Obtainium only sees releases with an APK asset; a bare tag is not enough.)
@@ -60,4 +60,4 @@ See the step-by-step guide in [README.md](../README.md) ("Beta version").
   location.
 - **F-Droid** (stable version only): AGPLv3 license OK, no Google dependency;
   submission via MR on `gitlab.com/fdroid/fdroiddata` (metadata
-  `metadata/org.findme.app.yml`).
+  `metadata/io.github.vipemee.hopmap.yml`).

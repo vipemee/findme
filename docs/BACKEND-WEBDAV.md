@@ -14,22 +14,22 @@ and the server binds each writer to that account.
 | Creating the public share | `POST {server}/ocs/v2.php/apps/files_sharing/api/v1/shares` (header `OCS-APIRequest: true`) | Basic Auth Murena account |
 
 - Creating the public link: `shareType=3`, `permissions=15` (read 1 + update 2 + create 4
-  + delete 8), `path=/FindMe/<groupId>`, `password` optional but recommended.
+  + delete 8), `path=/HopMap/<groupId>`, `password` optional but recommended.
 - WebDAV: `PROPFIND` (Depth:0/1), `MKCOL`, `PUT`, `GET`, `DELETE`. OkHttp on the Android side
   (HttpURLConnection refuses arbitrary methods). TLS = system authorities, no custom CA.
 
 ## 2. Group folder layout
 
-Created by the admin at the root of the Murena account: `FindMe/<groupId>/`, shared publicly.
+Created by the admin at the root of the Murena account: `HopMap/<groupId>/`, shared publicly.
 
 ```
-FindMe/<groupId>/
+HopMap/<groupId>/
 ├── config.bin                    encrypted config (MLS app-message): group name, retentionDays, members
 ├── keypackages/<memberId>.bin    member's MLS KeyPackage (public by design), for invitations
 ├── mls/<timestamp>-<rand>.bin    relayed opaque MLS messages: Welcome / Commit / Proposal (encrypted)
 ├── pos/<memberId>.bin            member's current position (encrypted MLS message, rewritten on each publish)
 └── (no hist/ in the shared folder — ADR 15 revised: only the latest position is shared;
-     each member's full trace is in their private FindMe/solo/)
+     each member's full trace is in their private HopMap/solo/)
 ```
 
 - `<groupId>` and `<memberId>`: random identifiers (128 bits, hex) — file names reveal nothing.
@@ -37,7 +37,7 @@ FindMe/<groupId>/
 ## 2bis. Private solo folder and sealed trace (ADR 16)
 
 ```
-FindMe/solo/
+HopMap/solo/
 ├── config.bin          encrypted config (single-member MLS group)
 ├── pos.bin             current position (MLS-encrypted, rewritten on each publish)
 ├── keystore.sealed     plaintext trace (GeoJSON) sealed with AES-256-GCM, key derived from the
@@ -45,7 +45,7 @@ FindMe/solo/
 └── hist/YYYY-MM-DD.bin daily history (JSON container of base64 MLS blobs)
 ```
 
-`keystore.sealed`: `"FNDMKEY1" || salt(16) || iv(12) || AES-256-GCM(JSON {v,kind:"findme-trace",exportedAt,features})`.
+`keystore.sealed`: `"FNDMKEY1" || salt(16) || iv(12) || AES-256-GCM(JSON {v,kind:"hopmap-trace",exportedAt,features})`.
 Re-sealed at each location update if local remember-me is enabled. **Risk**: offline brute-force
 of the Murena password against this blob if the server is compromised (see ARCHITECTURE.md §7).
 - One file per member, overwritten at each upload: no write conflicts, no unbounded growth
@@ -56,10 +56,10 @@ of the Murena password against this blob if the server is compromised (see ARCHI
 ### Create a group (admin, Murena account)
 
 1. Login Flow v2 → app password (stored encrypted, Keystore).
-2. `MKCOL FindMe/<groupId>/` (+ subfolders). **No public link is created**: the folder stays
+2. `MKCOL HopMap/<groupId>/` (+ subfolders). **No public link is created**: the folder stays
    private to the admin until members are added.
 3. Creates the MLS group locally, writes `config.bin` (encrypted).
-4. Generates the invitation link `findme://join#group=<groupId> (short form; server omitted = the member's own Murena server)` — it carries **no
+4. Generates the invitation link `hopmap://join#group=<groupId> (short form; server omitted = the member's own Murena server)` — it carries **no
    credential** (the group key never goes through the server or the link: MLS joining happens
    via KeyPackage/Welcome relayed encrypted in the folder).
 
@@ -67,15 +67,15 @@ of the Murena password against this blob if the server is compromised (see ARCHI
 
 1. The admin enters the member's Murena e-mail (stored locally only as a sha256 hash).
 2. OCS `POST .../shares` with `shareType=0`, `shareWith=<Murena login>`, `permissions=15`: a **user
-   share** of `FindMe/<groupId>/` to that account. From then on the SERVER restricts the
+   share** of `HopMap/<groupId>/` to that account. From then on the SERVER restricts the
    folder to that account — this is what binds a joiner to the declared e-mail.
-3. The app opens the mail composer pre-filled with the `findme://join#...` link (a
+3. The app opens the mail composer pre-filled with the `hopmap://join#...` link (a
    server-generated link would be an https:// web link and would not open the app, so the
    invitation e-mail is sent from the admin's own mail account on the device).
 
 ### Join (member, Murena account required)
 
-1. The member opens the `findme://join#group=<groupId> (short form; server omitted = the member's own Murena server)` link from the invitation e-mail
+1. The member opens the `hopmap://join#group=<groupId> (short form; server omitted = the member's own Murena server)` link from the invitation e-mail
    on their phone: the app shows an accept/decline dialog — nothing is sent before Accept.
 2. On Accept, the app lists the shares received by the member's own account
    (OCS `GET .../shares?shared_with_me=true`), locates the mounted group folder, and connects

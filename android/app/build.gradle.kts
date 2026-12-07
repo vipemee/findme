@@ -4,15 +4,15 @@ plugins {
 }
 
 android {
-    namespace = "org.findme.app"
+    namespace = "io.github.vipemee.hopmap"
     compileSdk = 37 // requis par mls-android (ADR 15) ; targetSdk reste 34
 
     defaultConfig {
-        applicationId = "org.findme.app"
+        applicationId = "io.github.vipemee.hopmap"
         minSdk = 26 // requis par mls-android (MLS, ADR 15)
         targetSdk = 34
         versionCode = 25
-        versionName = "0.1.0-beta26-dev2"
+        versionName = "0.1.0-beta26-dev10"
         // Ship only arm64 (virtually all phones since 2019): the 4-ABI build was ~58 MB
         // because of 4 copies of libmaplibre.so — huge APK = slow cold start = ANR when an
         // alarm wakes a dead process.
@@ -26,8 +26,24 @@ android {
         // default credentials, not a secret) so release test builds are signature-compatible
         // with debug installs. Real releases must use a dedicated key (never committed).
         create("release") {
+            // Dedicated release key, NEVER committed: read from ~/.gradle/gradle.properties or
+            // environment variables (CI secrets). Without it, release builds fall back to the
+            // local debug key (test builds only — never publish those).
+            fun secret(name: String): String? =
+                (project.findProperty(name) as String?) ?: System.getenv(name)
+            val releaseStore = secret("HOPMAP_RELEASE_STORE_FILE")?.let { File(it) }
             val ks = File(System.getProperty("user.home"), ".android/debug.keystore")
-            if (ks.exists()) {
+            if (releaseStore != null && !releaseStore.exists()) {
+                // A release key was configured but the file is gone: never fall back silently
+                // to the debug key (that would ship a release signed with a public key).
+                throw GradleException("HOPMAP_RELEASE_STORE_FILE points to a missing file: $releaseStore")
+            }
+            if (releaseStore != null) {
+                storeFile = releaseStore
+                storePassword = secret("HOPMAP_RELEASE_STORE_PASSWORD")
+                keyAlias = secret("HOPMAP_RELEASE_KEY_ALIAS")
+                keyPassword = secret("HOPMAP_RELEASE_KEY_PASSWORD")
+            } else if (ks.exists()) {
                 storeFile = ks
                 storePassword = "android"
                 keyAlias = "androiddebugkey"
@@ -80,11 +96,9 @@ dependencies {
     // Coroutines (service foreground + synchro arrière-plan via AlarmManager, framework).
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
-    // Localisation fusionnée : FusedLocationProviderClient, présent nativement sur Android
-    // stock (GMS) et réimplémenté par microG sur /e/OS (UnifiedNlp : fusion GPS + Wi-Fi/cellule
-    // via le backend configuré). À l'exécution, LocationProvider détecte sa disponibilité et
-    // retombe sur le LocationManager brut sinon (voir location/LocationProvider.kt).
-    implementation("com.google.android.gms:play-services-location:21.3.0")
+    // Location: NO Google Play Services (proprietary, blocks F-Droid, contradicts the no-Google
+    // goal). The platform LocationManager is used directly (AOSP fused provider when present,
+    // GPS + network otherwise) — see location/LocationProvider.kt.
 
     // Chiffrement de bout en bout : MLS (RFC 9420) via mls-kmp (vitorpamplona.mls:mls),
     // implémentation 100 % Kotlin (stdlib + crypto-kmp), interop testée avec OpenMLS et ts-mls.

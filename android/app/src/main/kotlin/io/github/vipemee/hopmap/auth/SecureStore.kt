@@ -1,0 +1,1193 @@
+package io.github.vipemee.hopmap.auth
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Base64
+import android.util.Log
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import org.json.JSONArray
+import org.json.JSONObject
+import io.github.vipemee.hopmap.mls.DavMode
+import io.github.vipemee.hopmap.mls.GroupRole
+import io.github.vipemee.hopmap.mls.GroupSession
+import java.security.SecureRandom
+
+/**
+ * At-rest storage of HopMap secrets: Murena app password, active group session
+ * and serialized MLS state.
+ *
+ * EncryptedSharedPreferences: the AES-256-GCM master key is stored in the Android Keystore
+ * (hardware-backed when the device allows it), and the preferences are encrypted
+ * (AES256-SIV for keys, AES256-GCM for values). No secret is therefore ever
+ * written in cleartext to /data/data. Adapted from ShareMyLoc (SecureStore).
+ */
+object SecureStore {
+
+    private const val TAG = "SecureStore"
+    private const val PREFS_FILE = "hopmap_secure_prefs"
+
+    // Murena account (Login Flow v2)
+    private const val KEY_SERVER = "server"
+    private const val KEY_LOGIN = "login_name"
+    private const val KEY_APP_PASSWORD = "app_password"
+
+    // Active group session
+    private const val KEY_GROUP_SERVER = "group_server"
+    private const val KEY_GROUP_ID = "group_id"
+    private const val KEY_GROUP_NAME = "group_name"
+    private const val KEY_MEMBER_ID = "member_id"
+    private const val KEY_DEVICE_ID = "device_id"
+    private const val KEY_ROLE = "role"
+    private const val KEY_DAV_MODE = "dav_mode"
+    private const val KEY_WEBDAV_BASE = "webdav_base"
+    private const val KEY_PUBLIC_TOKEN = "public_token"
+    private const val KEY_PUBLIC_PASSWORD = "public_password"
+    private const val KEY_RETENTION_DAYS = "retention_days"
+    private const val KEY_INVITE_LINK = "invite_link"
+
+    // Serialized MLS state (base64), itself stored encrypted by EncryptedSharedPreferences
+    private const val KEY_MLS_STATE = "mls_state_b64"
+
+    // Solo-mode MLS state (single-member MLS group, HopMap/solo/ folder of the account):
+    // stored separately from the shared-group state so both can be restored.
+    private const val KEY_SOLO_MLS_STATE = "solo_mls_state_b64"
+
+    // ETags of the last synced files (JSON href -> etag), to only re-download
+    // new/modified files on PROPFIND polling
+    private const val KEY_SYNC_ETAGS = "sync_etags_json"
+
+    // Was live sharing active when the app closed (restart on reopen)
+    private const val KEY_SHARING_ACTIVE = "sharing_active"
+
+    // Last published position (plaintext GeoJSON): mls-kmp cannot decrypt its own
+    // messages after a state restore (transient sentKeys) -> local cache.
+    private const val KEY_OWN_LAST_POSITION = "own_last_position_json"
+
+    // Local plaintext trace (GeoJSON array of our own points): same MLS limitation
+    // (our own hist/ blobs become unreadable after a state restore), so the solo trace
+    // is also kept locally, purged according to the chosen retention (ADR 9/15).
+    private const val KEY_OWN_TRACE = "own_trace_json"
+    private const val KEY_OWN_TRACE_RAW = "own_trace_raw_json"
+
+    // Offline queue of published positions (plaintext GeoJSON): if the WebDAV server
+    // is unavailable (network down…), positions are stored locally and
+    // re-sent in order as soon as the network is back (ADR 15).
+    private const val KEY_PENDING_POSITIONS = "pending_positions_json"
+
+    // Plaintext config of the active group (JSON): config.bin encrypted with MLS may become unreadable
+    // after a restore (same reason) -> local copy encrypted by EncryptedSharedPreferences.
+    private const val KEY_GROUP_CONFIG = "group_config_json"
+
+    // User's preferred history depth (days, 0 = unlimited): user setting in the settings
+    // used as the default when creating a group and
+    // applied to the active group session (hist/ purge).
+    private const val KEY_USER_RETENTION_DAYS = "user_retention_days"
+
+    // Cached: MasterKey.Builder.build() + EncryptedSharedPreferences.create() do Android
+    // Keystore DISK I/O on every call (keyExists/getKey/cipher init) — recreating the
+    // prefs object per access caused main-thread StrictMode violations and ANRs.
+    // The instance is created once (warmed off the main thread by HopMapApp) and reused;
+    // EncryptedSharedPreferences is thread-safe and caches its content in memory.
+    @Volatile
+    private var prefsInstance: SharedPreferences? = null
+
+    @Throws(Exception::class)
+    private fun prefs(context: Context): SharedPreferences {
+        prefsInstance?.let { return it }
+        synchronized(this) {
+            prefsInstance?.let { return it }
+            val masterKey = MasterKey.Builder(context.applicationContext)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            val p = EncryptedSharedPreferences.create(
+                context.applicationContext,
+                PREFS_FILE,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+            )
+            prefsInstance = p
+            return p
+        }
+    }
+
+    fun saveAccount(context: Context, creds: MurenaClient.AppCredentials) {
+        try {
+            prefs(context).edit()
+                .putString(KEY_SERVER, creds.server)
+                .putString(KEY_LOGIN, creds.loginName)
+                .putString(KEY_APP_PASSWORD, creds.appPassword)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store credentials encrypted", e)
+        }
+    }
+
+    fun loadAccount(context: Context): MurenaClient.AppCredentials? {
+        try {
+            val p = prefs(context)
+            val server = p.getString(KEY_SERVER, null)
+            val login = p.getString(KEY_LOGIN, null)
+            val appPassword = p.getString(KEY_APP_PASSWORD, null)
+            if (server != null && login != null && appPassword != null) {
+                return MurenaClient.AppCredentials(server, login, appPassword)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read credentials encrypted", e)
+        }
+        return null
+    }
+
+    // Group creation in progress (name shown as "creation in progress" until confirmed/failed).
+    private const val KEY_PENDING_GROUP_CREATION = "pending_group_creation"
+
+    fun savePendingGroupCreation(context: Context, name: String) {
+        try {
+            prefs(context).edit().putString(KEY_PENDING_GROUP_CREATION, name).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store pending group creation", e)
+        }
+    }
+
+    fun loadPendingGroupCreation(context: Context): String? {
+        return try {
+            prefs(context).getString(KEY_PENDING_GROUP_CREATION, null)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun clearPendingGroupCreation(context: Context) {
+        try {
+            prefs(context).edit().remove(KEY_PENDING_GROUP_CREATION).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to clear pending group creation", e)
+        }
+    }
+
+    fun saveGroupSession(context: Context, s: GroupSession) {
+        try {
+            prefs(context).edit()
+                .putString(KEY_GROUP_SERVER, s.server)
+                .putString(KEY_GROUP_ID, s.groupId)
+                .putString(KEY_GROUP_NAME, s.groupName)
+                .putString(KEY_MEMBER_ID, s.memberId)
+                .putString(KEY_ROLE, s.role.name)
+                .putString(KEY_DAV_MODE, s.davMode.name)
+                .putString(KEY_WEBDAV_BASE, s.webdavBase)
+                .putString(KEY_PUBLIC_TOKEN, s.publicToken)
+                .putString(KEY_PUBLIC_PASSWORD, s.publicPassword)
+                .putInt(KEY_RETENTION_DAYS, s.retentionDays)
+                .putString(KEY_INVITE_LINK, s.inviteLink)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store the group session encrypted", e)
+        }
+    }
+
+    fun loadGroupSession(context: Context): GroupSession? {
+        try {
+            val p = prefs(context)
+            val server = p.getString(KEY_GROUP_SERVER, null)
+            val groupId = p.getString(KEY_GROUP_ID, null)
+            val memberId = p.getString(KEY_MEMBER_ID, null)
+            if (server == null || groupId == null || memberId == null) {
+                return null
+            }
+            return GroupSession(
+                server = server,
+                groupId = groupId,
+                groupName = p.getString(KEY_GROUP_NAME, "") ?: "",
+                memberId = memberId,
+                role = GroupRole.valueOf(p.getString(KEY_ROLE, GroupRole.MEMBER.name)!!),
+                davMode = DavMode.valueOf(p.getString(KEY_DAV_MODE, DavMode.ACCOUNT.name)!!),
+                webdavBase = p.getString(KEY_WEBDAV_BASE, "") ?: "",
+                publicToken = p.getString(KEY_PUBLIC_TOKEN, null),
+                publicPassword = p.getString(KEY_PUBLIC_PASSWORD, null),
+                retentionDays = p.getInt(KEY_RETENTION_DAYS, 30),
+                inviteLink = p.getString(KEY_INVITE_LINK, "") ?: "",
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read the group session encrypted", e)
+            return null
+        }
+    }
+
+    /** MLS state serialized by MlsEngine.exportState(), base64-encoded. */
+    fun saveMlsState(context: Context, state: ByteArray) {
+        try {
+            prefs(context).edit()
+                .putString(KEY_MLS_STATE, Base64.encodeToString(state, Base64.NO_WRAP))
+                .commit() // synchronous: the epoch secrets must be on disk before we act on them
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store the MLS state encrypted", e)
+        }
+    }
+
+    fun loadMlsState(context: Context): ByteArray? {
+        try {
+            val b64 = prefs(context).getString(KEY_MLS_STATE, null) ?: return null
+            return Base64.decode(b64, Base64.NO_WRAP)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read the MLS state encrypted", e)
+            return null
+        }
+    }
+
+    /** Solo-mode MLS state (single-member group), base64-encoded. */
+    fun saveSoloMlsState(context: Context, state: ByteArray) {
+        try {
+            prefs(context).edit()
+                .putString(KEY_SOLO_MLS_STATE, Base64.encodeToString(state, Base64.NO_WRAP))
+                .commit() // synchronous: the epoch secrets must be on disk before we act on them
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store the solo MLS state encrypted", e)
+        }
+    }
+
+    fun loadSoloMlsState(context: Context): ByteArray? {
+        try {
+            val b64 = prefs(context).getString(KEY_SOLO_MLS_STATE, null) ?: return null
+            return Base64.decode(b64, Base64.NO_WRAP)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read the solo MLS state encrypted", e)
+            return null
+        }
+    }
+
+    /**
+     * Random member identifier (128-bit hex): file name `keypackages/<memberId>.bin`,
+     * `pos/<memberId>.bin`, etc. The name reveals nothing about the member's identity.
+     */
+    @Synchronized
+    fun getOrCreateMemberId(context: Context): String {
+        try {
+            val p = prefs(context)
+            // Stable DEVICE id (names HopMap/solo/<id>): its own key, so leaving a group
+            // (clearGroupSession removes the session's member_id) no longer changes it and no
+            // longer orphans the solo history (A0-6). Migration: adopt the legacy shared value.
+            p.getString(KEY_DEVICE_ID, null)?.let { return it }
+            val hex = p.getString(KEY_MEMBER_ID, null) ?: run {
+                val id = ByteArray(16)
+                SecureRandom().nextBytes(id)
+                id.joinToString("") { "%02x".format(it) }
+            }
+            p.edit().putString(KEY_DEVICE_ID, hex).commit()
+            return hex
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to generate memberId", e)
+            throw IllegalStateException("Secure storage unavailable", e)
+        }
+    }
+
+    fun saveSyncEtags(context: Context, etags: Map<String, String>) {
+        try {
+            prefs(context).edit()
+                .putString(KEY_SYNC_ETAGS, JSONObject(etags).toString())
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store sync ETags", e)
+        }
+    }
+
+    fun loadSyncEtags(context: Context): MutableMap<String, String> {
+        try {
+            val s = prefs(context).getString(KEY_SYNC_ETAGS, null) ?: return mutableMapOf()
+            val o = JSONObject(s)
+            val m = mutableMapOf<String, String>()
+            for (k in o.keys()) {
+                m[k] = o.getString(k)
+            }
+            return m
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read sync ETags", e)
+            return mutableMapOf()
+        }
+    }
+
+    fun saveSharingActive(context: Context, active: Boolean) {
+        try {
+            prefs(context).edit().putBoolean(KEY_SHARING_ACTIVE, active).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store the sharing flag", e)
+        }
+    }
+
+    fun loadSharingActive(context: Context): Boolean {
+        return try {
+            prefs(context).getBoolean(KEY_SHARING_ACTIVE, false)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun saveOwnLastPosition(context: Context, geojson: String) {
+        try {
+            prefs(context).edit().putString(KEY_OWN_LAST_POSITION, geojson).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to cache local position", e)
+        }
+    }
+
+    fun loadOwnLastPosition(context: Context): String? {
+        return try {
+            prefs(context).getString(KEY_OWN_LAST_POSITION, null)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** Adds a point (GeoJSON) to the local plaintext trace, purging it according to retention. */
+    /** Adds a point (GeoJSON) to a local plaintext trace, purging it according to retention. */
+    private fun appendTracePoint(context: Context, key: String, geojson: String, retentionDays: Int = 0) {
+        try {
+            val p = prefs(context)
+            val arr = try {
+                JSONArray(p.getString(key, null) ?: "[]")
+            } catch (e: Exception) {
+                JSONArray()
+            }
+            // Dedupe by timestamp (the service writes the local cache AND the publish path does too).
+            // Points flagged reused_last_known (last-known fix reused as a fallback) are NEVER
+            // deduped away: each reuse is a distinct recording event and must stay in the RAW trace.
+            val point = JSONObject(geojson)
+            val ts = point.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+            val keepDuplicates = point.optJSONObject("properties")?.optBoolean("reused_last_known", false) == true
+            val deduped = JSONArray()
+            for (i in 0 until arr.length()) {
+                val existing = arr.optJSONObject(i) ?: continue
+                if (!keepDuplicates) {
+                    val ets = existing.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+                    if (ets == ts) continue // replaced below
+                }
+                deduped.put(existing)
+            }
+            deduped.put(point)
+            // Local purge of points older than the retention (0 = unlimited).
+            if (retentionDays > 0) {
+                val cutoff = System.currentTimeMillis() - retentionDays * 24L * 60 * 60 * 1000
+                val kept = JSONArray()
+                for (i in 0 until deduped.length()) {
+                    val ts2 = deduped.optJSONObject(i)?.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+                    val t = try {
+                        java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+                            .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                            .parse(ts2)?.time
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (t == null || t >= cutoff) kept.put(deduped.get(i))
+                }
+                p.edit().putString(key, kept.toString()).apply()
+            } else {
+                p.edit().putString(key, deduped.toString()).apply()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to cache local trace", e)
+        }
+    }
+
+    /**
+     * FILTERED trace (displayed on the map): a point is added only when it becomes the displayed
+     * "current position" (PositionPolicy) — not when discarded in favor of a previous,
+     * more accurate one.
+     */
+    fun saveOwnTracePoint(context: Context, geojson: String, retentionDays: Int = 0) {
+        appendTracePoint(context, KEY_OWN_TRACE, geojson, retentionDays)
+    }
+
+    /**
+     * RAW trace (unfiltered): EVERY measured point is recorded here, including the inaccurate
+     * ones discarded by the display policy — for investigation/debugging.
+     */
+    fun saveOwnTracePointRaw(context: Context, geojson: String, retentionDays: Int = 0) {
+        appendTracePoint(context, KEY_OWN_TRACE_RAW, geojson, retentionDays)
+    }
+
+    /**
+     * Appends a non-position EVENT to the RAW trace (wake-ups, movement-state changes, manual
+     * refreshes…): a GeoJSON Feature with null geometry and an "event" property, so the trace
+     * keeps a timeline of what triggered the different sampling rates.
+     */
+    fun saveOwnTraceEvent(context: Context, event: String, detail: String = "", retentionDays: Int = 0) {
+        try {
+            val ts = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+                .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                .format(java.util.Date())
+            val f = JSONObject()
+                .put("type", "Feature")
+                .put("geometry", JSONObject.NULL)
+                .put("properties", JSONObject()
+                    .put("timestamp", ts)
+                    .put("event", event)
+                    .put("detail", detail))
+            appendTracePoint(context, KEY_OWN_TRACE_RAW, f.toString(), retentionDays)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to cache trace event", e)
+        }
+    }
+
+    /** Local FILTERED trace (GeoJSON JSONArray) — the one displayed on the map. */
+    fun loadOwnTrace(context: Context): JSONArray {
+        return try {
+            JSONArray(prefs(context).getString(KEY_OWN_TRACE, null) ?: "[]")
+        } catch (e: Exception) {
+            JSONArray()
+        }
+    }
+
+    /** Local RAW trace (GeoJSON JSONArray) — every measured point, unfiltered. */
+    fun loadOwnTraceRaw(context: Context): JSONArray {
+        return try {
+            JSONArray(prefs(context).getString(KEY_OWN_TRACE_RAW, null) ?: "[]")
+        } catch (e: Exception) {
+            JSONArray()
+        }
+    }
+
+    /** Overwrites the FILTERED trace (used once to rebuild it from the raw history). */
+    fun saveOwnTrace(context: Context, points: JSONArray) {
+        try {
+            prefs(context).edit().putString(KEY_OWN_TRACE, points.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to overwrite local trace", e)
+        }
+    }
+
+    private const val KEY_FILTERED_TRACE_REBUILT = "filtered_trace_rebuilt"
+
+    fun loadFilteredTraceRebuilt(context: Context): Boolean =
+        try { prefs(context).getBoolean(KEY_FILTERED_TRACE_REBUILT, false) } catch (e: Exception) { false }
+
+    fun saveFilteredTraceRebuilt(context: Context, v: Boolean) {
+        try { prefs(context).edit().putBoolean(KEY_FILTERED_TRACE_REBUILT, v).apply() } catch (e: Exception) {}
+    }
+
+    // Event log for the diagnostic export: recording on/off, manual refreshes, etc.
+    private const val KEY_EVENT_LOG = "event_log_json"
+    private const val EVENT_LOG_MAX = 500
+
+    /** Appends a timestamped event to the diagnostic event log (capped). */
+    fun logEvent(context: Context, type: String, detail: String = "") {
+        try {
+            val p = prefs(context)
+            val arr = try {
+                JSONArray(p.getString(KEY_EVENT_LOG, null) ?: "[]")
+            } catch (e: Exception) {
+                JSONArray()
+            }
+            arr.put(JSONObject()
+                .put("ts", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+                    .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                    .format(java.util.Date()))
+                .put("type", type)
+                .put("detail", detail))
+            while (arr.length() > EVENT_LOG_MAX) arr.remove(0)
+            p.edit().putString(KEY_EVENT_LOG, arr.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to log event", e)
+        }
+    }
+
+    /** The diagnostic event log (oldest first). */
+    fun loadEvents(context: Context): JSONArray {
+        return try {
+            JSONArray(prefs(context).getString(KEY_EVENT_LOG, null) ?: "[]")
+        } catch (e: Exception) {
+            JSONArray()
+        }
+    }
+
+    /** Deletes both local traces (and the cached last position) — user-initiated. */
+    fun clearOwnTrace(context: Context) {
+        try {
+            prefs(context).edit()
+                .remove(KEY_OWN_TRACE)
+                .remove(KEY_OWN_TRACE_RAW)
+                .remove(KEY_OWN_LAST_POSITION)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to clear local trace", e)
+        }
+    }
+
+    /** Adds a position to the offline queue (most recent last). */
+    fun enqueuePendingPosition(context: Context, geojson: String) {
+        try {
+            val p = prefs(context)
+            val arr = try {
+                JSONArray(p.getString(KEY_PENDING_POSITIONS, null) ?: "[]")
+            } catch (e: Exception) {
+                JSONArray()
+            }
+            arr.put(JSONObject(geojson))
+            p.edit().putString(KEY_PENDING_POSITIONS, arr.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to enqueue positions", e)
+        }
+    }
+
+    /** Positions pending upload (GeoJSON JSONArray, chronological order). */
+    fun loadPendingPositions(context: Context): JSONArray {
+        return try {
+            JSONArray(prefs(context).getString(KEY_PENDING_POSITIONS, null) ?: "[]")
+        } catch (e: Exception) {
+            JSONArray()
+        }
+    }
+
+    /** Rewrites the queue (after sending the first elements). */
+    fun savePendingPositions(context: Context, arr: JSONArray) {
+        try {
+            prefs(context).edit().putString(KEY_PENDING_POSITIONS, arr.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save the position queue", e)
+        }
+    }
+
+    fun saveGroupConfig(context: Context, configJson: String) {
+        try {
+            prefs(context).edit().putString(KEY_GROUP_CONFIG, configJson).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to cache group config", e)
+        }
+    }
+
+    fun loadGroupConfig(context: Context): String? {
+        return try {
+            prefs(context).getString(KEY_GROUP_CONFIG, null)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** User's preferred history depth (days, 0 = unlimited). Default: 30 d. */
+    fun saveUserRetentionDays(context: Context, days: Int) {
+        try {
+            prefs(context).edit().putInt(KEY_USER_RETENTION_DAYS, days).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store user retention", e)
+        }
+    }
+
+    fun loadUserRetentionDays(context: Context): Int {
+        return try {
+            prefs(context).getInt(KEY_USER_RETENTION_DAYS, 30)
+        } catch (e: Exception) {
+            30
+        }
+    }
+
+    // Position frequency presets per condition (indices into AdaptiveInterval.PRESETS).
+    private const val KEY_INTERVAL_VEHICLE = "interval_preset_vehicle"
+    private const val KEY_INTERVAL_WALKING = "interval_preset_walking"
+    private const val KEY_INTERVAL_STOPPED = "interval_preset_stopped"
+
+    fun saveIntervalPresets(context: Context, vehicleIdx: Int, walkingIdx: Int, stoppedIdx: Int) {
+        try {
+            prefs(context).edit()
+                .putInt(KEY_INTERVAL_VEHICLE, vehicleIdx)
+                .putInt(KEY_INTERVAL_WALKING, walkingIdx)
+                .putInt(KEY_INTERVAL_STOPPED, stoppedIdx)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store interval presets", e)
+        }
+    }
+
+    fun loadIntervalPresets(context: Context): io.github.vipemee.hopmap.location.AdaptiveInterval.Ranges {
+        return try {
+            val p = prefs(context)
+            io.github.vipemee.hopmap.location.AdaptiveInterval.Ranges(
+                vehicleIdx = p.getInt(KEY_INTERVAL_VEHICLE, 0),
+                walkingIdx = p.getInt(KEY_INTERVAL_WALKING, 2),
+                stoppedIdx = p.getInt(KEY_INTERVAL_STOPPED, 4),
+            )
+        } catch (e: Exception) {
+            io.github.vipemee.hopmap.location.AdaptiveInterval.DEFAULT_RANGES
+        }
+    }
+
+    // --- User-editable reference values (AGENTS.md rule: thresholds, timeouts, max ages,
+    // intervals and caps are SETTINGS, never hardcoded constants) ---
+    private const val KEY_LOCATION_TIMEOUT_S = "location_timeout_s"
+    private const val KEY_LOCATION_MAX_WAIT_MS = "location_max_wait_ms"
+    private const val KEY_GOOD_ACCURACY_M = "good_accuracy_m"
+    private const val KEY_FUSED_INTERVAL_MS = "fused_interval_ms"
+    private const val KEY_FUSED_MIN_INTERVAL_MS = "fused_min_interval_ms"
+    private const val KEY_MAX_ACCURACY_M = "max_accuracy_m"
+    private const val KEY_MAX_SPEED_MPS = "max_speed_mps"
+    private const val KEY_STATIONARY_MARGIN_M = "stationary_margin_m"
+    private const val KEY_STILL_THRESHOLD_MPS2 = "still_threshold_mps2"
+    private const val KEY_STILL_AFTER_MS = "still_after_ms"
+    private const val KEY_VEHICLE_SPEED_MPS = "vehicle_speed_mps"
+    private const val KEY_WALKING_SPEED_MPS = "walking_speed_mps"
+    private const val KEY_MAP_POLL_MS = "map_poll_ms"
+    private const val KEY_TRACE_MIN_WIDTH_M = "trace_min_width_m"
+    private const val KEY_LAST_MOVING = "last_moving"
+    private const val KEY_LAST_SPEED_MPS = "last_speed_mps"
+    private const val KEY_LAST_SPEED_AT_MS = "last_speed_at_ms"
+    private const val KEY_MOVEMENT_CLASS = "movement_class"
+    private const val KEY_MOVEMENT_CANDIDATE = "movement_candidate"
+    private const val KEY_MOVEMENT_CANDIDATE_SINCE = "movement_candidate_since"
+    private const val KEY_UPGRADE_CONFIRM_MS = "movement_upgrade_confirm_ms"
+    private const val KEY_DOWNGRADE_AFTER_MS = "movement_downgrade_after_ms"
+    private const val KEY_SPEED_MAX_AGE_MS = "speed_max_age_ms"
+    private const val KEY_LAST_INTERVAL_MS = "last_interval_ms"
+    private const val KEY_MURENA_HTTP_TIMEOUT_MS = "murena_http_timeout_ms"
+    private const val KEY_DAV_HTTP_TIMEOUT_MS = "dav_http_timeout_ms"
+    private const val KEY_LOGIN_POLL_INTERVAL_MS = "login_poll_interval_ms"
+    private const val KEY_LOGIN_POLL_MAX_ATTEMPTS = "login_poll_max_attempts"
+
+    private const val KEY_LAST_PUBLISHED_TS = "last_published_ts"
+    private const val KEY_HIST_APPEND_MAX_ATTEMPTS = "hist_append_max_attempts"
+    private const val KEY_STOPPED_HB_IDX = "stopped_hb_idx"
+    private const val KEY_NEXT_HB_DUE_TS = "next_hb_due_ts"
+    private const val KEY_NEXT_FIX_DUE_TS = "next_fix_due_ts"
+    private const val KEY_HELP_TOUR_SHOWN = "help_tour_shown"
+    private const val KEY_MOTION_CYCLE_MIN_INTERVAL_MS = "motion_cycle_min_interval_ms"
+    private const val KEY_LAST_CYCLE_TS = "last_cycle_ts"
+    private const val KEY_LOG_MAX_BYTES = "log_max_bytes"
+    private const val KEY_GAP_DETECT_FACTOR = "gap_detect_factor"
+    private const val KEY_RECEIVER_WORK_TIMEOUT_MS = "receiver_work_timeout_ms"
+    private const val KEY_ENGINE_INIT_TIMEOUT_MS = "engine_init_timeout_ms"
+    private const val KEY_USE_ALARM_CLOCK = "use_alarm_clock"
+    private const val KEY_WATCHDOG_BLOCK_MS = "watchdog_block_ms"
+    private const val KEY_PAIRING_FILE_WAIT_MS = "pairing_file_wait_ms"
+    private const val KEY_PAIRING_CLOCK_SKEW_MS = "pairing_clock_skew_ms"
+    private const val KEY_LAST_STEP_COUNT = "last_step_count"
+    private const val KEY_PAIRING_IDENTITY = "pairing_identity"
+    private const val KEY_PAIRING_MAX_TTL_SEC = "pairing_max_ttl_sec"
+    private const val KEY_PAIRING_KDF_MAX_ITERATIONS = "pairing_kdf_max_iterations"
+
+    /** Epoch ms of the newest position successfully published to pos/ (group or solo) — out-of-order guard. */
+    fun saveLastPublishedTs(context: Context, tsMs: Long) = putLongPref(context, KEY_LAST_PUBLISHED_TS, tsMs)
+    fun loadLastPublishedTs(context: Context): Long = getLongPref(context, KEY_LAST_PUBLISHED_TS, 0L)
+
+    /** Max attempts of a conflicted hist/ append before giving up (re-read + retry). */
+    fun loadHistAppendMaxAttempts(context: Context): Int =
+        getLongPref(context, KEY_HIST_APPEND_MAX_ATTEMPTS, 3L).toInt()
+
+    /** Preset index (AdaptiveInterval.PRESETS) for the stopped-motion heartbeat: shared position datetime update WITHOUT a GPS fix. */
+    fun saveStoppedHeartbeatIdx(context: Context, idx: Int) =
+        putLongPref(context, KEY_STOPPED_HB_IDX, idx.toLong())
+    fun loadStoppedHeartbeatIdx(context: Context): Int =
+        getLongPref(context, KEY_STOPPED_HB_IDX, 5L).toInt() // default preset 5 = 15-30 min (battery: each heartbeat is a Doze-breaking wake + several HTTPS calls)
+
+    /** Next due timestamp (epoch ms) of a heartbeat (cheap re-publish, no GPS) / of a full GPS cycle. */
+    fun saveNextHbDueTs(context: Context, ts: Long) = putLongPref(context, KEY_NEXT_HB_DUE_TS, ts)
+    fun loadNextHbDueTs(context: Context): Long = getLongPref(context, KEY_NEXT_HB_DUE_TS, 0L)
+    fun saveNextFixDueTs(context: Context, ts: Long) = putLongPref(context, KEY_NEXT_FIX_DUE_TS, ts)
+    fun loadNextFixDueTs(context: Context): Long = getLongPref(context, KEY_NEXT_FIX_DUE_TS, 0L)
+
+    fun saveHelpTourShown(context: Context, shown: Boolean) =
+        putLongPref(context, KEY_HELP_TOUR_SHOWN, if (shown) 1L else 0L)
+    fun loadHelpTourShown(context: Context): Boolean = getLongPref(context, KEY_HELP_TOUR_SHOWN, 0L) == 1L
+
+    /** Min delay between two cycles (any trigger) — debounces the significant-motion storm. */
+    fun loadMotionCycleMinIntervalMs(context: Context): Long =
+        getLongPref(context, KEY_MOTION_CYCLE_MIN_INTERVAL_MS, 60_000L)
+
+    /** Timestamp of the last daemon/foreground cycle (for the motion debounce). */
+    fun saveLastCycleTs(context: Context, ts: Long) = putLongPref(context, KEY_LAST_CYCLE_TS, ts)
+    fun loadLastCycleTs(context: Context): Long = getLongPref(context, KEY_LAST_CYCLE_TS, 0L)
+
+    /** hopmap.log size cap before rotation to hopmap.log.old. */
+    fun loadLogMaxBytes(context: Context): Long = getLongPref(context, KEY_LOG_MAX_BYTES, 2_097_152L)
+
+    /** Gap detection: a recording gap is logged when last point age > factor × expected interval. */
+    fun loadGapDetectFactor(context: Context): Float = getFloatPref(context, KEY_GAP_DETECT_FACTOR, 2.0f)
+
+    /** Time budget (ms) after which the sync alarm broadcast is finished (goAsync) even if the cycle is still running. */
+    fun loadReceiverWorkTimeoutMs(context: Context): Long =
+        getLongPref(context, KEY_RECEIVER_WORK_TIMEOUT_MS, 25_000L)
+
+    /** Max wait (ms) for the viewer's pairing file to appear, and accepted clock skew (ms) of its createdAt. */
+    fun loadPairingFileWaitMs(context: Context): Long = getLongPref(context, KEY_PAIRING_FILE_WAIT_MS, 60_000L)
+    fun loadPairingClockSkewMs(context: Context): Long = getLongPref(context, KEY_PAIRING_CLOCK_SKEW_MS, 120_000L)
+
+    /** Main-thread block duration (ms) above which the watchdog logs the main stack. */
+    fun loadWatchdogBlockMs(context: Context): Long = getLongPref(context, KEY_WATCHDOG_BLOCK_MS, 5_000L)
+
+    /** Max wait (ms) for the MLS engine background init on a cold process start (service / alarm). */
+    fun loadEngineInitTimeoutMs(context: Context): Long =
+        getLongPref(context, KEY_ENGINE_INIT_TIMEOUT_MS, 20_000L)
+
+    /**
+     * Alarm type of the background sync wake-up. true = setAlarmClock (always delivered in Doze,
+     * but shows an alarm icon and breaks Doze — kept as default because setAndAllowWhileIdle alone
+     * was observed deferred > 1 h on /e/OS); false = setAndAllowWhileIdle only (battery-friendlier,
+     * may be deferred by deep Doze).
+     */
+    fun loadUseAlarmClock(context: Context): Boolean = getBoolPref(context, KEY_USE_ALARM_CLOCK, true)
+    fun saveUseAlarmClock(context: Context, v: Boolean) {
+        try { prefs(context).edit().putBoolean(KEY_USE_ALARM_CLOCK, v).apply() } catch (e: Exception) { Log.e(TAG, "Failed to store $KEY_USE_ALARM_CLOCK", e) }
+    }
+
+    /** Baseline of the hardware step counter at the last read (-1 = never read). */
+    fun saveLastStepCount(context: Context, count: Long) = putLongPref(context, KEY_LAST_STEP_COUNT, count)
+    fun loadLastStepCount(context: Context): Long = getLongPref(context, KEY_LAST_STEP_COUNT, -1L)
+
+    /** Phone long-term X25519 identity key for pairing fingerprints ("privB64:pubB64"). */
+    fun savePairingIdentity(context: Context, privB64: String, pubB64: String) {
+        try {
+            prefs(context).edit().putString(KEY_PAIRING_IDENTITY, "$privB64:$pubB64").apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store pairing identity", e)
+        }
+    }
+    fun loadPairingIdentity(context: Context): String? =
+        try { prefs(context).getString(KEY_PAIRING_IDENTITY, null) } catch (e: Exception) { null }
+    fun loadPairingIdentityPub(context: Context): String? =
+        try {
+            prefs(context).getString(KEY_PAIRING_IDENTITY, null)?.substringAfter(':', "")
+        } catch (e: Exception) { null }
+
+    /** Max accepted TTL (s) of a pairing file, and max KDF iterations accepted from a file. */
+    fun loadPairingMaxTtlSec(context: Context): Long = getLongPref(context, KEY_PAIRING_MAX_TTL_SEC, 600L)
+    fun loadPairingKdfMaxIterations(context: Context): Long = getLongPref(context, KEY_PAIRING_KDF_MAX_ITERATIONS, 1_000_000L)
+
+    private fun getLongPref(context: Context, key: String, def: Long): Long =
+        try { prefs(context).getLong(key, def) } catch (e: Exception) { def }
+
+    private fun putLongPref(context: Context, key: String, v: Long) {
+        try { prefs(context).edit().putLong(key, v).apply() } catch (e: Exception) { Log.e(TAG, "Failed to store $key", e) }
+    }
+
+    private fun getFloatPref(context: Context, key: String, def: Float): Float =
+        try { prefs(context).getFloat(key, def) } catch (e: Exception) { def }
+
+    private fun putFloatPref(context: Context, key: String, v: Float) {
+        try { prefs(context).edit().putFloat(key, v).apply() } catch (e: Exception) { Log.e(TAG, "Failed to store $key", e) }
+    }
+
+    private fun getBoolPref(context: Context, key: String, def: Boolean): Boolean =
+        try { prefs(context).getBoolean(key, def) } catch (e: Exception) { def }
+
+    /** Max time (s) to wait for a location fix before falling back to the last known one. */
+    fun saveLocationTimeoutS(context: Context, v: Long) = putLongPref(context, KEY_LOCATION_TIMEOUT_S, v)
+    fun loadLocationTimeoutS(context: Context): Long = getLongPref(context, KEY_LOCATION_TIMEOUT_S, 15L)
+
+    /** Max wait (ms) for a refined fix — a ceiling, not a fixed wait. */
+    fun saveLocationMaxWaitMs(context: Context, v: Long) = putLongPref(context, KEY_LOCATION_MAX_WAIT_MS, v)
+    fun loadLocationMaxWaitMs(context: Context): Long = getLongPref(context, KEY_LOCATION_MAX_WAIT_MS, 5_000L)
+
+    /** Accuracy (m) below which a "complete" fix (speed+bearing) is accepted immediately. */
+    fun saveGoodAccuracyM(context: Context, v: Float) = putFloatPref(context, KEY_GOOD_ACCURACY_M, v)
+    fun loadGoodAccuracyM(context: Context): Float = getFloatPref(context, KEY_GOOD_ACCURACY_M, 20f)
+
+    /** Fused provider request interval (ms). */
+    fun saveFusedIntervalMs(context: Context, v: Long) = putLongPref(context, KEY_FUSED_INTERVAL_MS, v)
+    fun loadFusedIntervalMs(context: Context): Long = getLongPref(context, KEY_FUSED_INTERVAL_MS, 5_000L)
+
+    /** Fused provider min update interval (ms). */
+    fun saveFusedMinIntervalMs(context: Context, v: Long) = putLongPref(context, KEY_FUSED_MIN_INTERVAL_MS, v)
+    fun loadFusedMinIntervalMs(context: Context): Long = getLongPref(context, KEY_FUSED_MIN_INTERVAL_MS, 2_000L)
+
+    /** Fixes with a declared accuracy worse than this (m) are rejected as artefacts. */
+    fun saveMaxAccuracyM(context: Context, v: Float) = putFloatPref(context, KEY_MAX_ACCURACY_M, v)
+    fun loadMaxAccuracyM(context: Context): Float = getFloatPref(context, KEY_MAX_ACCURACY_M, 100f)
+
+    /** Implied speed (m/s) above which a jump between two fixes is a teleport artefact. */
+    fun saveMaxSpeedMps(context: Context, v: Float) = putFloatPref(context, KEY_MAX_SPEED_MPS, v)
+    fun loadMaxSpeedMps(context: Context): Float = getFloatPref(context, KEY_MAX_SPEED_MPS, 40f)
+
+    /** Extra margin (m) added to the accuracy circles in the stationary-jump check. */
+    fun saveStationaryMarginM(context: Context, v: Float) = putFloatPref(context, KEY_STATIONARY_MARGIN_M, v)
+    fun loadStationaryMarginM(context: Context): Float = getFloatPref(context, KEY_STATIONARY_MARGIN_M, 10f)
+
+    /** Accelerometer deviation (m/s²) beyond sensor noise that counts as motion. */
+    fun saveStillThresholdMps2(context: Context, v: Float) = putFloatPref(context, KEY_STILL_THRESHOLD_MPS2, v)
+    fun loadStillThresholdMps2(context: Context): Float = getFloatPref(context, KEY_STILL_THRESHOLD_MPS2, 0.4f)
+
+    /** Time (ms) without motion after which the device is considered "stopped". */
+    fun saveStillAfterMs(context: Context, v: Long) = putLongPref(context, KEY_STILL_AFTER_MS, v)
+    fun loadStillAfterMs(context: Context): Long = getLongPref(context, KEY_STILL_AFTER_MS, 90_000L)
+
+    /** GPS speed (m/s) at/above which the device is considered in a vehicle. */
+    fun saveVehicleSpeedMps(context: Context, v: Float) = putFloatPref(context, KEY_VEHICLE_SPEED_MPS, v)
+    fun loadVehicleSpeedMps(context: Context): Float = getFloatPref(context, KEY_VEHICLE_SPEED_MPS, 3.0f)
+
+    /** GPS speed (m/s) at/above which the device is considered walking. */
+    fun saveWalkingSpeedMps(context: Context, v: Float) = putFloatPref(context, KEY_WALKING_SPEED_MPS, v)
+    fun loadWalkingSpeedMps(context: Context): Float = getFloatPref(context, KEY_WALKING_SPEED_MPS, 0.5f)
+
+    /** Map refresh interval (ms) while the app is open. */
+    fun saveMapPollMs(context: Context, v: Long) = putLongPref(context, KEY_MAP_POLL_MS, v)
+    fun loadMapPollMs(context: Context): Long = getLongPref(context, KEY_MAP_POLL_MS, 45_000L)
+
+    /** Minimum visible width (m) in trace mode. */
+    fun saveTraceMinWidthM(context: Context, v: Float) = putFloatPref(context, KEY_TRACE_MIN_WIDTH_M, v)
+    fun loadTraceMinWidthM(context: Context): Float = getFloatPref(context, KEY_TRACE_MIN_WIDTH_M, 150f)
+
+    /** Last known movement state (persisted so the daemon uses the same interval as the app). */
+    fun saveMovementState(context: Context, moving: Boolean, speedMps: Float?) {
+        try {
+            val e = prefs(context).edit()
+            e.putBoolean(KEY_LAST_MOVING, moving)
+            if (speedMps != null) {
+                e.putFloat(KEY_LAST_SPEED_MPS, speedMps)
+                e.putLong(KEY_LAST_SPEED_AT_MS, System.currentTimeMillis())
+            } else {
+                e.remove(KEY_LAST_SPEED_MPS)
+            }
+            e.apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store movement state", e)
+        }
+    }
+
+    fun loadLastMoving(context: Context): Boolean = getBoolPref(context, KEY_LAST_MOVING, true)
+
+    /** Timestamp (ms) of the last persisted GPS speed, 0 when never recorded. */
+    fun loadLastSpeedAtMs(context: Context): Long = getLongPref(context, KEY_LAST_SPEED_AT_MS, 0L)
+
+    // --- Movement state machine (shared by the foreground loop and the daemon) ---
+
+    fun saveMovementClass(context: Context, state: String, candidate: String?, candidateSinceMs: Long) {
+        try {
+            prefs(context).edit()
+                .putString(KEY_MOVEMENT_CLASS, state)
+                .putString(KEY_MOVEMENT_CANDIDATE, candidate ?: "")
+                .putLong(KEY_MOVEMENT_CANDIDATE_SINCE, candidateSinceMs)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store movement class", e)
+        }
+    }
+
+    fun loadMovementClass(context: Context): String =
+        try { prefs(context).getString(KEY_MOVEMENT_CLASS, null) ?: "walking" } catch (e: Exception) { "walking" }
+
+    fun loadMovementCandidate(context: Context): String? =
+        try {
+            val c = prefs(context).getString(KEY_MOVEMENT_CANDIDATE, "") ?: ""
+            c.ifEmpty { null }
+        } catch (e: Exception) { null }
+
+    fun loadMovementCandidateSince(context: Context): Long = getLongPref(context, KEY_MOVEMENT_CANDIDATE_SINCE, 0L)
+
+    /** How long a higher movement state must be observed before switching up (fast upgrade). */
+    fun saveMovementUpgradeConfirmMs(context: Context, v: Long) = putLongPref(context, KEY_UPGRADE_CONFIRM_MS, v)
+    fun loadMovementUpgradeConfirmMs(context: Context): Long = getLongPref(context, KEY_UPGRADE_CONFIRM_MS, 60_000L)
+
+    /** How long a lower movement state must be observed before switching down (slow downgrade). */
+    fun saveMovementDowngradeAfterMs(context: Context, v: Long) = putLongPref(context, KEY_DOWNGRADE_AFTER_MS, v)
+    fun loadMovementDowngradeAfterMs(context: Context): Long = getLongPref(context, KEY_DOWNGRADE_AFTER_MS, 300_000L)
+
+    /** GPS speed older than this is ignored by the movement state machine. */
+    fun saveSpeedMaxAgeMs(context: Context, v: Long) = putLongPref(context, KEY_SPEED_MAX_AGE_MS, v)
+    fun loadSpeedMaxAgeMs(context: Context): Long = getLongPref(context, KEY_SPEED_MAX_AGE_MS, 300_000L)
+
+    /** Sampling interval (ms) that governed the acquisition of the last point (stamped on points). */
+    fun saveLastIntervalMs(context: Context, v: Long) = putLongPref(context, KEY_LAST_INTERVAL_MS, v)
+    fun loadLastIntervalMs(context: Context): Long = getLongPref(context, KEY_LAST_INTERVAL_MS, 0L)
+
+    /** HTTP timeout (ms) of the Murena login-flow client. */
+    fun saveMurenaHttpTimeoutMs(context: Context, v: Long) = putLongPref(context, KEY_MURENA_HTTP_TIMEOUT_MS, v)
+    fun loadMurenaHttpTimeoutMs(context: Context): Long = getLongPref(context, KEY_MURENA_HTTP_TIMEOUT_MS, 15_000L)
+
+    /** HTTP timeout (ms) of the WebDAV client. */
+    fun saveDavHttpTimeoutMs(context: Context, v: Long) = putLongPref(context, KEY_DAV_HTTP_TIMEOUT_MS, v)
+    fun loadDavHttpTimeoutMs(context: Context): Long = getLongPref(context, KEY_DAV_HTTP_TIMEOUT_MS, 20_000L)
+
+    /** Login-flow polling interval (ms). */
+    fun saveLoginPollIntervalMs(context: Context, v: Long) = putLongPref(context, KEY_LOGIN_POLL_INTERVAL_MS, v)
+    fun loadLoginPollIntervalMs(context: Context): Long = getLongPref(context, KEY_LOGIN_POLL_INTERVAL_MS, 5_000L)
+
+    /** Login-flow polling max attempts. */
+    fun saveLoginPollMaxAttempts(context: Context, v: Int) {
+        try { prefs(context).edit().putInt(KEY_LOGIN_POLL_MAX_ATTEMPTS, v).apply() } catch (e: Exception) { Log.e(TAG, "Failed to store $KEY_LOGIN_POLL_MAX_ATTEMPTS", e) }
+    }
+    fun loadLoginPollMaxAttempts(context: Context): Int =
+        try { prefs(context).getInt(KEY_LOGIN_POLL_MAX_ATTEMPTS, 36) } catch (e: Exception) { 36 }
+
+    /** Last GPS speed (m/s), null when unknown. */
+    fun loadLastSpeedMps(context: Context): Float? =
+        try {
+            val p = prefs(context)
+            if (!p.contains(KEY_LAST_SPEED_MPS)) null else p.getFloat(KEY_LAST_SPEED_MPS, -1f).takeIf { it >= 0f }
+        } catch (e: Exception) { null }
+
+    // Join request pending admin approval: invite link used +
+    // serialized MLS join bundle (private keys of the published KeyPackage, to restore in
+    // the engine before processing the Welcome relayed in mls/).
+    private const val KEY_PENDING_INVITE = "pending_invite_link"
+    private const val KEY_PENDING_BUNDLE = "pending_bundle_b64"
+
+    /** Pending join request: hopmap://join#... link + MLS bundle of the published KeyPackage. */
+    data class PendingJoin(val inviteLink: String, val bundle: ByteArray)
+
+    fun savePendingJoin(context: Context, inviteLink: String, bundle: ByteArray) {
+        try {
+            prefs(context).edit()
+                .putString(KEY_PENDING_INVITE, inviteLink)
+                .putString(KEY_PENDING_BUNDLE, Base64.encodeToString(bundle, Base64.NO_WRAP))
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store the pending join", e)
+        }
+    }
+
+    fun loadPendingJoin(context: Context): PendingJoin? {
+        try {
+            val p = prefs(context)
+            val link = p.getString(KEY_PENDING_INVITE, null) ?: return null
+            val bundle = p.getString(KEY_PENDING_BUNDLE, null)?.let { Base64.decode(it, Base64.NO_WRAP) }
+                ?: return null
+            return PendingJoin(link, bundle)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read the pending join", e)
+            return null
+        }
+    }
+
+    // All groups the user created or joined (multi-group list in the Group panel).
+    private const val KEY_GROUP_SESSIONS = "group_sessions"
+
+    fun loadGroupSessions(context: Context): List<io.github.vipemee.hopmap.mls.GroupSession> {
+        return try {
+            val arr = org.json.JSONArray(prefs(context).getString(KEY_GROUP_SESSIONS, null) ?: "[]")
+            (0 until arr.length()).map { io.github.vipemee.hopmap.mls.GroupSession.fromJson(arr.getString(it)) }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Adds or replaces a group session in the list (keyed by groupId). */
+    fun addGroupSession(context: Context, s: io.github.vipemee.hopmap.mls.GroupSession) {
+        try {
+            val list = loadGroupSessions(context).toMutableList()
+            list.removeAll { it.groupId == s.groupId }
+            list.add(s)
+            prefs(context).edit().putString(
+                KEY_GROUP_SESSIONS,
+                org.json.JSONArray(list.map { org.json.JSONObject(it.toJson()) }).toString(),
+            ).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store group session list", e)
+        }
+    }
+
+    fun removeGroupSession(context: Context, groupId: String) {
+        try {
+            val list = loadGroupSessions(context).filter { it.groupId != groupId }
+            prefs(context).edit().putString(
+                KEY_GROUP_SESSIONS,
+                org.json.JSONArray(list.map { org.json.JSONObject(it.toJson()) }).toString(),
+            ).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to remove group session", e)
+        }
+    }
+
+    // Expected member emails (sha256 hashes) entered by the admin for join verification.
+    private const val KEY_EXPECTED_MEMBER_EMAILS = "expected_member_emails"
+    // emailHash -> OCS share id (to revoke folder access when the member is excluded).
+    private const val KEY_EXPECTED_MEMBER_SHARES = "expected_member_shares"
+    // emailHash -> MLS memberId (recorded when the join is approved).
+    private const val KEY_MEMBER_ID_BY_EMAIL_HASH = "member_id_by_email_hash"
+
+    fun addExpectedMemberEmail(context: Context, email: String) {
+        val h = io.github.vipemee.hopmap.mls.GroupRepository.emailHash(email)
+        val set = loadExpectedMemberEmails(context).toMutableSet()
+        set.add(h)
+        try {
+            prefs(context).edit().putString(KEY_EXPECTED_MEMBER_EMAILS, org.json.JSONArray(set).toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store expected email", e)
+        }
+    }
+
+    fun loadExpectedMemberEmails(context: Context): Set<String> {
+        return try {
+            val arr = org.json.JSONArray(prefs(context).getString(KEY_EXPECTED_MEMBER_EMAILS, null) ?: "[]")
+            (0 until arr.length()).map { arr.getString(it) }.toSet()
+        } catch (e: Exception) {
+            emptySet()
+        }
+    }
+
+    fun removeExpectedMemberEmail(context: Context, email: String) {
+        val h = io.github.vipemee.hopmap.mls.GroupRepository.emailHash(email)
+        val set = loadExpectedMemberEmails(context).toMutableSet()
+        set.remove(h)
+        try {
+            val p = prefs(context).edit()
+            p.putString(KEY_EXPECTED_MEMBER_EMAILS, org.json.JSONArray(set).toString())
+            val shares = loadExpectedMemberShares(context).toMutableMap(); shares.remove(h)
+            p.putString(KEY_EXPECTED_MEMBER_SHARES, org.json.JSONObject().apply { shares.forEach { (k, v) -> put(k, v.toString()) } }.toString())
+            val ids = loadMemberIdsByEmailHash(context).toMutableMap(); ids.remove(h)
+            p.putString(KEY_MEMBER_ID_BY_EMAIL_HASH, org.json.JSONObject().apply { ids.forEach { (k, v) -> put(k, v) } }.toString())
+            p.apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to remove expected email", e)
+        }
+    }
+
+    /** Removes an expected member by its hash directly (used when excluding a member). */
+    fun removeExpectedMemberEmailHash(context: Context, emailHash: String) {
+        val set = loadExpectedMemberEmails(context).toMutableSet()
+        set.remove(emailHash)
+        try {
+            val p = prefs(context).edit()
+            p.putString(KEY_EXPECTED_MEMBER_EMAILS, org.json.JSONArray(set).toString())
+            val shares = loadExpectedMemberShares(context).toMutableMap(); shares.remove(emailHash)
+            p.putString(KEY_EXPECTED_MEMBER_SHARES, org.json.JSONObject().apply { shares.forEach { (k, v) -> put(k, v.toString()) } }.toString())
+            val ids = loadMemberIdsByEmailHash(context).toMutableMap(); ids.remove(emailHash)
+            p.putString(KEY_MEMBER_ID_BY_EMAIL_HASH, org.json.JSONObject().apply { ids.forEach { (k, v) -> put(k, v) } }.toString())
+            p.apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to remove expected email hash", e)
+        }
+    }
+
+    fun saveExpectedMemberShare(context: Context, email: String, shareId: Long) {
+        val h = io.github.vipemee.hopmap.mls.GroupRepository.emailHash(email)
+        try {
+            val map = loadExpectedMemberShares(context).toMutableMap()
+            map[h] = shareId
+            prefs(context).edit()
+                .putString(KEY_EXPECTED_MEMBER_SHARES, org.json.JSONObject().apply { map.forEach { (k, v) -> put(k, v.toString()) } }.toString())
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store member share id", e)
+        }
+    }
+
+    fun loadExpectedMemberShares(context: Context): Map<String, Long> {
+        return try {
+            val o = org.json.JSONObject(prefs(context).getString(KEY_EXPECTED_MEMBER_SHARES, null) ?: "{}")
+            o.keys().asSequence().associateWith { o.getString(it).toLong() }
+        } catch (e: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun saveMemberIdForEmailHash(context: Context, emailHash: String, memberId: String) {
+        try {
+            val map = loadMemberIdsByEmailHash(context).toMutableMap()
+            map[emailHash] = memberId
+            prefs(context).edit().putString(KEY_MEMBER_ID_BY_EMAIL_HASH, org.json.JSONObject().apply { map.forEach { (k, v) -> put(k, v) } }.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store memberId mapping", e)
+        }
+    }
+
+    fun loadMemberIdsByEmailHash(context: Context): Map<String, String> {
+        return try {
+            val o = org.json.JSONObject(prefs(context).getString(KEY_MEMBER_ID_BY_EMAIL_HASH, null) ?: "{}")
+            o.keys().asSequence().associateWith { o.getString(it) }
+        } catch (e: Exception) {
+            emptyMap()
+        }
+    }
+
+    /** Reverse lookup: emailHash of a memberId (null if unknown). */
+    fun findEmailHashForMemberId(context: Context, memberId: String): String? {
+        return loadMemberIdsByEmailHash(context).entries.firstOrNull { it.value == memberId }?.key
+    }
+
+    /** Clears the active group session (leave/delete group). */
+    fun clearGroupSession(context: Context) {
+        try {
+            prefs(context).edit()
+                .remove(KEY_GROUP_SERVER)
+                .remove(KEY_GROUP_ID)
+                .remove(KEY_MEMBER_ID)
+                .remove(KEY_ROLE)
+                .remove(KEY_DAV_MODE)
+                .remove(KEY_WEBDAV_BASE)
+                .remove(KEY_PUBLIC_TOKEN)
+                .remove(KEY_PUBLIC_PASSWORD)
+                .remove(KEY_RETENTION_DAYS)
+                .remove(KEY_INVITE_LINK)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to clear group session", e)
+        }
+    }
+
+    fun clearPendingJoin(context: Context) {
+        try {
+            prefs(context).edit()
+                .remove(KEY_PENDING_INVITE)
+                .remove(KEY_PENDING_BUNDLE)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to clear the pending join", e)
+        }
+    }
+
+    // Startup configuration reminders dismissed by the user ("don't show again").
+    private const val KEY_ONBOARDING_DISMISSED = "onboarding_dismissed"
+
+    fun saveOnboardingDismissed(context: Context, dismissed: Boolean) {
+        try {
+            prefs(context).edit().putBoolean(KEY_ONBOARDING_DISMISSED, dismissed).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store the onboarding flag", e)
+        }
+    }
+
+    fun loadOnboardingDismissed(context: Context): Boolean {
+        return try {
+            prefs(context).getBoolean(KEY_ONBOARDING_DISMISSED, false)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    // Welcome dialog shown once per install ("Later" or any dismissal sets it).
+    private const val KEY_WELCOME_SHOWN = "welcome_shown"
+
+    fun isWelcomeShown(context: Context): Boolean =
+        try {
+            prefs(context).getBoolean(KEY_WELCOME_SHOWN, false)
+        } catch (e: Exception) {
+            false
+        }
+
+    fun setWelcomeShown(context: Context) {
+        try {
+            prefs(context).edit().putBoolean(KEY_WELCOME_SHOWN, true).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store welcome flag", e)
+        }
+    }
+
+    /** Clears all local secrets (sign-out). */
+    /**
+     * Logout: removes everything bound to the Murena account (credentials, groups, MLS states,
+     * pending joins/invites, offline queue, pairing identity, sync caches) but KEEPS the local
+     * trace (the primary store, ADR 17), the event log, the stable device id and the settings.
+     * Sharing is switched off.
+     */
+    fun clearAccountData(context: Context) {
+        try {
+            val e = prefs(context).edit()
+            for (k in listOf(
+                KEY_SERVER, KEY_LOGIN, KEY_APP_PASSWORD,
+                KEY_GROUP_SERVER, KEY_GROUP_ID, KEY_GROUP_NAME, KEY_MEMBER_ID, KEY_ROLE, KEY_DAV_MODE, KEY_WEBDAV_BASE,
+                KEY_PUBLIC_TOKEN, KEY_PUBLIC_PASSWORD, KEY_RETENTION_DAYS, KEY_INVITE_LINK,
+                KEY_MLS_STATE, KEY_SOLO_MLS_STATE, KEY_SYNC_ETAGS, KEY_PENDING_POSITIONS, KEY_GROUP_CONFIG,
+                KEY_PENDING_GROUP_CREATION, KEY_PENDING_INVITE, KEY_PENDING_BUNDLE, KEY_GROUP_SESSIONS,
+                KEY_EXPECTED_MEMBER_EMAILS, KEY_EXPECTED_MEMBER_SHARES, KEY_MEMBER_ID_BY_EMAIL_HASH,
+                KEY_PAIRING_IDENTITY, KEY_LAST_PUBLISHED_TS,
+            )) e.remove(k)
+            e.putBoolean(KEY_SHARING_ACTIVE, false)
+            e.apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to clear account data", e)
+        }
+    }
+
+    fun clearAll(context: Context) {
+        try {
+            prefs(context).edit().clear().apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to clear secrets", e)
+        }
+    }
+}

@@ -47,6 +47,21 @@ jobs:
             echo "DEBUG_KEYSTORE_B64 secret not set: runner will generate a fresh debug key"
           fi
 
+      # Dedicated RELEASE key (never committed): restored from secrets when they exist.
+      # build.gradle.kts reads HOPMAP_RELEASE_* from the environment; without them the
+      # release APK falls back to the debug key (test builds only).
+      - name: Restore release signing key
+        env:
+          HOPMAP_RELEASE_KEYSTORE_B64: ${{ secrets.HOPMAP_RELEASE_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$HOPMAP_RELEASE_KEYSTORE_B64" ]; then
+            echo "$HOPMAP_RELEASE_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/hopmap-release.jks"
+            echo "HOPMAP_RELEASE_STORE_FILE=$RUNNER_TEMP/hopmap-release.jks" >> "$GITHUB_ENV"
+            echo "release keystore restored"
+          else
+            echo "::warning::HOPMAP_RELEASE_KEYSTORE_B64 not set: release APK signed with the DEBUG key"
+          fi
+
       # ubuntu-latest ships an Android SDK at /usr/local/lib/android/sdk, but its
       # preinstalled cmdline-tools (20.0) predates the stable API 37 platform
       # (compileSdk in app/build.gradle.kts). Replace cmdline-tools with the
@@ -97,6 +112,10 @@ jobs:
 
       - name: Build release APK
         working-directory: android
+        env:
+          HOPMAP_RELEASE_STORE_PASSWORD: ${{ secrets.HOPMAP_RELEASE_STORE_PASSWORD }}
+          HOPMAP_RELEASE_KEY_ALIAS: ${{ secrets.HOPMAP_RELEASE_KEY_ALIAS }}
+          HOPMAP_RELEASE_KEY_PASSWORD: ${{ secrets.HOPMAP_RELEASE_KEY_PASSWORD }}
         run: /opt/gradle/gradle-${{ env.GRADLE_VERSION }}/bin/gradle :app:assembleRelease --no-daemon
 
       - name: Resolve release tag (pushed tag, or latest tag on manual dispatch)
@@ -109,7 +128,7 @@ jobs:
           fi
 
       - name: Name the APK after the tag
-        run: cp android/app/build/outputs/apk/release/app-release.apk "android/app/build/outputs/apk/release/findme-${{ steps.tag.outputs.name }}.apk"
+        run: cp android/app/build/outputs/apk/release/app-release.apk "android/app/build/outputs/apk/release/hopmap-${{ steps.tag.outputs.name }}.apk"
 
       - name: Create pre-release (WHATSNEW.md as description + APK asset)
         env:
@@ -120,4 +139,4 @@ jobs:
             --title "$TAG" \
             --prerelease \
             --notes-file WHATSNEW.md \
-            "android/app/build/outputs/apk/release/findme-$TAG.apk"
+            "android/app/build/outputs/apk/release/hopmap-$TAG.apk"

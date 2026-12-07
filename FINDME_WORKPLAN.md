@@ -1,0 +1,486 @@
+# FindMe — In-depth review & working plan (2026-12-07)
+
+Scope: `findme-main` (Android app + docs + V2 server stub) and `findme-viewer-main` (Electron/web viewer).
+Paths: Android = `android/app/src/main/kotlin/org/findme/app/…`, Viewer = `findme-viewer-main/…`.
+Priorities: **P0** = broken / data loss / security hole — fix first. **P1** = important. **P2** = improvement.
+
+How findings were verified:
+- **Checked directly in the code during this review:**
+  - receiver hold (A0-1), MLS state not persisted (A0-3), shared `member_id` key (A0-6)
+  - sender identity dropped (A1-3), `PositionFilter` unused, ntfy image typo, missing `proguard-rules.pro`
+  - viewer Close button bug (W0-1); the viewer crash, x25519 output and bundle freshness were checked by running them
+- **Based on careful code reading but not re-run:** everything else.
+- **Must be confirmed at runtime or in the mls-kmp library:** items marked *(verify)*.
+
+---
+
+# PART A — FindMe Android app
+
+## A0. P0 fixes — stability ("App not responding"), data loss
+
+### A0-1. Main ANR cause: the sync alarm receiver holds its broadcast for minutes
+- **Code:** `sync/SyncScheduler.kt:43-113` (SyncReceiver).
+- **What happens:**
+  - `goAsync()` is called first, and `finish()` is only called after a full daemon cycle. That cycle includes accelerometer and step sampling (2 s + 2 s), a location fix (up to 15 s), several WebDAV calls (20 s OkHttp timeouts, no overall limit) and MLS work.
+  - Then **l.77-107** deliberately waits `AdaptiveInterval.next()` for significant motion: **5–15 min when stopped**.
+  - Android's broadcast limit is about 60 s (10 s in the foreground), so this ends in an ANR. The process is killed, which also kills the location service; that explains the `recording_gap` events.
+- **Made worse by:**
+  - the alarm being re-armed on every service cycle (`LocationForegroundService.kt:146, 288`);
+  - the stopped heartbeat every 1–2 min;
+  - `setAlarmClock` (l.419), which breaks Doze and shows an alarm icon.
+- **Fix:**
+  1. Remove the significant-motion wait from the receiver. Arm a wake-up `TYPE_SIGNIFICANT_MOTION` trigger from the service instead.
+  2. Put the receiver's work inside `withTimeout(25 s)` and always call `finish()` after it. Better: hand the work to a short-lived FGS or JobScheduler/WorkManager.
+  3. When `LocationForegroundService` is running, the receiver returns immediately and the service stops arming alarms.
+  4. Replace `setAlarmClock` with `setAndAllowWhileIdle` or an inexact window.
+
+### A0-2. Whole traces stored in EncryptedSharedPreferences
+- **Code:** `auth/SecureStore.kt:337-383` (`appendTracePoint`), plus `logEvent` (l.466) and the outbox.
+- **What happens:**
+  - Every fix decrypts, parses, deduplicates and re-encrypts the **whole** 30-day trace JSON, then rewrites the whole prefs file. This happens up to 3–4 times per point (service l.163/229, `GroupSync.kt:83`, `SoloSync.kt:152`).
+  - `apply()` writes are flushed **on the main thread** in `QueuedWork.waitToFinish()` (activity stop, service start), which causes ANRs.
+  - The same file also holds the app password, the MLS states and the pairing key, so first access (`prefs()` l.95-112, under a lock) is slow on cold starts.
+- **Fix:**
+  - Move the trace, event log and outbox to **Room/SQLite** (SQLCipher, or per-row AES-GCM with a Keystore key) as **append-only** storage.
+  - Write each point once per cycle.
+  - Keep encrypted prefs only for small secrets. Migrate away from the deprecated `security-crypto` (Tink + Keystore, or DataStore + Tink).
+
+### A0-3. MLS state is not saved after epoch changes (group breakage)
+- **Code:** `saveMlsState` is called only on create/join: `HomeActivity.kt:276, 367, 469` and `SyncScheduler.kt:163`. It is never called after:
+  - `processRelayedMessage` (`GroupSync.kt:209-219`)
+  - add-member commits (`GroupAdminActivity.kt:272`)
+  - `removeMember` (l.319)
+  - `encryptApplicationMessage`
+- **Effect:**
+  - After any restart (frequent, because of A0-1) the engine is back at an old epoch.
+  - The relayed commit is skipped forever, because its ETag is already cached. Members get stuck and can't decrypt.
+  - Admin add/remove commits are lost.
+  - *(verify with mls-kmp)* Sender-ratchet generations may be reused, which would mean AES-GCM key/nonce reuse.
+- **Fix:**
+  - Persist `exportState()` atomically right after **every** state-changing call, under the engine lock.
+  - Mark an ETag as processed only after the state is saved.
+  - Rewrite `MlsKmpEngineTest.kt:84-110`, which currently enshrines the limitation, into a persistence test.
+
+### A0-4. Solo MLS group may be recreated after a restart *(verify at runtime)*
+- **Code:** `SoloSync.prepare` (`SoloSync.kt:99-130`).
+- **What happens:**
+  - If `config.bin` can't be decrypted, the code treats the solo group as non-existent and calls `createGroup`, overwriting config.bin.
+  - The code itself says its own blobs become unreadable after a state restore, so this probably happens after every restart. Earlier history becomes undecryptable.
+- **Related race:** both `FindMeApp.kt:120-129` and `prepare` (l.83-96) can assign `MlsEngines.soloEngine`.
+- **Fix:**
+  - Distinguish "missing" (404) from "undecryptable".
+  - Never overwrite when the file is merely undecryptable.
+  - Use a single engine initialisation (`Mutex`/`lazy`).
+
+### A0-5. Only one MLS engine and one state, but the UI allows several groups
+- **Code:** `MlsEngine.kt:62`, `SecureStore.kt:49`, `HomeActivity.kt:103-150, 353-367`.
+- **Effect:** creating, joining or switching groups overwrites the previous group's state, so earlier groups become cryptographically dead.
+- **Fix:** keep an engine and a persisted state **per groupId**. Until then, hide multi-group in the UI.
+
+### A0-6. Leaving a group regenerates the device memberId
+- **Code:** `clearGroupSession` removes `KEY_MEMBER_ID` (`SecureStore.kt:1060`). That key is shared with `getOrCreateMemberId` (l.266-270).
+- **Effect:** the solo folder `FindMe/solo/<memberId>` changes and the old history is orphaned.
+- **Fix:** use a separate key for the stable device id, plus a migration.
+
+### A0-7. Other main-thread work (ANR when the UI is in use)
+- **`MapActivity.kt`:**
+  - l.605-629: the 45 s trace poll decrypts and parses the trace on `Dispatchers.Main`.
+  - l.886-892 `showTrace`, l.738-742.
+  - l.941-1041 `drawHeatmap`: **one Polyline annotation per segment**.
+  - l.646 `logEvent` on main.
+  - **Fix:** load and parse on IO, build the geometry off the main thread, render with a single `GeoJsonSource` + `LineLayer` (data-driven colour). Cache settings in memory.
+- **`SettingsActivity.kt:289-291`:** the diagnostic export (2 MB log + traces, `toString(2)`) runs on the UI thread. Move it to IO and show a progress indicator.
+- **SecureStore reads in `onCreate`/`onResume`:** `HomeActivity` (≈20 call sites), `SettingsActivity` l.494-553 (≈25 loads, plus a save on every keystroke), `AccountActivity`, `GroupAdminActivity`. Load them through a ViewModel on IO.
+- **`FindMeApp.kt`:**
+  - l.94: `System.loadLibrary("maplibre")` (13 MB) runs on every process start, including alarm wakes. Load it lazily in MapActivity.
+  - l.66-83: the "watchdog" runs on the main looper, so it captures its own stack. Replace it with `ApplicationExitInfo.getTraceInputStream()` (API 30+) to collect real ANR traces at the next start.
+
+### A0-8. Foreground service robustness
+- **Code:** `LocationForegroundService.kt:77-111`.
+- **Problems:**
+  - `onCreate` builds `MovementDetector`, which reads SecureStore on main, **before** `startForeground`.
+  - Exceptions from `startForeground` are rethrown, which crashes the app (Android 12+ `ForegroundServiceStartNotAllowedException`, Android 14 `SecurityException`).
+  - l.117-123: if the MLS engine isn't ready yet (cold sticky restart), the service **stops permanently** (B1).
+- **Fix:**
+  - Call `ServiceCompat.startForeground(…, FOREGROUND_SERVICE_TYPE_LOCATION)` first thing.
+  - Catch the exception and `stopSelf`.
+  - Await engine init instead of exiting.
+  - Consider `START_NOT_STICKY`.
+
+### A0-9. History upload: quadratic traffic and data loss
+- **Code:** `PublishSerializer.appendHistPoint` (`PublishSerializer.kt:208-234`).
+- **What happens:**
+  - Each point does a GET plus PUT of the **whole day's file**.
+  - Any GET error is treated as 404, so a transient error **overwrites the day file with a single point**.
+  - `SoloSync.backupLocalTrace` repeats this per point on the first login.
+- **Fix:**
+  - Only a real 404 means "empty".
+  - Use `If-Match` ETags.
+  - Store one file per hour or per batch (also reduces the metadata leak, see A1).
+
+### A0-10. Other bugs
+- `WebDavClient` builds **a new OkHttpClient per instance** (`WebDavClient.kt:49, 64-71`): no connection reuse, a TLS handshake every time. Use one shared client.
+- Unsynchronised read-modify-write in `appendTracePoint`, `enqueuePendingPosition`, `logEvent` and `addGroupSession`, called from 3–4 threads, so points and events are lost. This disappears with Room (A0-2) or a single writer.
+- `MapActivity`:
+  - `mapView.onDestroy()` is never called (native leak on every rotation).
+  - The MapView is created in `doOnPreDraw`, so its `onStart`/`onResume` are missed.
+- In the service, `speedAgeMs` is always about 0 (l.183 then l.191), so old speeds count as fresh.
+- After an error, the service calls `getFreshLocation` a second time (l.275): another 15 s.
+- `SettingsActivity.confirmDeleteTrace` uses an unscoped `CoroutineScope` (l.421).
+- Logout (`AccountActivity.kt:93-98`):
+  - no confirmation;
+  - doesn't stop the service or alarms or reset the engines;
+  - doesn't revoke the app password (`DELETE /ocs/v2.php/core/apppassword`);
+  - wipes the local trace, which ADR 17 calls the primary store.
+- Pairing (the Android side of the viewer bug, see W0-2):
+  - The deep-link path never calls `Pairing.publishIdentityPub` (`SettingsActivity.kt:208, 250-256`), so the viewer waits forever. Fix: publish at the start of `completePairing` (`Pairing.kt:195`).
+  - The 20 s wait (`Pairing.kt:219`) is too short; use 60 s.
+  - Auto-detect counts `phone-pub.json` as a pending request (`Pairing.kt:208`), so the "no file id" path always fails.
+  - The TTL check accepts a `createdAt` in the future.
+
+## A1. P0/P1 — E2E encryption & security
+
+| # | Problem | Fix |
+|---|---|---|
+| A1-1 | **Desktop pairing can be intercepted by the server (MITM)**: the phone key is fetched from server-writable `phone-pub.json`; a substituted key plus a 6-digit code can be brute-forced offline. The fingerprint is shown *after* the trace has been sealed. | Redesign: the QR carries the viewer's ephemeral X25519 key plus a 128-bit secret; the phone encrypts back to it, which removes `phone-pub.json`. Bind the metadata as GCM AAD. Confirm fingerprints *before* sealing. |
+| A1-2 | **A `findme-pair://` deep link silently completes pairing** (exported SettingsActivity). | Accept the code only from the in-app scanner, and always show a confirmation. |
+| A1-3 | **Positions are not bound to the MLS sender**: `decryptApplicationMessage` returns `.content` only (`MlsKmpEngine.kt:112`). Every member can write `pos/<other>.bin`, so a member can forge or hide another member's position. | Return the sender leaf. Require sender == file memberId == entry in the committed member map. |
+| A1-4 | **Join verification by `sha256(login)` can be defeated**: any member can write `keypackages/<hash>.bin` (shared folder, perms 15). | Check the file owner (`oc:owner-id` via PROPFIND) == expected uid. Put the uid in the MLS credential. |
+| A1-5 | **The joiner accepts any Welcome in `mls/`** (`GroupRepository.kt:253-266, 316-321`), so it can be pulled into an attacker's group. | Check `groupId == invite.groupId` before accepting. |
+| A1-6 | **Fuzzy account resolution** (`resolveAccountUid` l.151-158, `contains` / first suggestion): "bob" can resolve to "bobby". | Require an exact uid or e-mail match, and confirm the resolved display name. |
+| A1-7 | **Invite link shows no inviter, no group and no server**. After Accept, the position is published automatically. | Show `uidOwner` and the group name. Require an explicit per-group "share my position". |
+| A1-8 | **No safety numbers**; `MlsGroupPolicy.Permissive`. | Per-member safety number and QR verification, a warning when a key changes, the MLS epoch authenticator for group-wide comparison, strict policy *(verify what Permissive relaxes)*. |
+| A1-9 | **`guardPath` uses `contains("/FindMe")`**, so `/FindMeX/` and `/FindMe/../Documents` pass (the ADR 18 claim is overstated). | `URI.normalize()` plus an exact segment prefix. Never trust PROPFIND hrefs without checking them. |
+| A1-10 | **Personal data in `findme.log`**, which is copied to public Download/ on crash: logins, shared uids, WebDAV URLs, Login Flow token URLs, QR contents (`SettingsActivity.kt:189`). | Redact or hash. Never log QR contents or tokens. Keep the log in private storage; export only on request. |
+| A1-11 | **Legacy `keystore.sealed`** (sealed with the Murena password, i.e. offline brute force of the account/SSO password) may still be on servers. Docs and the `account_benefits` string still promise it. `keystore.sealed.viewer`, `pairing/*`, `config.bin` and old `solo/<id>` folders are not deleted by "Delete all my trace". | Delete them on upgrade and on "delete all". Add "Unpair". Warn that Nextcloud **versions and trash** keep ciphertexts (or purge them via the trashbin DAV). |
+| A1-12 | **Metadata leaks**: the same memberId in every group and in solo; write cadence reveals the motion state; the size of the daily file reveals the fix count; KeyPackage names use an unsalted `sha256(login)`. | Per-group pseudonymous ids, padding to fixed buckets, fixed-cadence batched uploads, salted hashes. |
+| A1-13 | **The LoginFlow WebView allows any HTTPS host and has no URL bar.** | Allow-list the server and SSO hosts, and show the host. |
+| A1-14 | **`docker-compose.yml:25` uses image `docker.io/binwieder/ntfy:latest`**. The official image is `binwiederhier/ntfy`, so this is a typo or typosquat risk, and it is unpinned. | Fix the name and pin a digest. |
+
+### Signal-inspired roadmap (P2)
+- **Safety numbers and QR verification** per member, with a "key changed" warning (A1-8).
+- **Disappearing positions:**
+  - Retention is enforced by everyone.
+  - A **time-boxed share** (15 min / 1 h / 8 h / until I stop), as in WhatsApp.
+- **Reduced precision per group:** rounded coordinates or a geohash.
+- **Forward secrecy and post-compromise security:**
+  - A periodic self-update commit (daily or every N messages).
+  - Delete old epoch secrets; keep `decryptFormerEpoch` only within a bounded window.
+- **Padding and fixed cadence:** Signal pads messages, and sealed sender has no WebDAV equivalent, so minimise what file names, sizes and timing reveal (A1-12).
+- **Linked devices** as separate MLS leaves, added through a QR with an ephemeral key, as Signal does with Linked Devices. Never copy keys.
+- **Post-quantum:**
+  - mls-kmp supports only ciphersuite 0x0001 (X25519/AES128/Ed25519).
+  - Track `draft-ietf-mls-pq-ciphersuites` (ML-KEM-768 + X25519 hybrid).
+  - Design ciphersuite agility now: location *history* is exposed to harvest-now-decrypt-later.
+- **At-rest security:** Keystore-wrapped database, `dataExtractionRules` (API 31+), optional app lock.
+- **Publish a threat model** that says what Murena sees (account, IP, timing, sizes), and seek an external crypto review.
+
+## A2. P1 — Location accuracy, latency and battery
+
+How it works today:
+- One `getFreshLocation` per cycle: fused (GMS or microG) HIGH_ACCURACY 5 s, or raw `requestSingleUpdate` GPS+NETWORK, with a 15 s timeout.
+- A fix "qualifies" only if it has **speed AND bearing** and accuracy < 20 m.
+- **The passive provider is never used.**
+- States: STOPPED / WALKING (≥ 0.5 m/s) / VEHICLE (≥ 3 m/s). Upgrades need 60 s, downgrades need 300 s.
+
+Problems and fixes:
+1. **Requiring a bearing to qualify:** a stationary phone never qualifies, so the GPS stays on for 5–15 s every cycle. Drop the bearing requirement, and require speed only when moving.
+2. **Trip start detected late:**
+   - From STOPPED, confirming a move needs a second evaluation 5–15 min later.
+   - Fix: when the candidate state is higher than the current one, schedule the next cycle at the candidate's interval (about 30 s).
+3. **The GPS is switched on and off for up to 15 s per cycle.** Without assisted GPS (common on degoogled phones), the time to first fix is longer than that.
+   - In VEHICLE mode, keep **one continuous request** (about 5–10 s interval, 20–50 m minimum distance) with `setMaxUpdateDelayMillis` batching, and upload once per batch.
+4. **Use `PASSIVE_PROVIDER` (free: reuses Google Maps / OsmAnd / Strava fixes):**
+   - Register it permanently with a `PendingIntent`.
+   - If a passive fix of 30 m or better arrived within the current interval, **skip your own active fix**.
+   - This answers your question: **yes**, the app can reuse GNSS fixes produced for other apps. On /e/OS, microG's network fixes also come through the platform NETWORK provider.
+5. **Remove `play-services-location`.** It is proprietary, blocks F-Droid and contradicts "no Google". Use instead:
+   - `LocationManagerCompat`
+   - `LocationManager.FUSED_PROVIDER` when present (AOSP, API 31+)
+   - otherwise GPS + NETWORK. On /e/OS, NETWORK = microG + BeaconDB.
+
+   microG's fused client has known bugs with stale fixes (GmsCore #3035, #2949), and CoMaps disables it by default. If you keep it, put it in a separate flavour and cross-check its fixes against GPS. Reference design: the Traccar Client SDK, released July 2026 (FLP if present, LocationManager otherwise, a `preferPlatformProviders` flag). `requestSingleUpdate` is deprecated, so use `getCurrentLocation`.
+6. **Battery:**
+   - The stopped heartbeat every 1–2 min (a Doze-breaking alarm plus 3–5 HTTPS calls on new TLS connections) is probably **the largest drain**. Default it to 15 min or more, cache `findAccountBase` and `SoloSync`, and share one OkHttpClient.
+   - The accelerometer runs continuously on the main looper in the service. Replace it with the wake-up significant-motion trigger plus batched sampling only when needed.
+   - The map re-downloads every member file every 45 s. Use ETags / `If-None-Match`.
+   - Coroutine `delay` stalls in deep sleep (no wakelock), so cycles overlap with alarms. Use a single scheduler.
+   - The heartbeat re-stamps old coordinates with "now" (`Heartbeat.kt:17-27`). Send `last_fix_ts` separately so a phone without a fix doesn't look fresh.
+7. **Smoothing:** a constant-velocity Kalman filter (accuracy as measurement noise) plus speed and impossible-jump rejection. Merge it with `PositionPolicy`, and remove the unused `PositionFilter.kt`.
+8. **Not recommended:** `GnssMeasurementRequest.setFullTracking` (dual-frequency L5). It disables GNSS duty cycling for the whole device and costs much more power. Use `GnssStatus` for diagnostics only.
+
+How others do it:
+- **Life360:** geofence and Wi-Fi/cell when stationary; GPS only after motion is detected.
+- **OwnTracks:** Quiet/Significant/Move modes plus passive.
+- **e-mission/OpenPATH:** an exit geofence duty-cycles tracking; explicit high-frequency duty cycling *increased* drain.
+- **Garmin UltraTrac:** sparse GNSS plus dead reckoning.
+- **GPSLogger:** a "passive" mode that borrows fixes from other apps.
+
+## A3. P1 — Motion type detection (walk, run, bike, vehicle…), no Google
+
+Constraints:
+- AOSP has **no public activity-recognition API**.
+- **microG does not implement Activity Recognition** (GmsCore #2539 is open).
+- So the app has to do it itself. Today running and cycling are classified as **VEHICLE** (threshold 3 m/s).
+
+Proposed hierarchical design, cheapest signal first:
+1. **STILL:**
+   - No GNSS.
+   - A wake-up `TYPE_SIGNIFICANT_MOTION` trigger (or `TYPE_MOTION_DETECT`/`TYPE_STATIONARY_DETECT` if present).
+   - A passive listener.
+   - A slow heartbeat.
+   - Optional: `addProximityAlert` around the last position, with hysteresis.
+2. **On wake:**
+   - Read the `TYPE_STEP_DETECTOR` cadence, plus 10–20 s of accelerometer at 25–50 Hz **batched in the sensor hub** (`maxReportLatencyUs` ≈ 10 s).
+   - Steps at 1.4–2.2 Hz means **walk**; above 2.5 Hz with high impact means **run**.
+   - High vibration with no steps means a bike or vehicle candidate.
+3. **Confirm with speed** (network fix, then GNSS):
+   - under 7 km/h: walk
+   - 10–30 km/h with no steps and a pedalling periodicity: **bike / e-scooter**
+   - over 30 km/h: **vehicle**
+   - over 250 km/h, or altitude/pressure profile: plane
+4. **Optional on-device ML** (LiteRT/TFLite, runs offline, FOSS-friendly):
+   - A model trained on the **SHL dataset** (still/walk/run/bike/car/bus/train/subway, about 86–95% F1 on 60 s windows).
+   - Ready-made models: `PhilippMatthes/tmd` (check the licence).
+   - Run it only in the ambiguous moving state.
+   - Barometer: detects tunnels and subway.
+5. **Hysteresis:** N agreeing windows before switching state. Map each state to a location strategy:
+   - still: passive only
+   - walk: 2–5 min balanced
+   - run/bike: 30–60 s GNSS
+   - vehicle: continuous GNSS with batching
+6. Add `ACTIVITY_RECOGNITION` permission handling (needed for the step sensors on API 29+). Add per-mode markers on the map and per-mode segment colours in the trace.
+
+## A4. P1 — UX
+
+1. **Members can't be identified on the map** (an emoji plus a time). Show a name, colour or initials, and a member list.
+2. **Excluding a member is effectively impossible:** it needs the full 32-hex id typed by hand, the member list is never updated after approvals, and there is no confirmation. Build the list from `engine.memberIds()` plus the uid map, with an "Exclude" button per row and a confirmation.
+3. **The join flow is long, and the admin isn't notified of pending requests.**
+   - Auto-approve requests that match a declared member.
+   - Show a "join pending" status card.
+   - Restore "copy invite link". `no_mail_app` points to an action that no longer exists.
+   - Consistent wording: login vs e-mail.
+4. **First launch stacks 4 dialogs** (onboarding, permission, welcome, tour). Sequence them, with a prominent disclosure **before** asking for background location.
+5. **OnboardingChecker:** one row per missing item, each with its own action and live status. "Don't show again" must not hide critical problems.
+6. **Recording and sharing are coupled in one FAB.** Separate "record my trace" from "share with <group>", and show a "sharing with X" banner.
+7. **Map:**
+   - "Live" hides the other members.
+   - Auto-follow resets the zoom to 15.
+   - Grey out stale positions by age.
+   - De-emphasise multi-km accuracy circles.
+   - The trace panel's hard-coded colours break dark mode.
+8. **Accessibility:** 22 dp status icons (use 48 dp), Toasts (use Snackbar/inline), list rows without a role or ripple.
+9. **i18n:** about 51 hard-coded strings and only English. Add `values-fr`, and show friendly error messages instead of raw `e.message`.
+10. **Settings:**
+    - 20 raw engineering fields, saved on every keystroke (typing "15" saves "1"). Move them to an "Advanced" screen with validation, sliders and "reset".
+    - Retention never reaches `config.bin` or the other members.
+11. **Misleading copy:** the tour points to wrong button positions, `account_benefits` describes a removed feature, `delete_all_trace_confirm` overpromises.
+12. **Empty states:** replace the "No positions yet" Toast on every refresh with an overlay. Pending-join errors are silently swallowed.
+
+## A5. P2 — Dead / legacy code, build hygiene
+
+- **Remove the legacy public-link design** (ADR 19 replaced it): `DavMode.PUBLIC_LINK`, `GroupSession.publicToken/publicPassword`, `DavCredentials.PublicLink`, the PUBLIC_LINK branch in `GroupSync.forSession`, the `InviteLink` token/pw parameters, and the public.php branch of `guardPath`.
+- **Functions with no call sites:**
+  - `WebDavClient.createPublicShare`, `publicBase`, `listOutgoingShares` / `OutgoingShare`
+  - `MlsEngine.exportKeyPackage`
+  - `SoloSync.publishSealedTrace`
+  - `Pairing.listPendingPairingIds` (or use it to fix the auto-detect bug)
+  - `SecureStore.loadPairingIdentityPub`, `removeExpectedMemberEmail`
+  - `GroupRepository.countPendingKeyPackages` (wrong file names)
+- **Unused classes:** `location/PositionFilter.kt`; the unused HandlerThread in `SignificantMotionWatcher` (l.47).
+- **Unused values:**
+  - `CreatedGroup.keyPackage`: a KeyPackage is generated for nothing.
+  - `Invite.server` is parsed but ignored, so cross-server invites fail silently.
+  - `OnboardingChecker.KEY_DISMISSED`.
+- **Wrong KeyPackage names:** `leaveGroup` and `removeMember` delete `keypackages/<memberId>.bin`, but the files are named by emailHash.
+- **Unused imports** in MapActivity, SettingsActivity, Pairing and MlsKmpEngine.
+- **Unused resources:**
+  - Drawables: `ic_check`, `ic_paste`, `ic_refresh`, `status_dot_ko`.
+  - 17 strings: clipboard and copy-invite leftovers, among others.
+- **Stale or misplaced KDoc:** GroupRepository l.355-361, SettingsActivity l.35-44 and 573, MapActivity l.274 and 502-505, HomeActivity l.319-322. Also French comments (build files, PositionFilter, SoloSync, LoginFlowActivity, MurenaClient, server/docker).
+- **The `MlsEngine` interface has a single implementation**, and callers downcast it. Keep it only if it gains the per-group and sender-identity API (A0-5, A1-3).
+- **`server/` + `docker/`** are a stub (`/api/health` only, `TODO(MVP)`). Move them to a `v2` branch, or at least fix the ntfy image.
+- **Build:**
+  - **targetSdk 34 → 35/36** (Play requirement).
+  - compileSdk 37 with AGP 8.5 needs a suppression flag: upgrade AGP.
+  - Kotlin 1.9.24 plus `-Xskip-metadata-version-check` to consume mls-kmp built with Kotlin 2.4 is fragile: upgrade to Kotlin 2.x.
+  - **`proguard-rules.pro` is missing**, while minify is on, so there are no keep rules for mls-kmp, zxing or org.json (risk of release-only crashes).
+  - **The release is signed with the debug keystore** (`build.gradle.kts:24-36`, CI `DEBUG_KEYSTORE_B64`). Use a dedicated key, and fail the build if it is missing.
+  - versionCode 25 ≠ versionName beta26.
+  - Build a GMS-free `fdroid` flavour.
+- **TODOs:** only 3, all for UnifiedPush/V2 (`build.gradle.kts:98`, `AndroidManifest.xml:115`, `server/src/index.ts:41`). There is no FIXME, HACK or XXX.
+- **Tests:**
+  - Add: GroupRepository join/approve/remove, GroupSync, `InviteLink.parse`, `guardPath`, pairing auto-detect, multi-group, MLS persistence.
+  - `SealedKeyTest` covers a path the app no longer uses.
+- **Docs:**
+  - ARCHITECTURE, BACKEND-WEBDAV and the README still describe public links and a group `hist/`.
+  - DECISIONS has two ADR "15"s and ADR 16 is not marked superseded.
+  - There is no ADR for pairing.
+
+---
+
+# PART B — FindMe Viewer (Electron webapp)
+
+## W0. P0 fixes
+
+### W0-1. Why the button is unavailable at the end of pairing (confirmed)
+- **Code:**
+  - `src/main.js:1726-1730`: `setModalBusy(true)` disables **every** `.modal-actions` button except Cancel, **including `pairModalClose`**.
+  - It is called in `renderCheckStep()` (l.1733), i.e. when you click "Connect" in step 1.
+  - **`setModalBusy(false)` is never called anywhere.**
+  - At the end, `renderDoneStep` and `renderFailedStep` (l.1785-1813) hide Cancel and un-hide Close (`hidden = false`) but leave it `disabled`.
+- **Result:** the only button is greyed out, there is no Esc or overlay click, and the full-screen overlay (`style.css:178`) blocks the app until a reload.
+- **Why it seems intermittent:** when the viewer was already connected (auto-reconnect), step 1 is skipped and Close works.
+- **Fix:**
+  ```js
+  // after the connection check succeeds (renderQrStep / startPairSession):
+  setModalBusy(false);
+  // defensively in renderDoneStep(), renderFailedStep() and openPairModal():
+  $('pairModalClose').disabled = false;
+  $('pairModalCancel').disabled = false;
+  ```
+  Also remove the duplicated lines 1794-1795, and add an Esc key and overlay-click handler.
+
+### W0-2. Other ways pairing never finishes (spinner forever)
+1. **QR scanned with the system camera:** the phone's deep-link path never publishes `phone-pub.json` (Android A0-10), so the viewer stays in `wait-key` forever with no timeout (`main.js:1830-1839`).
+2. **Race:** viewer polling (3 s) plus PBKDF2 600k plus a PUT must fit inside the phone's 20 s window.
+3. **Several phones on one account:**
+   - The viewer watches the *first* `keystore.sealed.viewer`/`pos.bin` it finds (`main.js:1846-1856`), possibly another device's folder.
+   - `phone-pub.json` is one file per account.
+   - Stale-file cleanup deletes only the first match.
+4. **A custom `davRoot` breaks pairing**, because the phone hardcodes `FindMe/pairing`. Remove the option.
+5. **Structural fix:** the A1-1 redesign (viewer key in the QR, phone encrypts back to it, phone writes its folder path into the reply). This removes 1–3 and the MITM.
+
+### W0-3. After pairing, nothing works on relaunch or refresh
+- **`boot()` (l.1940-1950):**
+  - It calls `unlock(saved)` **before** `doDavConnect`, so it always fails with "not found".
+  - `unlock()` (l.777-783) looks for `keystore.sealed`, while the pairing passphrase only opens `keystore.sealed.viewer`.
+  - So you effectively have to re-pair on every launch.
+- **`refreshScan()` (l.62) and `showStore()` (l.179):** they use the wrong file and the wrong key, so every 30 s the status shows "Unlock failed: Wrong passphrase". `sealedMtime` is never set after pairing.
+- **The `.viewer` copy is written only once by the phone** (`Pairing.kt:250`), so it is a dated snapshot.
+- **Fix:**
+  - Use `keystore.sealed.viewer` everywhere, and connect before unlocking.
+  - On the phone, keep the viewer passphrase (Keystore-encrypted) and re-seal `.viewer` on each publish. Otherwise, clearly label the trace as a "snapshot of <date>".
+
+### W0-4. Security (P0)
+- **The server can be crashed by any web page (confirmed):** `server.js:261` `decodeURIComponent` throws on `GET /%E0%A4%A`. Wrap it in try/catch and return 400.
+- **The local API has no access control:**
+  - DNS rebinding and CSRF (`POST /api/webdav/login` with a text/plain body) let a remote site read or write WebDAV through the proxy, or switch the session to an attacker server.
+  - **Fix:** a random token at startup, passed to the page and required in a header. Check `Host` == `127.0.0.1:<port>` and check `Origin`.
+- **Electron navigation:**
+  - There is no `will-navigate` guard and no `setWindowOpenHandler`.
+  - Clicking the OSM attribution link loads openstreetmap.org **with the preload**, so the remote page gets `electronSecret` and `electronWebdav` (passphrase and app password) and `readImport`.
+  - **Fix:** `will-navigate` → `preventDefault`, open external links with `shell.openExternal`, and check `senderFrame.url` in every `ipcMain.handle`.
+- **`findme-import-read` (main.cjs:397-402) reads any path:** any XSS becomes arbitrary local file read (`~/.ssh/id_rsa`). Restrict it to files picked through `dialog.showOpenDialog` in the main process.
+- **XSS:**
+  - Leaflet `bindTooltip`/`bindPopup` render HTML. `fmtTs` returns the raw timestamp string when the date is invalid, so an imported backup containing `<img onerror>` runs script.
+  - `escHtml` doesn't escape quotes but is used in attributes.
+  - `renderPhaseTimeline` (l.1189) outputs `ph.cat` unescaped.
+  - **Fix:** escape everything; make `escHtml` handle non-strings and escape `"` and `'`.
+- **No CSP:** add `default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; connect-src 'self'`.
+- **Secrets:**
+  - The WebDAV app password is stored at connect time, in **plaintext `sessionStorage`** in browser mode.
+  - Cancel, Disconnect and "Forget saved account" don't clear it.
+- **Pairing code** uses `Math.random()` (l.1742). Use `crypto.getRandomValues`.
+- **`x25519.js`** doesn't reject an all-zero shared secret (confirmed). Add the check.
+
+## W1. P1 — Bugs and robustness
+- `refreshScan` (l.52-53) doesn't check `r.ok`. A 502 then makes `renderTree(undefined)` throw, so the UI shows "Connection failed" although the login worked, plus an unhandled rejection every 30 s.
+- `pollPairing` race: cancelling during an in-flight request means `pairing` is null and a TypeError is thrown twice.
+- `server.js:224-238`:
+  - the PUT handler has no try/catch (unhandled rejection);
+  - no body size limit;
+  - a logout during the await gives a TypeError.
+- `davJoin` (l.91-97) doesn't encode segments: `#`, `?` and spaces break, and `%2e%2e` gets past the `..` check. Apply `encodeURIComponent` per segment.
+- **Performance:**
+  - `davScan` (l.136-144) downloads every `hist/*.bin` (up to 5 MB) every 30 s just to count points. They are MLS-encrypted, so the parse always fails. Remove this.
+  - PROPFINDs run one after another; parallelise them.
+- PBKDF2 600k freezes the UI for about 1 s. Run it in a Web Worker.
+- `toPtsLocal` throws if `timestamp` is a number.
+- **Dependencies:**
+  - **Electron 33 is end-of-life** (Chromium CVEs). Upgrade to a supported major; Chromium 133+ has native X25519 in WebCrypto, so `x25519.js` can be dropped.
+  - Bump esbuild (0.17 has an advisory) and electron-builder.
+
+## W2. P2 — Dead code & repo hygiene
+- **`src/main.js`:**
+  - `fetchJsonFile` (l.167) and `lastRawFeatures` (l.702) are unused.
+  - `passphrase`/`unlockBtn`/`secretHint`/`unlockStatus` refer to elements that no longer exist in the HTML (l.778-806, 1552, 1558, 1976).
+  - The `silent` parameter of `cancelPairing` is ignored.
+  - The `#phonePubInput` manual key-paste field (l.1761) is confusing and lets users paste an attacker's key: remove it.
+  - The header comments (l.1-4) are stale.
+- **`src/decrypt.js`:** the `traceFeatures` export is unused; some messages are in French.
+- **`server.js`:** the comment at l.42 is misplaced.
+- **`electron/main.cjs`:** the comment at l.9 (`FINDME_DATA_DIR`) is stale.
+- **`package.json`:**
+  - The `leaflet` npm dependency is unused (Leaflet is vendored).
+  - `build.files` includes `src/`, which is not needed at runtime.
+  - `npm test` needs a running server.
+- **`public/bundle.js` is committed build output** (currently in sync). Either git-ignore it and build in CI, or add a CI check that it matches the source.
+- **README is stale:**
+  - It describes the old local mirror `C:\share-murena\FindMe` and `FINDME_DATA_DIR`, and the removed passphrase/Unlock UI.
+  - It says "import plaintext .geojson", but the UI only accepts backup JSON.
+  - `test/scan.test.js` doesn't exist.
+  - It says OSM tiles are the "only external requests", which is false.
+- **CSS:** `style.css:202` `.modal-card p:has(button)` right-aligns the "use the 6-digit code" button, which overrides its intended centring.
+
+## W3. P1/P2 — UX
+- **Pairing modal:**
+  - Esc and overlay click to close; step numbers.
+  - Keep the e-mail when the connect step fails (l.1721).
+  - Show progress in step 2.
+  - Center the QR.
+  - A timeout with help text in `wait-key` ("open FindMe → Settings → Pair, signed in to Murena").
+- **Fingerprint:** show it on both sides with a "Matches / Doesn't match" choice **before** the passphrase is sent.
+- **After pairing:**
+  - Show "snapshot dated <exportedAt> / last updated".
+  - Auto-select the paired device's folder.
+  - Make relaunch work (W0-3).
+- **Errors:** clear messages for 502 and expired credentials, with retry. Use one status area instead of `davStatus` serving two places.
+- **Accessibility:**
+  - `aria-label` on emoji-only buttons (🎯 ☰ ◀ ▶).
+  - The modal needs `role="dialog"`, `aria-modal`, a focus trap and focus restore.
+  - `aria-live` on the pairing body.
+  - A visible hint for ← → navigation.
+  - Low contrast of disabled `#3a4356`.
+- **Map:**
+  - Tile and decryption loading indicator.
+  - Date-range and fit-to-trace controls for the timeline.
+  - Per-mode segment colours, once A3 exists.
+
+---
+
+# PART C — Name: keep "FindMe" or rename?
+
+**Recommendation: rename now, while the app is still in beta (v0.1.x, not yet on F-Droid).** The cost of renaming only grows afterwards.
+
+Why:
+- **"FindMe – Location Share" on Google Play** (`com.location.track.find.gps`, 1M+ installs) does exactly the same thing, plus another "FINDME" child-tracker app and many GitHub "findme" repos.
+- **Very close to Apple's registered "FIND MY" trademarks** (USPTO 6897811, 6903635…) and to Google's former "Find My Device".
+- **FMD "Find My Device"** (`de.nulide.findmydevice`) is on F-Droid and targets the **same no-Google audience**. Users will confuse the two.
+- **The package `org.findme.app` uses a domain you don't own** (findme.org), and F-Droid prefers ownership of the reverse-DNS domain. Even if you keep the name, change the applicationId to something like `io.github.vipemee.<name>`.
+- ADR 1 ("name not reserved for open source") is true legally for the code, but not for app-store listing, search discoverability or trademark objections.
+
+Candidates (a quick web search found no location-app hits; **check EUIPO/INPI/USPTO, F-Droid, Play and GitHub before choosing**):
+- **Waypact**
+- **Hushtrail**
+- **Waymesh**
+- **Clavis** (or **Clavis Map**, from the Latin for "key", fits E2E)
+- **Ostra**
+- Ideas not yet checked: Tandmark, Kinward, Seelpath, Nidmap
+
+Names already taken in this space (avoid): Kinfold, Covey, Cairn, Konvoi, Sigilo, VeilMap, SealPoint, Nearkin, TraceLock, Hearthmap, Lodestar.
+
+When renaming, change together: applicationId, the deep-link schemes (`findme://`, `findme-pair://`), the WebDAV root `FindMe/` (with a migration), the repos, the viewer `appId`, and the docs. Do it in **one** release, ideally together with the A0 storage migration.
+
+---
+
+# Suggested sequencing
+
+| Sprint | Android | Viewer |
+|---|---|---|
+| 1 (stability) | A0-1 receiver, A0-8 FGS, A0-7 main thread, shared OkHttp, heartbeat ≥ 15 min | W0-1 Close button, W0-4 server crash plus Electron navigation/IPC/CSP/XSS |
+| 2 (data integrity) | A0-3 MLS persistence, A0-4 solo recreate, A0-6 memberId, A0-9 hist upload, A0-2 Room migration | W0-3 relaunch/refresh, W1 robustness |
+| 3 (crypto) | A1-1/A1-2 pairing redesign, A1-3 sender binding, A1-4/5/6/7 join hardening, A1-9 guardPath, A1-10 logs | Pairing redesign (viewer side), fingerprint gate, drop phone-pub/manual paste |
+| 4 (location) | A2 passive provider, drop GMS / fdroid flavour, continuous GNSS in vehicle, candidate-based scheduling | — |
+| 5 (motion + UX) | A3 motion detection, A4 UX, A0-5 multi-group | W3 UX, Electron upgrade |
+| 6 (release hygiene + rename) | A5 cleanup, targetSdk, signing, proguard, Kotlin 2, docs; **rename** | W2 cleanup, README, CI build |

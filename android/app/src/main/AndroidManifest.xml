@@ -15,7 +15,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
-        android:name=".FindMeApp"
+        android:name=".HopMapApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -43,12 +43,12 @@
             android:name=".ui.HomeActivity"
             android:exported="true"
             android:launchMode="singleTask">
-            <!-- Invitation link findme://join#... (opened from a browser / QR code). -->
+            <!-- Invitation link hopmap://join#... (opened from a browser / QR code). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="findme" android:host="join" />
+                <data android:scheme="hopmap" android:host="join" />
             </intent-filter>
         </activity>
         <!-- Group administration page: opened after selecting an administered group. -->
@@ -64,12 +64,12 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:parentActivityName=".ui.MapActivity">
-            <!-- Desktop-pairing deep link: the viewer's QR is findme-pair://<pairing-file-id>. -->
+            <!-- Desktop-pairing deep link: the viewer's QR is hopmap-pair://<pairing-file-id>. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="findme-pair" />
+                <data android:scheme="hopmap-pair" />
             </intent-filter>
         </activity>
 
@@ -104,7 +104,7 @@
         <!-- Shares the diagnostic export file (Settings → Export backup) via the system share sheet. -->
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="org.findme.app.fileprovider"
+            android:authorities="io.github.vipemee.hopmap.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data

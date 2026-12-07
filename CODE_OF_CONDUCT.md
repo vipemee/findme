@@ -1,6 +1,6 @@
 # Code de conduite
 
-FindMe applique le [Contributor Covenant, version 2.1](https://www.contributor-covenant.org/version/2/1/code-of-conduct/).
+HopMap applique le [Contributor Covenant, version 2.1](https://www.contributor-covenant.org/version/2/1/code-of-conduct/).
 
 En résumé : soyez respectueux, bienveillant et constructif. Aucun harcèlement, aucune discrimination,
 aucun comportement toxique ne sera toléré, en ligne comme hors ligne, dans les issues, les pull

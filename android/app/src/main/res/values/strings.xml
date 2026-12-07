@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">FindMe</string>
+    <string name="app_name">HopMap</string>
 
     <!-- Per-group history retention (ADR 9): default 30 days, 0 = unlimited. -->
     <string-array name="retention_labels">
@@ -47,8 +47,7 @@
     <string name="set_location_timeout">Location fix timeout (s)</string>
     <string name="set_max_wait">Max wait for a refined fix (s)</string>
     <string name="set_good_accuracy">"Good fix" accuracy (m)</string>
-    <string name="set_fused_interval">Fused provider update interval (s)</string>
-    <string name="set_fused_min_interval">Fused provider min update interval (s)</string>
+    <string name="set_fused_interval">Update interval while waiting for a fix (s)</string>
     <string name="set_max_accuracy">Max accepted accuracy (m)</string>
     <string name="set_max_speed">Max plausible speed (m/s)</string>
     <string name="set_vehicle_speed">Vehicle speed threshold (m/s)</string>
@@ -81,13 +80,13 @@
     <string name="positions_count">%1$d position(s)</string>
     <string name="syncing">Syncing…</string>
     <string name="clipboard_empty">No invite link in the clipboard</string>
-    <string name="clipboard_invalid">The clipboard does not contain a findme://join#… link</string>
+    <string name="clipboard_invalid">The clipboard does not contain a hopmap://join#… link</string>
     <string name="clipboard_joined">Group joined from the clipboard</string>
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
     <string name="menu_about">About</string>
-    <string name="about_message">FindMe — end-to-end encrypted location sharing (MLS) on your Murena Workspace.\n\nVersion: %1$s (build %2$d)\nLicense: AGPLv3 — source: github.com/vipemee/findme</string>
+    <string name="about_message">HopMap — end-to-end encrypted location sharing (MLS) on your Murena Workspace.\n\nVersion: %1$s (build %2$d)\nLicense: AGPLv3 — source: github.com/vipemee/hopmap</string>
     <string name="delete_all_trace">Delete all my trace</string>
     <string name="export_backup">Export diagnostic backup (share…)</string>
     <string name="export_backup_title">Export diagnostic backup</string>
@@ -100,13 +99,22 @@
     <string name="export_cat_trace">Trace: my positions (filtered + raw) — sensitive</string>
     <string name="export_backup_share">Share</string>
     <string name="export_backup_done">Backup exported: %1$s</string>
-    <string name="delete_all_trace_confirm">Delete ALL your recorded positions — on this device AND in your Murena backup (FindMe/solo/)? This cannot be undone.</string>
+    <string name="pair_confirm_msg">A desktop app will get read access to your location trace. Continue only if YOU just started pairing on YOUR own computer, and compare the fingerprints shown on both screens afterwards.</string>
+    <string name="pair_confirm_ok">Pair</string>
+    <string name="share_confirm_title">Share the group with this account?</string>
+    <string name="share_confirm_msg">The group folder will be shared with: %1$s\n\nCheck that this is the right person: they will be able to request to join and, once approved, see the group\'s positions.</string>
+    <string name="share_confirm_ok">Share</string>
+    <string name="export_backup_in_progress">Preparing the backup…</string>
+    <string name="export_backup_failed">Backup export failed, see the diagnostic log.</string>
+    <string name="delete_all_trace_confirm">Delete ALL your recorded positions — on this device AND in your Murena backup (HopMap/solo/)? This cannot be undone.</string>
     <string name="delete_all_trace_done">All trace deleted (local + Murena backup).</string>
     <string name="section_general">General</string>
     <string name="history_depth">Position history kept</string>
     <string name="history_depth_summary">Older positions are deleted from the server (WebDAV).</string>
     <string name="logout">Log out</string>
-    <string name="logout_done">Local session cleared (app password forgotten).</string>
+    <string name="logout_done">Signed out: the app password was revoked on the server. Your local trace is kept on this phone.</string>
+    <string name="logout_done_not_revoked">Signed out on this phone, but the server could not be reached to revoke the app password. Revoke it in your Murena account security settings. Your local trace is kept.</string>
+    <string name="logout_confirm">Recording stops, this phone forgets your Murena account and groups, and the app password is revoked on the server. Your local trace stays on this phone; use "Delete all my trace" in Settings to erase it.</string>
     <string name="section_admin">Group administration</string>
     <string name="admin_only">Reserved for the group administrator</string>
     <string name="copy_invite">Copy invite link</string>
@@ -143,23 +151,23 @@
     <string name="creating_group_wait">Creating group «%1$s»… you will be notified when it is done.</string>
     <string name="group_created_ok">Group «%1$s» created.</string>
     <string name="group_created_failed">Group creation failed: %1$s</string>
-    <string name="waiting_mail_app">Invitation mail app opened — FindMe actions resume when you come back.</string>
+    <string name="waiting_mail_app">Invitation mail app opened — HopMap actions resume when you come back.</string>
     <string name="group_tagline">Create or join a group to share your latest position (end-to-end encrypted, MLS).</string>
     <string name="account_title">Murena account</string>
-    <string name="account_tagline">Sign in to enable your private trace (FindMe/solo/) and group administration.</string>
+    <string name="account_tagline">Sign in to enable your private trace (HopMap/solo/) and group administration.</string>
     <string name="account_benefits_title">What a Murena account brings:</string>
     <string name="account_benefits">• Find a lost phone: view your latest position from the PC webapp (keystore.sealed, unlocked with your Murena password)\n• Consult your trace on any device: the encrypted history is backed up to your Murena Workspace and readable anywhere with your password\n• Share with others: create a group and share your latest position in near real time with its members (MLS end-to-end encryption)</string>
     <string name="log_in_murena">Log in to Murena</string>
     <string name="admin_of_group">Administration of the group «%1$s»</string>
 
     <string name="invite_dialog_title">Group invitation</string>
-    <string name="invite_dialog_message">You have been invited to join a FindMe group. Do you want to join it?</string>
+    <string name="invite_dialog_message">You have been invited to join a HopMap group. Do you want to join it?</string>
     <string name="accept">Accept</string>
     <string name="refuse">Refuse</string>
     <string name="invite_refused">Invitation declined.</string>
-    <string name="email_subject">FindMe — invitation to join the group «%1$s»</string>
-    <string name="email_body">Hello,\n\nYou have been invited to join the FindMe group «%1$s».\n\nOpen this link on your phone (with the FindMe app installed) to accept or decline the invitation:\n\n%2$s\n\nIf the link is not clickable in your mail app, copy it and paste it into your browser\'s address bar — it will open FindMe directly.\n\n— FindMe</string>
-    <string name="email_body_html">&lt;p&gt;Hello,&lt;/p&gt;&lt;p&gt;You have been invited to join the FindMe group «%1$s».&lt;/p&gt;&lt;p&gt;&lt;a href="%3$s"&gt;Accept or decline the invitation (opens FindMe)&lt;/a&gt;&lt;/p&gt;&lt;p&gt;If the link is not clickable, copy it (&lt;code&gt;%2$s&lt;/code&gt;) and paste it into your browser\'s address bar — it will open FindMe directly.&lt;/p&gt;&lt;p&gt;— FindMe&lt;/p&gt;</string>
+    <string name="email_subject">HopMap — invitation to join the group «%1$s»</string>
+    <string name="email_body">Hello,\n\nYou have been invited to join the HopMap group «%1$s».\n\nOpen this link on your phone (with the HopMap app installed) to accept or decline the invitation:\n\n%2$s\n\nIf the link is not clickable in your mail app, copy it and paste it into your browser\'s address bar — it will open HopMap directly.\n\n— HopMap</string>
+    <string name="email_body_html">&lt;p&gt;Hello,&lt;/p&gt;&lt;p&gt;You have been invited to join the HopMap group «%1$s».&lt;/p&gt;&lt;p&gt;&lt;a href="%3$s"&gt;Accept or decline the invitation (opens HopMap)&lt;/a&gt;&lt;/p&gt;&lt;p&gt;If the link is not clickable, copy it (&lt;code&gt;%2$s&lt;/code&gt;) and paste it into your browser\'s address bar — it will open HopMap directly.&lt;/p&gt;&lt;p&gt;— HopMap&lt;/p&gt;</string>
     <string name="no_mail_app">No e-mail app installed on this device — copy the invite link instead (tap the group name above).</string>
     <string name="group_section">Create a group</string>
     <string name="group_name_hint">Group name</string>
@@ -168,7 +176,7 @@
     <string name="signup_murena">Create a Murena account</string>
 
     <!-- Solo mode (ADR 15) and first launch -->
-    <string name="welcome_title">Welcome to FindMe</string>
+    <string name="welcome_title">Welcome to HopMap</string>
     <string name="welcome_message">Sign in to your Murena account to record your personal trace, or join a group with an invite link.</string>
     <string name="welcome_login">Sign in to Murena</string>
     <string name="welcome_join">Join a group</string>
@@ -197,7 +205,7 @@
     <string name="pair_desktop_scan_prompt">Scan the QR code shown by the desktop app</string>
     <string name="pair_desktop_done">Paired! Compare this fingerprint with the one shown on the desktop app:\n\n%1$s</string>
     <string name="menu_help">Help — guided tour</string>
-    <string name="tour_title">Getting started with FindMe (%1$d/%2$d)</string>
+    <string name="tour_title">Getting started with HopMap (%1$d/%2$d)</string>
     <string name="tour_next">Next</string>
     <string name="tour_done">Done</string>
     <string name="tour_skip">Skip tour</string>
@@ -214,7 +222,7 @@
     <string name="status_group_off">No group shared</string>
     <string name="status_tip_loc_on">📍 Location: active (GPS or network). Used to record your position.</string>
     <string name="status_tip_loc_off">📍 Location: inactive (missing permission or GPS off). Tap to re-enable.</string>
-    <string name="status_tip_account_on">☁️ Murena account: connected (%1$s). Your private trace is stored in FindMe/solo/.</string>
+    <string name="status_tip_account_on">☁️ Murena account: connected (%1$s). Your private trace is stored in HopMap/solo/.</string>
     <string name="status_tip_account_off">☁️ Murena account: not connected. Sign in to record your trace (Settings menu).</string>
     <string name="status_tip_group_on">👥 Group: “%1$s” — your latest position is shared with its members.</string>
     <string name="status_tip_group_off">👥 Group: none. Only your private (solo) trace is active; join or create a group to share.</string>

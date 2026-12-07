@@ -14,5 +14,5 @@ dependencyResolutionManagement {
         maven("https://jitpack.io")
     }
 }
-rootProject.name = "FindMe"
+rootProject.name = "HopMap"
 include(":app")

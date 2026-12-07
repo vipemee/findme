@@ -1,4 +1,4 @@
-# FindMe Architecture — MVP (Murena Workspace backend)
+# HopMap Architecture — MVP (Murena Workspace backend)
 
 Group location sharing, end-to-end encrypted, **without a dedicated server**: storage and relay go
 through **Murena Workspace (Nextcloud)** via WebDAV + public links, as in the previous ShareMyLoc
@@ -16,12 +16,12 @@ project. No personal hosting is needed for the MVP.
 ┌────────────────┐   HTTPS (WebDAV + OCS)   ┌─────────────────────────────┐
 │  App Android   │ ◄──────────────────────► │  Murena Workspace           │
 │  (Kotlin,      │   MLS-encrypted blobs    │  (Nextcloud, murena.io      │
-│   org.findme.app│  + metadata only        │   or self-hosted instance)  │
+│   io.github.vipemee.hopmap│  + metadata only        │   or self-hosted instance)  │
 └────────────────┘                          │  folder shared via public   │
                                             │  editable link (WebDAV)     │
                                             └─────────────────────────────┘
         ▲
-        │ lien d'invitation findme://join#... (QR) — membres sans compte Murena
+        │ lien d'invitation hopmap://join#... (QR) — membres sans compte Murena
         │ (token du lien public en identifiant WebDAV, aucun compte requis)
 ```
 
@@ -31,7 +31,7 @@ is stored on the server.
 
 ## 2. End-to-end encryption: MLS (RFC 9420)
 
-Each FindMe group = one **MLS group**, as decided (ADR 6).
+Each HopMap group = one **MLS group**, as decided (ADR 6).
 
 - The group creator creates the MLS group locally (mls-kmp on Android, pure Kotlin — ADR 15).
 - MLS messages (KeyPackage, Welcome, Commit, Proposal) are relayed **as encrypted/opaque files**
@@ -53,7 +53,7 @@ Two profiles, no Murena account password ever entered in the app:
    from ShareMyLoc) → **revocable app password**, used as Basic Auth on WebDAV to create the
    group folder and the **editable public share** via the OCS API (`shareType=3`,
    `permissions=15` = read+write+create+delete, optional link password).
-2. **Members**: **no account required**. The invitation link `findme://join#...` (QR code) contains
+2. **Members**: **no account required**. The invitation link `hopmap://join#...` (QR code) contains
    the server URL, the public link token and optionally the link password. On the public WebDAV
    endpoint (`/public.php/webdav/`), the **token acts as the identifier** in Basic Auth.
 
@@ -62,17 +62,17 @@ Android Keystore MasterKey, reused from ShareMyLoc). It can be revoked at any ti
 account settings.
 
 **Scope limitation (server-side):** a Nextcloud/Murena app password is *account-wide* — there is
-no per-folder app password, so the grant technically covers the whole workspace. FindMe therefore
+no per-folder app password, so the grant technically covers the whole workspace. HopMap therefore
 enforces the boundary **client-side**: `WebDavClient` refuses (SecurityException, before any
-network call) any WebDAV/OCS path outside `/FindMe/` in the owner's tree, outside a mounted group
-share (`…/files/<login>/<groupId>`, resolved from `/FindMe/<groupId>`), or outside the bare
-endpoint roots used for connectivity probing. All FindMe data lives under `FindMe/` only.
+network call) any WebDAV/OCS path outside `/HopMap/` in the owner's tree, outside a mounted group
+share (`…/files/<login>/<groupId>`, resolved from `/HopMap/<groupId>`), or outside the bare
+endpoint roots used for connectivity probing. All HopMap data lives under `HopMap/` only.
 
 > Local accounts (email + password): impossible without a dedicated server (ADR 8) → postponed to
 > the "dedicated server" mode in V2. In the MVP, authentication goes exclusively through Murena
 > (creator) or through the public link (members).
 
-## 4. Android client (Kotlin, `org.findme.app`)
+## 4. Android client (Kotlin, `io.github.vipemee.hopmap`)
 
 - **Google-free location**: `LocationManager` (standard API), never `passive`, never the Play
   Services Fused Location. "Now" location: logic reused from ShareMyLoc (last location reused if
@@ -129,14 +129,14 @@ finding a phone is another group member's Android app.
   on the Android side).
 - **Known limits of the Murena backend**: instance throughput/quotas (Murena free tier), possible
   disabling of editable public links by the instance admin, no push.
-- **Sealed blob risk (ADR 16)**: `FindMe/solo/keystore.sealed` (trace encrypted with a key derived
+- **Sealed blob risk (ADR 16)**: `HopMap/solo/keystore.sealed` (trace encrypted with a key derived
   from the Murena password) is hosted on the Murena server. An attacker compromising this server
   can attempt an **offline brute-force of the Murena password** against this blob — the same risk
   accepted by Nextcloud's E2E encryption, which relies on the same principle. Countermeasure: a
   strong Murena password. The WebDAV app password CANNOT be used as a sealing secret (it transits
   to the server in a Basic header). On the phone, the "remember" option stores the password
   encrypted at rest (EncryptedSharedPreferences / Keystore): local risk only. Apart from that,
-  FindMe does not weaken account protection: separate, revocable WebDAV app password, MLS keys in
+  HopMap does not weaken account protection: separate, revocable WebDAV app password, MLS keys in
   the Keystore (non-exportable).
 
 ## 8. Roadmap
@@ -155,4 +155,4 @@ finding a phone is another group member's Android app.
 (Docker Compose: PostgreSQL + ntfy + server) remain in the repository for V2: they bring
 real-time (WebSocket), push (UnifiedPush/ntfy), server-side retention purge, local accounts and
 CORS for the web app. The Android client will have to support both backends (Murena WebDAV /
-FindMe API) behind an abstract storage interface.
+HopMap API) behind an abstract storage interface.

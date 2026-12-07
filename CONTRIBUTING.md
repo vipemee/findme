@@ -1,12 +1,12 @@
-# Contribuer à FindMe
+# Contribuer à HopMap
 
-Merci de votre intérêt pour FindMe ! Le projet est en phase de démarrage : toute contribution est la
+Merci de votre intérêt pour HopMap ! Le projet est en phase de démarrage : toute contribution est la
 bienvenue — code, documentation, tests, traductions, rapports de bug.
 
 ## Organisation du dépôt (monorepo)
 
 - `server/` — backend Node.js + TypeScript + PostgreSQL (Fastify, Prisma)
-- `android/` — client Android Kotlin (`org.findme.app`)
+- `android/` — client Android Kotlin (`io.github.vipemee.hopmap`)
 - `docker/` — déploiement auto-hébergé (Docker Compose)
 - `docs/` — architecture et décisions
 

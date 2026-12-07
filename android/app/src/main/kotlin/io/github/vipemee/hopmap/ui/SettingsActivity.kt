@@ -1,0 +1,596 @@
+package io.github.vipemee.hopmap.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.MenuItem
+import android.widget.ArrayAdapter
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import io.github.vipemee.hopmap.R
+import org.json.JSONArray
+import org.json.JSONObject
+import io.github.vipemee.hopmap.auth.MurenaClient
+import io.github.vipemee.hopmap.auth.SecureStore
+import io.github.vipemee.hopmap.databinding.ActivitySettingsBinding
+import io.github.vipemee.hopmap.mls.GroupConfig
+import io.github.vipemee.hopmap.mls.GroupRepository
+import io.github.vipemee.hopmap.mls.GroupRole
+import io.github.vipemee.hopmap.mls.MlsEngineUnavailableException
+import io.github.vipemee.hopmap.mls.MlsEngines
+import io.github.vipemee.hopmap.sync.GroupSync
+import io.github.vipemee.hopmap.sync.SoloSync
+import io.github.vipemee.hopmap.util.LogFile
+import io.github.vipemee.hopmap.webdav.DavCredentials
+import io.github.vipemee.hopmap.webdav.WebDavClient
+
+/**
+ * App settings.
+ *
+ * - "General" section (all): position history depth kept on the server
+ *   (applied to the active group session and used as the default when creating a group),
+ *   and clearing the local session.
+ * - "Group administration" section (admin only): copy the invite link,
+ *   process join requests (KeyPackages -> Welcome/Commit MLS), view members,
+ *   exclude a member (MLS rekey + deletion of their files).
+ */
+class SettingsActivity : AppCompatActivity() {
+
+    companion object {
+        private const val TAG = "SettingsActivity"
+    }
+
+    private lateinit var binding: ActivitySettingsBinding
+    private val dav = WebDavClient()
+    private val uiScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+
+    override fun onDestroy() {
+        uiScope.cancel()
+        super.onDestroy()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        LogFile.init(this)
+        binding = ActivitySettingsBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        supportActionBar?.setDisplayHomeAsUpEnabled(true)
+        supportActionBar?.title = getString(R.string.settings_title)
+        handlePairingDeepLink(intent)
+
+        // --- General: history depth ---
+        val labels = resources.getStringArray(R.array.retention_labels)
+        val values = resources.getIntArray(R.array.retention_values)
+        binding.spinnerRetention.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            labels,
+        )
+        val current = SecureStore.loadUserRetentionDays(this)
+        binding.spinnerRetention.setSelection(values.indexOf(current).coerceAtLeast(0))
+        binding.spinnerRetention.onItemSelectedListener =
+            object : android.widget.AdapterView.OnItemSelectedListener {
+                private var first = true
+                override fun onItemSelected(
+                    parent: android.widget.AdapterView<*>?,
+                    view: android.view.View?,
+                    position: Int,
+                    id: Long,
+                ) {
+                    if (first) { // don't re-apply the initial value on load
+                        first = false
+                        return
+                    }
+                    val days = values[position]
+                    SecureStore.saveUserRetentionDays(this@SettingsActivity, days)
+                    applyRetentionToSession(days)
+                    binding.tvStatus.text = getString(R.string.history_depth) + " : " + labels[position]
+                }
+
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            }
+
+        // --- Position frequency per condition (AdaptiveInterval presets) ---
+        val presetLabels = resources.getStringArray(R.array.interval_preset_labels)
+        fun setupFreqSpinner(spinner: android.widget.Spinner, currentIdx: Int, onPick: (Int) -> Unit) {
+            spinner.adapter = android.widget.ArrayAdapter(
+                this, android.R.layout.simple_spinner_dropdown_item, presetLabels,
+            )
+            spinner.setSelection(currentIdx.coerceIn(presetLabels.indices))
+            spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                private var first = true
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                    if (first) { first = false; return }
+                    onPick(position)
+                }
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            }
+        }
+        val ranges = SecureStore.loadIntervalPresets(this)
+        setupFreqSpinner(binding.spinnerFreqVehicle, ranges.vehicleIdx) { savePresets(it, ranges.walkingIdx, ranges.stoppedIdx) }
+        setupFreqSpinner(binding.spinnerFreqWalking, ranges.walkingIdx) { savePresets(ranges.vehicleIdx, it, ranges.stoppedIdx) }
+        setupFreqSpinner(binding.spinnerFreqStopped, ranges.stoppedIdx) { savePresets(ranges.vehicleIdx, ranges.walkingIdx, it) }
+        // Stopped-motion heartbeat: shared position datetime refresh WITHOUT a GPS fix
+        // (separate interval, can be much shorter than the stopped GPS fix interval).
+        setupFreqSpinner(binding.spinnerFreqHeartbeat, SecureStore.loadStoppedHeartbeatIdx(this)) {
+            SecureStore.saveStoppedHeartbeatIdx(this, it)
+        }
+
+        // --- Location & map reference values (AGENTS.md rule: settings, never constants) ---
+        setupLocationSettings()
+
+        // --- Danger zone: delete the whole trace (local cache + Murena backup) ---
+        binding.btnDeleteTrace.setOnClickListener { confirmDeleteTrace() }
+
+        // --- Diagnostic backup export (share sheet: LocalSend, mail, …) ---
+        binding.btnExportBackup.setOnClickListener { exportBackupWithConsent() }
+
+        // --- Desktop pairing: enter the 6-digit code shown by the viewer ---
+        binding.btnPairDesktop.setOnClickListener { promptPairingCode() }
+    }
+
+    /**
+     * Pairing dialog: 6-digit code from the desktop app. The pairing file id is
+     * auto-detected when exactly one request is pending (the field is then hidden);
+     * it can also come from a hopmap-pair:// deep link or a scanned QR.
+     */
+    private fun promptPairingCode(prefillId: String? = null) {
+        // Publish our identity public key so the viewer can fetch it automatically.
+        uiScope.launch(Dispatchers.IO) { io.github.vipemee.hopmap.pairing.Pairing.publishIdentityPub(this@SettingsActivity) }
+        if (prefillId == null) {
+            scanPairingQr() // QR code is the main pairing path
+        } else {
+            showPairingDialog(prefillId)
+        }
+    }
+
+    /** Code dialog (fallback when the QR scan is cancelled, or after a hopmap-pair:// deep link). */
+    private fun showPairingDialog(prefillId: String?) {
+        val codeInput = android.widget.EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = getString(R.string.pair_desktop_code)
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(if (prefillId != null) R.string.pair_desktop_code_title else R.string.pair_desktop_title)
+            .setMessage(R.string.pair_desktop_hint)
+            .setView(codeInput)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                // fileId null → the single pending pairing request is auto-detected.
+                completePairing(codeInput.text.toString().trim(), prefillId)
+            }
+            .setNeutralButton(R.string.pair_desktop_scan_qr) { _, _ -> scanPairingQr() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+        // After a QR scan the only missing input is the code: focus it.
+        if (prefillId != null) codeInput.requestFocus()
+    }
+
+    /** Launches the QR scanner; the viewer's QR carries hopmap-pair://<file-id> (public material only). */
+    private fun scanPairingQr() {
+        com.google.zxing.integration.android.IntentIntegrator(this)
+            .setDesiredBarcodeFormats(com.google.zxing.integration.android.IntentIntegrator.QR_CODE)
+            .setPrompt(getString(R.string.pair_desktop_scan_prompt))
+            .setBeepEnabled(false)
+            .initiateScan()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        val result = com.google.zxing.integration.android.IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
+        if (result != null) {
+            if (result.contents != null) {
+                // Never log QR contents (pairing ids/codes, A1-10).
+                LogFile.log("SettingsActivity", "pairing QR scanned")
+                handlePairingUri(result.contents, fromInAppScanner = true)
+            }
+            return
+        }
+        if (requestCode == com.google.zxing.integration.android.IntentIntegrator.REQUEST_CODE) {
+            // Scan cancelled without a result: fall back to the manual code dialog.
+            showPairingDialog(null)
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    /**
+     * Handles a pairing URI (QR scan or hopmap-pair:// deep link):
+     * hopmap-pair://<file-id> or hopmap-pair://<file-id>?code=<6 digits>.
+     * A1-2: a code is accepted ONLY from the in-app scanner, and even then the user confirms
+     * first. A hopmap-pair:// deep link (any app or web page can fire one) never completes
+     * pairing: it only opens the code dialog with the id pre-filled, the user types the code.
+     */
+    private fun handlePairingUri(raw: String, fromInAppScanner: Boolean) {
+        val body = raw.removePrefix("hopmap-pair://")
+        val id = body.substringBefore('?').substringBefore('/').trim().ifEmpty { null }
+        val code = body.substringAfter('?', "").split('&')
+            .firstOrNull { it.startsWith("code=") }
+            ?.removePrefix("code=")?.trim()
+        if (fromInAppScanner && code != null && Regex("^\\d{6}$").matches(code)) {
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(R.string.pair_desktop_title)
+                .setMessage(R.string.pair_confirm_msg)
+                .setPositiveButton(R.string.pair_confirm_ok) { _, _ -> completePairing(code, id) }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        } else {
+            showPairingDialog(id)
+        }
+    }
+
+    /** Runs the pairing in the background and shows the result (or the failure toast). */
+    private fun completePairing(code: String, fileId: String?) {
+        uiScope.launch(Dispatchers.IO) {
+            val result = try {
+                io.github.vipemee.hopmap.pairing.Pairing.completePairing(this@SettingsActivity, code, fileId)
+            } catch (e: Exception) {
+                LogFile.log("SettingsActivity", "pairing failed: ${e.stackTraceToString()}")
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(this@SettingsActivity, "Pairing failed: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+                return@launch
+            }
+            withContext(Dispatchers.Main) {
+                androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
+                    .setTitle(R.string.pair_desktop_title)
+                    .setMessage(getString(R.string.pair_desktop_done, result.fingerprint))
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handlePairingDeepLink(intent)
+    }
+
+    /** hopmap-pair:// deep link (viewer QR): QR-only pairing if it carries the code, else code dialog. */
+    private fun handlePairingDeepLink(intent: android.content.Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme != "hopmap-pair") return
+        val raw = uri.toString()
+        intent.data = null
+        handlePairingUri(raw, fromInAppScanner = false)
+    }
+
+    /**
+     * Consent dialog: one checkbox per data category (trace OFF by default), then the
+     * selected categories are exported and shared via the system share sheet.
+     */
+    private fun exportBackupWithConsent() {
+        val categories = listOf(
+            R.string.export_cat_device to "device",
+            R.string.export_cat_sensors to "sensors",
+            R.string.export_cat_settings to "settings",
+            R.string.export_cat_events to "events",
+            R.string.export_cat_log to "log",
+            R.string.export_cat_trace to "trace",
+        )
+        val boxes = mutableListOf<android.widget.CheckBox>()
+        val layout = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(48, 16, 48, 0)
+        }
+        for ((labelRes, key) in categories) {
+            val cb = android.widget.CheckBox(this).apply {
+                text = getString(labelRes)
+                isChecked = key != "trace" // trace is opt-in (privacy)
+                tag = key
+            }
+            boxes.add(cb)
+            layout.addView(cb)
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.export_backup_title)
+            .setMessage(R.string.export_backup_consent)
+            .setView(layout)
+            .setPositiveButton(R.string.export_backup_share) { _, _ ->
+                val selected = boxes.filter { it.isChecked }.map { it.tag as String }.toSet()
+                // 2 MB log + traces + toString(2): built and written on IO, never on the UI thread.
+                binding.tvStatus.text = getString(R.string.export_backup_in_progress)
+                uiScope.launch(Dispatchers.IO) {
+                    val file = try {
+                        writeBackupFile(buildDiagnosticReport(selected))
+                    } catch (e: Exception) {
+                        LogFile.log(TAG, "backup build error: ${e.message}")
+                        null
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (file != null) shareBackup(file)
+                        else Toast.makeText(this@SettingsActivity, R.string.export_backup_failed, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun buildDiagnosticReport(selected: Set<String>): String {
+        val pm = packageManager
+        val pi = try { pm.getPackageInfo(packageName, 0) } catch (e: Exception) { null }
+        val versionName = pi?.versionName ?: "?"
+        val versionCode = pi?.longVersionCode ?: 0L
+
+        // Device + performance
+        val am = getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val mem = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        val device = JSONObject().apply {
+            put("manufacturer", android.os.Build.MANUFACTURER)
+            put("model", android.os.Build.MODEL)
+            put("device", android.os.Build.DEVICE)
+            put("android", android.os.Build.VERSION.RELEASE)
+            put("sdkInt", android.os.Build.VERSION.SDK_INT)
+            put("abi", android.os.Build.SUPPORTED_ABIS.joinToString(","))
+            put("cores", Runtime.getRuntime().availableProcessors())
+            put("totalRamMb", mem.totalMem / (1024 * 1024))
+        }
+
+        // Sensors (count + names, capped) + location providers
+        val sm = getSystemService(android.content.Context.SENSOR_SERVICE) as android.hardware.SensorManager
+        val sensors = sm.getSensorList(android.hardware.Sensor.TYPE_ALL)
+        val sensorInfo = JSONObject().apply {
+            put("count", sensors.size)
+            put("names", JSONArray(sensors.take(60).map { it.name }))
+        }
+        val lm = getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
+        val providers = JSONArray(lm.getProviders(true).map { p ->
+            JSONObject().apply {
+                put("name", p)
+                put("enabled", lm.isProviderEnabled(p))
+            }
+        })
+
+        // App settings + state
+        val ranges = SecureStore.loadIntervalPresets(this)
+        val presetLabels = resources.getStringArray(R.array.interval_preset_labels)
+        val settings = JSONObject().apply {
+            put("retentionDays", SecureStore.loadUserRetentionDays(this@SettingsActivity))
+            put("intervalVehicle", presetLabels[ranges.vehicleIdx.coerceIn(presetLabels.indices)])
+            put("intervalWalking", presetLabels[ranges.walkingIdx.coerceIn(presetLabels.indices)])
+            put("intervalStopped", presetLabels[ranges.stoppedIdx.coerceIn(presetLabels.indices)])
+            put("locationTimeoutS", SecureStore.loadLocationTimeoutS(this@SettingsActivity))
+            put("locationMaxWaitMs", SecureStore.loadLocationMaxWaitMs(this@SettingsActivity))
+            put("goodAccuracyM", SecureStore.loadGoodAccuracyM(this@SettingsActivity))
+            put("fusedIntervalMs", SecureStore.loadFusedIntervalMs(this@SettingsActivity))
+            put("fusedMinIntervalMs", SecureStore.loadFusedMinIntervalMs(this@SettingsActivity))
+            put("maxAccuracyM", SecureStore.loadMaxAccuracyM(this@SettingsActivity))
+            put("maxSpeedMps", SecureStore.loadMaxSpeedMps(this@SettingsActivity))
+            put("stationaryMarginM", SecureStore.loadStationaryMarginM(this@SettingsActivity))
+            put("vehicleSpeedMps", SecureStore.loadVehicleSpeedMps(this@SettingsActivity))
+            put("walkingSpeedMps", SecureStore.loadWalkingSpeedMps(this@SettingsActivity))
+            put("stillThresholdMps2", SecureStore.loadStillThresholdMps2(this@SettingsActivity))
+            put("stillAfterMs", SecureStore.loadStillAfterMs(this@SettingsActivity))
+            put("speedMaxAgeMs", SecureStore.loadSpeedMaxAgeMs(this@SettingsActivity))
+            put("movementUpgradeConfirmMs", SecureStore.loadMovementUpgradeConfirmMs(this@SettingsActivity))
+            put("movementDowngradeAfterMs", SecureStore.loadMovementDowngradeAfterMs(this@SettingsActivity))
+            put("movementState", SecureStore.loadMovementClass(this@SettingsActivity))
+            put("mapPollMs", SecureStore.loadMapPollMs(this@SettingsActivity))
+            put("traceMinWidthM", SecureStore.loadTraceMinWidthM(this@SettingsActivity))
+            put("murenaHttpTimeoutMs", SecureStore.loadMurenaHttpTimeoutMs(this@SettingsActivity))
+            put("davHttpTimeoutMs", SecureStore.loadDavHttpTimeoutMs(this@SettingsActivity))
+            put("loginPollIntervalMs", SecureStore.loadLoginPollIntervalMs(this@SettingsActivity))
+            put("loginPollMaxAttempts", SecureStore.loadLoginPollMaxAttempts(this@SettingsActivity))
+            put("recordingActive", SecureStore.loadSharingActive(this@SettingsActivity))
+            put("hasMurenaAccount", SecureStore.loadAccount(this@SettingsActivity) != null)
+            put("hasGroup", SecureStore.loadGroupSession(this@SettingsActivity) != null)
+        }
+
+        // Diagnostic log (capped)
+        val logText = try {
+            val f = java.io.File(filesDir, "hopmap.log")
+            if (f.exists()) f.readText().takeLast(200_000) else ""
+        } catch (e: Exception) {
+            ""
+        }
+
+        return JSONObject().apply {
+            put("app", JSONObject().put("name", "HopMap").put("version", versionName).put("versionCode", versionCode))
+            put("exportedAt", GroupRepository.isoNow())
+            if ("device" in selected) put("device", device)
+            if ("sensors" in selected) {
+                put("sensors", sensorInfo)
+                put("locationProviders", providers)
+            }
+            if ("settings" in selected) put("settings", settings)
+            if ("events" in selected) put("events", SecureStore.loadEvents(this@SettingsActivity)) // recording on/off, manual refreshes, with timestamps
+            if ("log" in selected) put("diagnosticLog", logText)
+            if ("trace" in selected) {
+                // Opt-in only: the actual positions (filtered trace + raw measurements).
+                put("traceFiltered", SecureStore.loadOwnTrace(this@SettingsActivity))
+                put("traceRaw", SecureStore.loadOwnTraceRaw(this@SettingsActivity))
+            }
+        }.toString(2)
+    }
+
+    /** Writes the report to the cache and opens the system share sheet (LocalSend, mail, …). */
+    private fun writeBackupFile(report: String): java.io.File {
+        val dir = java.io.File(cacheDir, "exports").apply { mkdirs() }
+        return java.io.File(dir, "hopmap-backup-${System.currentTimeMillis()}.json").also { it.writeText(report) }
+    }
+
+    private fun shareBackup(f: java.io.File) {
+        try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "io.github.vipemee.hopmap.fileprovider", f)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "application/json"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send, getString(R.string.export_backup)))
+            binding.tvStatus.text = getString(R.string.export_backup_done, f.name)
+        } catch (e: Exception) {
+            LogFile.log(TAG, "shareBackup error: ${e.message}")
+            Toast.makeText(this, "Export failed: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Confirmation dialog, then deletion of the local trace and of HopMap/solo/ on Murena. */
+    private fun confirmDeleteTrace() {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.delete_all_trace)
+            .setMessage(R.string.delete_all_trace_confirm)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                binding.btnDeleteTrace.isEnabled = false
+                // Activity scope, but the deletion itself must not be cut halfway if the user
+                // leaves the screen: NonCancellable; the UI update is skipped once destroyed.
+                uiScope.launch(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                    var serverNote = ""
+                    try {
+                        val account = SecureStore.loadAccount(this@SettingsActivity)
+                        if (account != null) {
+                            val dav = io.github.vipemee.hopmap.webdav.WebDavClient()
+                            val base = dav.findAccountBase(
+                                account.server,
+                                io.github.vipemee.hopmap.webdav.DavCredentials.Account(account.loginName, account.appPassword),
+                            )
+                            SoloSync.prepare(
+                                this@SettingsActivity, dav, account, base,
+                                SecureStore.getOrCreateMemberId(this@SettingsActivity),
+                            ).deleteAllServerSide()
+                            serverNote = " (+ Murena backup)"
+                        }
+                    } catch (e: Exception) {
+                        LogFile.log(TAG, "deleteAllServerSide error: ${e.message}")
+                        serverNote = " (Murena backup deletion failed: ${e.message})"
+                    }
+                    SecureStore.clearOwnTrace(this@SettingsActivity)
+                    withContext(Dispatchers.Main) {
+                        if (isDestroyed) return@withContext
+                        binding.btnDeleteTrace.isEnabled = true
+                        binding.tvStatus.text = getString(R.string.delete_all_trace_done) + serverNote
+                        Toast.makeText(this@SettingsActivity, R.string.delete_all_trace_done, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (item.itemId == android.R.id.home) {
+            finish()
+            return true
+        }
+        return super.onOptionsItemSelected(item)
+    }
+
+    private fun savePresets(vehicleIdx: Int, walkingIdx: Int, stoppedIdx: Int) {
+        SecureStore.saveIntervalPresets(this, vehicleIdx, walkingIdx, stoppedIdx)
+    }
+
+    /**
+     * Builds the numeric rows of the "Location & map" section: each row is a label + an
+     * editable field pre-filled with the current setting, saved as soon as it parses to a
+     * positive number.
+     */
+    private fun setupLocationSettings() {
+        val container = binding.llLocationSettings
+        fun numRow(labelRes: Int, current: Double, save: (Double) -> Unit) {
+            val tv = android.widget.TextView(this).apply {
+                text = getString(labelRes)
+                textSize = 14f
+                setPadding(0, 12, 0, 2)
+            }
+            val et = android.widget.EditText(this).apply {
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                setText(String.format(java.util.Locale.US, "%.6g", current))
+                setSingleLine(true)
+            }
+            et.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    val v = s?.toString()?.trim()?.toDoubleOrNull() ?: return
+                    if (v > 0) save(v)
+                }
+            })
+            container.addView(tv)
+            container.addView(et)
+        }
+        numRow(R.string.set_location_timeout, SecureStore.loadLocationTimeoutS(this).toDouble()) {
+            SecureStore.saveLocationTimeoutS(this, it.toLong())
+        }
+        numRow(R.string.set_max_wait, SecureStore.loadLocationMaxWaitMs(this) / 1000.0) {
+            SecureStore.saveLocationMaxWaitMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_good_accuracy, SecureStore.loadGoodAccuracyM(this).toDouble()) {
+            SecureStore.saveGoodAccuracyM(this, it.toFloat())
+        }
+        numRow(R.string.set_fused_interval, SecureStore.loadFusedIntervalMs(this) / 1000.0) {
+            SecureStore.saveFusedIntervalMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_max_accuracy, SecureStore.loadMaxAccuracyM(this).toDouble()) {
+            SecureStore.saveMaxAccuracyM(this, it.toFloat())
+        }
+        numRow(R.string.set_max_speed, SecureStore.loadMaxSpeedMps(this).toDouble()) {
+            SecureStore.saveMaxSpeedMps(this, it.toFloat())
+        }
+        numRow(R.string.set_vehicle_speed, SecureStore.loadVehicleSpeedMps(this).toDouble()) {
+            SecureStore.saveVehicleSpeedMps(this, it.toFloat())
+        }
+        numRow(R.string.set_walking_speed, SecureStore.loadWalkingSpeedMps(this).toDouble()) {
+            SecureStore.saveWalkingSpeedMps(this, it.toFloat())
+        }
+        numRow(R.string.set_still_threshold, SecureStore.loadStillThresholdMps2(this).toDouble()) {
+            SecureStore.saveStillThresholdMps2(this, it.toFloat())
+        }
+        numRow(R.string.set_still_after, SecureStore.loadStillAfterMs(this) / 1000.0) {
+            SecureStore.saveStillAfterMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_speed_max_age, SecureStore.loadSpeedMaxAgeMs(this) / 1000.0) {
+            SecureStore.saveSpeedMaxAgeMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_upgrade_confirm, SecureStore.loadMovementUpgradeConfirmMs(this) / 1000.0) {
+            SecureStore.saveMovementUpgradeConfirmMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_downgrade_after, SecureStore.loadMovementDowngradeAfterMs(this) / 1000.0) {
+            SecureStore.saveMovementDowngradeAfterMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_map_poll, SecureStore.loadMapPollMs(this) / 1000.0) {
+            SecureStore.saveMapPollMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_trace_min_width, SecureStore.loadTraceMinWidthM(this).toDouble()) {
+            SecureStore.saveTraceMinWidthM(this, it.toFloat())
+        }
+        numRow(R.string.set_murena_http_timeout, SecureStore.loadMurenaHttpTimeoutMs(this) / 1000.0) {
+            SecureStore.saveMurenaHttpTimeoutMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_dav_http_timeout, SecureStore.loadDavHttpTimeoutMs(this) / 1000.0) {
+            SecureStore.saveDavHttpTimeoutMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_login_poll_interval, SecureStore.loadLoginPollIntervalMs(this) / 1000.0) {
+            SecureStore.saveLoginPollIntervalMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_login_poll_attempts, SecureStore.loadLoginPollMaxAttempts(this).toDouble()) {
+            SecureStore.saveLoginPollMaxAttempts(this, it.toInt())
+        }
+    }
+
+    /** Applies the history depth to the active group session (server-side purge). */
+    private fun applyRetentionToSession(days: Int) {
+        val session = SecureStore.loadGroupSession(this) ?: return
+        SecureStore.saveGroupSession(this, session.copy(retentionDays = days))
+        // Also updates the local copy of the group config.
+        SecureStore.loadGroupConfig(this)?.let { json ->
+            try {
+                val config = GroupConfig.fromJson(json)
+                if (config.groupId == session.groupId) {
+                    SecureStore.saveGroupConfig(this, config.copy(retentionDays = days).toJson())
+                }
+            } catch (e: Exception) {
+                LogFile.log(TAG, "applyRetention local config: ${e.message}")
+            }
+        }
+    }
+
+    /** Shows the group members — from the local config (fallback: config.bin MLS). */
+}

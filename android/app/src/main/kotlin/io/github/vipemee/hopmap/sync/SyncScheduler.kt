@@ -1,0 +1,462 @@
+package io.github.vipemee.hopmap.sync
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import io.github.vipemee.hopmap.auth.SecureStore
+import io.github.vipemee.hopmap.mls.GroupRepository
+import io.github.vipemee.hopmap.mls.InviteLink
+import io.github.vipemee.hopmap.mls.MlsEngines
+import io.github.vipemee.hopmap.mls.MlsKmpEngine
+import io.github.vipemee.hopmap.util.LogFile
+import io.github.vipemee.hopmap.webdav.DavCredentials
+import io.github.vipemee.hopmap.webdav.WebDavClient
+
+/**
+ * Periodic background sync (ADR 14 adapted: no push in MVP) via AlarmManager
+ * (framework — no androidx.work dependency): setAlarmClock (fires even in Doze),
+ * network constraint checked on wake-up. The receiver downloads the modified
+ * MLS positions (ETags), applies the messages relayed in mls/, purges the cooperative
+ * history, and — when sharing is active — records a fresh position (daemon mode).
+ *
+ * The wake-up interval is NOT fixed: it is the interval matching the detected movement
+ * (vehicle / walking / stopped) from the user settings — the same rule as the foreground
+ * loop, whether the app is open or not.
+ */
+class SyncReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != ACTION_SYNC) return
+        LogFile.init(context)
+        val appContext = context.applicationContext
+        // goAsync FIRST, then EVERYTHING on IO: onReceive runs on the MAIN thread and must stay
+        // disk-free — EncryptedSharedPreferences reads/writes there (enqueue, logEvent) were the
+        // recurring StrictMode DiskRead/DiskWrite violations causing the ANR/lag.
+        // goAsync also keeps the process alive until the sync coroutine finishes (Doze).
+        val pendingResult = goAsync()
+        val cycle = CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+            try {
+                // Safety net scheduled FIRST, before ANY other disk/Keystore I/O: if the process
+                // is killed mid-cycle (ANR "close"), the consumed alarm is already replaced.
+                SyncScheduler.enqueue(appContext)
+                // The foreground service runs its own loop in this process: the alarm is only its
+                // safety net (re-armed every service cycle). Running a second, concurrent cycle
+                // here would duplicate GPS + network work.
+                if (io.github.vipemee.hopmap.location.LocationForegroundService.running) {
+                    LogFile.log(TAG, "alarm: foreground service running, cycle left to it")
+                    return@launch
+                }
+                SecureStore.logEvent(appContext, "alarm_wake", "state=${SecureStore.loadMovementClass(appContext)}")
+                val now = System.currentTimeMillis()
+                SyncScheduler.checkRecordingGap(appContext, now)
+                // Dedupe double delivery: the setAlarmClock and the setAndAllowWhileIdle
+                // fallback can both fire — a second cycle right after the first is skipped.
+                val sinceLast = now - SecureStore.loadLastCycleTs(appContext)
+                if (sinceLast in 1 until SecureStore.loadMotionCycleMinIntervalMs(appContext)) {
+                    LogFile.log(TAG, "duplicate alarm delivery skipped (${sinceLast / 1000} s since last cycle)")
+                } else if (Heartbeat.isDue(appContext, now)) {
+                    // Stopped motion: refresh the shared position's datetime WITHOUT a GPS
+                    // fix (cheap PUT) — the heartbeat interval can be much shorter than the
+                    // fix interval (separate user setting).
+                    Heartbeat.publish(appContext)
+                    SecureStore.saveNextHbDueTs(appContext, now + io.github.vipemee.hopmap.location.AdaptiveInterval.heartbeatNext(appContext))
+                } else {
+                    runDaemonCycle(appContext)
+                    val state = io.github.vipemee.hopmap.location.MovementState.fromLabel(SecureStore.loadMovementClass(appContext))
+                    SecureStore.saveNextFixDueTs(
+                        appContext,
+                        now + io.github.vipemee.hopmap.location.AdaptiveInterval.next(appContext, state, SecureStore.loadIntervalPresets(appContext)),
+                    )
+                }
+            } catch (e: Exception) {
+                LogFile.log(TAG, "SyncReceiver cycle error: ${e.message}")
+            }
+        }
+        // setAlarmClock is a one-shot alarm: reschedule the next wake-up once the cycle is over
+        // (so it uses the refreshed movement state), whether or not the broadcast is still held.
+        cycle.invokeOnCompletion { SyncScheduler.enqueue(appContext) }
+        // Bounded broadcast: a broadcast that is still open after the budget is an ANR (system
+        // limit ~10-60 s). finish() is called at the budget, but the cycle keeps running on IO;
+        // the next alarm is already armed at the start of the cycle, so a process killed later
+        // loses at most this cycle. The significant-motion wait is NOT done here: the foreground
+        // service arms that trigger in its own loop.
+        CoroutineScope(Dispatchers.IO).launch {
+            withTimeoutOrNull(SecureStore.loadReceiverWorkTimeoutMs(appContext)) { cycle.join() }
+            pendingResult.finish()
+        }
+    }
+
+    /**
+     * One daemon cycle: refresh the movement state, then sync (offline queue, pending join,
+     * group positions, solo purge) and — when sharing is active — record a fresh position.
+     */
+    private suspend fun runDaemonCycle(appContext: Context) {
+        SecureStore.saveLastCycleTs(appContext, System.currentTimeMillis())
+        // Refresh the movement state first, so the next alarm uses the interval matching
+        // the detected movement — the same rule as the foreground loop (app open or closed).
+        try {
+            val moving = io.github.vipemee.hopmap.location.MovementDetector.sampleMotion(appContext)
+            SecureStore.saveMovementState(appContext, moving, SecureStore.loadLastSpeedMps(appContext))
+        } catch (e: Exception) {
+            LogFile.log(TAG, "SyncReceiver movement sample error: ${e.message}")
+        }
+        run {
+            val engine = try {
+                // Cold start from the alarm: HopMapApp restores the MLS state on a background
+                // thread that may not be done yet — wait for it (bounded, user setting).
+                MlsEngines.await(SecureStore.loadEngineInitTimeoutMs(appContext))
+            } catch (e: Exception) {
+                // MLS engine not plugged in yet: log it and let the next cycle retry.
+                LogFile.log(TAG, "SyncReceiver: MLS engine unavailable (${e.message})")
+                return@run
+            }
+            val session = SecureStore.loadGroupSession(appContext)
+            if (session == null) {
+                // Not a group member yet: a join request may have been approved
+                // by the admin in the meantime — try to process the Welcome relayed in mls/.
+                try {
+                    val pending = SecureStore.loadPendingJoin(appContext)
+                    val invite = pending?.let { InviteLink.parse(it.inviteLink) }
+                    if (pending != null && invite != null) {
+                        val accountCreds = SecureStore.loadAccount(appContext)
+                        if (accountCreds != null) {
+                            (engine as? MlsKmpEngine)?.importPendingBundle(pending.bundle)
+                            val dav = WebDavClient()
+                            val account = DavCredentials.Account(accountCreds.loginName, accountCreds.appPassword)
+                            val base = dav.findAccountBase(accountCreds.server, account)
+                            val joined = GroupRepository(dav, engine)
+                                .tryCompletePendingJoin(
+                                    invite,
+                                    SecureStore.getOrCreateMemberId(appContext),
+                                    accountCreds.loginName,
+                                    account,
+                                    accountCreds.server,
+                                    base,
+                                )
+                            if (joined != null) {
+                                SecureStore.saveGroupSession(appContext, joined)
+                                SecureStore.saveMlsState(appContext, engine.exportState())
+                                SecureStore.clearPendingJoin(appContext)
+                                LogFile.log(TAG, "join approved in the background, group ${joined.groupId} joined")
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    LogFile.log(TAG, "SyncReceiver pending join error: ${e.message}")
+                }
+                // Still no group: if a Murena account is configured, do the cooperative purge
+                // of the solo trace (the wake-up triggers no GPS read unless sharing is active).
+                if (SecureStore.loadGroupSession(appContext) == null) {
+                    try {
+                        val account = SecureStore.loadAccount(appContext)
+                        if (account != null) {
+                            val base = WebDavClient().findAccountBase(
+                                account.server,
+                                DavCredentials.Account(account.loginName, account.appPassword),
+                            )
+                            val solo = SoloSync.prepare(
+                                appContext, WebDavClient(), account, base,
+                                SecureStore.getOrCreateMemberId(appContext),
+                            )
+                            // Flushed raw points go to the history only — never overwrite the displayed position.
+                            PositionOutbox.flush(appContext) { pending ->
+                                solo.publishPosition(appContext, pending, currentGeojson = SecureStore.loadOwnLastPosition(appContext) ?: pending)
+                            }
+                            solo.purgeRetention(SecureStore.loadUserRetentionDays(appContext))
+                            // Daemon mode: if sharing is active, the wake-up also
+                            // grabs a GPS position and publishes it (the app doesn't need to be open).
+                            publishCurrentIfSharing(appContext, solo, null)
+                        }
+                    } catch (e: Exception) {
+                        LogFile.log(TAG, "SyncReceiver solo error: ${e.message}")
+                    }
+                }
+                return@run
+            }
+            try {
+                val sync = GroupSync.forSession(WebDavClient(), engine, session, SecureStore.loadAccount(appContext))
+                // Offline queue: re-send pending positions as soon as the
+                // network is back, even if the app is closed.
+                // Flushed raw points go to the history only — never overwrite the displayed position.
+                PositionOutbox.flush(appContext) { pending ->
+                    sync.publishPosition(appContext, pending, currentGeojson = SecureStore.loadOwnLastPosition(appContext) ?: pending)
+                }
+                // Daemon mode: same, the current position is published even with the app closed.
+                val account = SecureStore.loadAccount(appContext)
+                if (account != null) {
+                    try {
+                        val base = WebDavClient().findAccountBase(
+                            account.server,
+                            DavCredentials.Account(account.loginName, account.appPassword),
+                        )
+                        val solo = SoloSync.prepare(appContext, WebDavClient(), account, base, SecureStore.getOrCreateMemberId(appContext))
+                        publishCurrentIfSharing(appContext, solo, sync)
+                    } catch (e: Exception) {
+                        LogFile.log(TAG, "SyncReceiver daemon solo error: ${e.message}")
+                    }
+                } else {
+                    publishCurrentIfSharing(appContext, null, sync)
+                }
+                val points = sync.syncPositions(appContext)
+                sync.purgeRetention()
+                LogFile.log(TAG, "SyncReceiver OK (${points.length()} position(s))")
+            } catch (e: Exception) {
+                LogFile.log(TAG, "SyncReceiver error: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * Daemon mode: if location sharing is active, grabs a fresh position and
+     * publishes it in the account's private folder ([solo], always) and in the shared folder of the
+     * group ([group], latest position only). Called on each alarm wake-up:
+     * the app keeps recording even when closed (the foreground service remains the main
+     * mechanism while the app is open).
+     */
+    private fun publishCurrentIfSharing(
+        context: android.content.Context,
+        solo: SoloSync?,
+        group: GroupSync?,
+    ) {
+        if (!SecureStore.loadSharingActive(context)) return
+        try {
+            val retention = SecureStore.loadUserRetentionDays(context)
+            val loc = io.github.vipemee.hopmap.location.LocationProvider.getFreshLocation(context) { provisional ->
+                // Coarse provisional fixes go to the RAW trace verbatim, flagged provisional
+                // (never the filtered one).
+                try {
+                    SecureStore.saveOwnTracePointRaw(
+                        context,
+                        io.github.vipemee.hopmap.location.LocationProvider.stampGeoJson(
+                            io.github.vipemee.hopmap.location.LocationProvider.buildGeoJson(provisional),
+                            SecureStore.loadLastIntervalMs(context),
+                            provisional = true,
+                            movement = SecureStore.loadMovementClass(context),
+                        ),
+                        retention,
+                    )
+                } catch (e: Exception) {
+                    LogFile.log(TAG, "daemon raw provisional point: ${e.message}")
+                }
+            }
+            if (loc.hasSpeed()) {
+                SecureStore.saveMovementState(context, SecureStore.loadLastMoving(context), loc.speed)
+            }
+            // Hardware step counter (free non-wakeup read): delta since the last cycle.
+            val stepsDelta = io.github.vipemee.hopmap.location.StepCounter.sampleDelta(context)
+            // Feed the shared movement state machine (same rule as the foreground loop):
+            // fast upgrade on sustained higher speed, slow downgrade (traffic jam).
+            val machine = io.github.vipemee.hopmap.location.MovementStateMachine(
+                state = io.github.vipemee.hopmap.location.MovementState.fromLabel(SecureStore.loadMovementClass(context)),
+                candidate = SecureStore.loadMovementCandidate(context)?.let { io.github.vipemee.hopmap.location.MovementState.fromLabel(it) },
+                candidateSinceMs = SecureStore.loadMovementCandidateSince(context),
+            )
+            // Age of the fix carrying the speed (a last-known fallback can be minutes old).
+            val speedAgeMs = if (loc.hasSpeed()) (System.currentTimeMillis() - loc.time).coerceAtLeast(0L) else Long.MAX_VALUE
+            val prevState = machine.state
+            machine.evaluate(
+                moving = SecureStore.loadLastMoving(context),
+                speedMps = if (loc.hasSpeed()) loc.speed else null,
+                speedAgeMs = speedAgeMs,
+                nowMs = System.currentTimeMillis(),
+                vehicleSpeedMps = SecureStore.loadVehicleSpeedMps(context),
+                walkingSpeedMps = SecureStore.loadWalkingSpeedMps(context),
+                speedMaxAgeMs = SecureStore.loadSpeedMaxAgeMs(context),
+                upgradeConfirmMs = SecureStore.loadMovementUpgradeConfirmMs(context),
+                downgradeAfterMs = SecureStore.loadMovementDowngradeAfterMs(context),
+                stepsDelta = stepsDelta,
+            )
+            SecureStore.saveMovementClass(context, machine.state.label, machine.candidate?.label, machine.candidateSinceMs)
+            if (machine.state != prevState) {
+                val detail = "${prevState.label}->${machine.state.label}"
+                LogFile.log(TAG, "daemon movement state change: $detail")
+                SecureStore.logEvent(context, "movement_state", detail)
+                SecureStore.saveOwnTraceEvent(context, "movement_state", detail, retention)
+            }
+            val geojson = io.github.vipemee.hopmap.location.LocationProvider.stampGeoJson(
+                io.github.vipemee.hopmap.location.LocationProvider.buildGeoJson(loc),
+                SecureStore.loadLastIntervalMs(context),
+                movement = machine.state.label,
+                steps = stepsDelta,
+            )
+            // RAW trace always gets the fresh fix.
+            SecureStore.saveOwnTracePointRaw(context, geojson, retention)
+            // Same display policy as the foreground service: the displayed current position is
+            // the fresh fix only if it passes PositionPolicy, else the previous point is kept
+            // (re-stamped with the replaced fix's datetime).
+            val previous = SecureStore.loadOwnLastPosition(context)
+            val current = io.github.vipemee.hopmap.location.PositionPolicy.displayedCurrent(
+                context, previous, geojson, moving = SecureStore.loadLastMoving(context),
+            )
+            SecureStore.saveOwnLastPosition(context, current)
+            if (current != previous) {
+                SecureStore.saveOwnTracePoint(context, current, retention)
+            }
+            try {
+                solo?.publishPosition(context, geojson, currentGeojson = current)
+            } catch (e: Exception) {
+                PositionOutbox.enqueue(context, geojson)
+                LogFile.log(TAG, "daemon solo queued: ${e.message}")
+            }
+            try {
+                group?.publishPosition(context, geojson, currentGeojson = current)
+            } catch (e: Exception) {
+                LogFile.log(TAG, "daemon group failed: ${e.message}")
+            }
+            LogFile.log(TAG, "daemon: position published (app closed)")
+        } catch (e: Exception) {
+            LogFile.log(TAG, "daemon: no position available: ${e.message}")
+        }
+    }
+
+    companion object {
+        private const val TAG = "SyncReceiver"
+        const val ACTION_SYNC = "io.github.vipemee.hopmap.action.SYNC"
+    }
+}
+
+/** Schedules (or reschedules) the periodic sync alarm, Doze-tolerant. */
+object SyncScheduler {
+
+    private const val REQUEST_CODE = 4242
+    private const val REQUEST_CODE_FALLBACK = 4243
+
+    /**
+     * Logs a recording_gap event when the last recorded point is older than
+     * [factor] × the expected interval — events survive log rotation, unlike hopmap.log.
+     */
+    fun checkRecordingGap(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        try {
+            val last = SecureStore.loadOwnLastPosition(context) ?: return
+            val lastTs = io.github.vipemee.hopmap.location.PositionPolicy.timestampMs(last)
+            if (lastTs <= 0) return
+            val interval = SecureStore.loadLastIntervalMs(context)
+            val factor = SecureStore.loadGapDetectFactor(context)
+            if (interval > 0 && nowMs - lastTs > (interval * factor).toLong()) {
+                val gapS = (nowMs - lastTs) / 1000
+                SecureStore.logEvent(context, "recording_gap", "gap=${gapS}s expected=${interval / 1000}s")
+                LogFile.log("SyncScheduler", "recording gap detected: ${gapS}s (expected ~${interval / 1000}s)")
+            }
+        } catch (e: Exception) {
+            LogFile.log("SyncScheduler", "gap check error: ${e.message}")
+        }
+    }
+
+    fun enqueue(context: Context) {
+        // Must NEVER throw: called from the foreground-service loop (uncaught there = crash)
+        // and from the app entry point.
+        try {
+            enqueueSafe(context)
+        } catch (e: Exception) {
+            LogFile.log("SyncScheduler", "enqueue failed (alarm not scheduled): ${e.message}")
+        }
+    }
+
+    private fun enqueueSafe(context: Context) {
+        // Sharing off: no background wakeup at all — the user opens the app to see positions,
+        // and recording/sync only happens while the app runs.
+        if (!SecureStore.loadSharingActive(context)) {
+            cancel(context)
+            return
+        }
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(context, SyncReceiver::class.java).setAction(SyncReceiver.ACTION_SYNC)
+        val pending = PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0),
+        )
+        // No fixed interval: the daemon uses the interval matching the current movement state
+        // (vehicle / walking / stopped, from the shared MovementStateMachine) — the same rule
+        // as the foreground loop, whether the app is open or not.
+        val state = io.github.vipemee.hopmap.location.MovementState.fromLabel(SecureStore.loadMovementClass(context))
+        val now = System.currentTimeMillis()
+        val interval = io.github.vipemee.hopmap.location.AdaptiveInterval.next(
+            context,
+            state,
+            SecureStore.loadIntervalPresets(context),
+        )
+        // Heartbeat-aware scheduling: the alarm fires at the EARLIER of the next full GPS
+        // cycle and the next stopped-motion heartbeat (cheap datetime refresh, no GPS).
+        if (SecureStore.loadNextFixDueTs(context) <= now) {
+            SecureStore.saveNextFixDueTs(context, now + interval)
+        }
+        val hbActive = state == io.github.vipemee.hopmap.location.MovementState.STOPPED
+        if (hbActive && SecureStore.loadNextHbDueTs(context) <= now) {
+            SecureStore.saveNextHbDueTs(context, now + io.github.vipemee.hopmap.location.AdaptiveInterval.heartbeatNext(context))
+        }
+        val hbDue = if (hbActive) SecureStore.loadNextHbDueTs(context) else Long.MAX_VALUE
+        val firstTrigger = minOf(SecureStore.loadNextFixDueTs(context), hbDue).coerceAtLeast(now + 1000L)
+        // setAlarmClock: fires even in Doze (unlike setAndAllowWhileIdle, which deep-Doze can
+        // defer by tens of minutes — that caused long recording gaps). One-shot: rescheduled
+        // by the receiver and by every foreground-service cycle.
+        // User setting (use_alarm_clock): setAlarmClock shows an alarm icon and breaks Doze;
+        // when off, only the setAndAllowWhileIdle alarm below is used.
+        val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+        // Without the fallback alarm below, setAlarmClock is the only wake-up left: force it.
+        val useAlarmClock = SecureStore.loadUseAlarmClock(context) || !exactAllowed
+        if (useAlarmClock) {
+            alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(firstTrigger, pending), pending)
+        } else {
+            alarmManager.cancel(pending)
+        }
+        // FALLBACK alarm with a SEPARATE PendingIntent (AlarmManager keeps one alarm per
+        // PendingIntent): observed on /e/OS — a setAlarmClock alarm was scheduled but never
+        // delivered during a 69-min deep sleep (gap 20:16→21:25 local). setAndAllowWhileIdle
+        // is the other Doze-tolerant type; whichever fires first runs the cycle, the receiver
+        // dedupes a double delivery via last_cycle_ts.
+        val fallback = PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_FALLBACK,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0),
+        )
+        // setAndAllowWhileIdle is an EXACT alarm: on Android 12+ (API 31+) it throws
+        // SecurityException unless the app holds SCHEDULE_EXACT_ALARM/USE_EXACT_ALARM
+        // (canScheduleExactAlarms). Skip the fallback in that case — setAlarmClock above
+        // is always allowed and still fires in Doze.
+        if (exactAllowed) {
+            try {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, firstTrigger, fallback)
+            } catch (e: SecurityException) {
+                LogFile.log("SyncScheduler", "setAndAllowWhileIdle refused: ${e.message}")
+            }
+        } else {
+            LogFile.log("SyncScheduler", "exact alarms not permitted on this device — setAlarmClock only")
+        }
+        val kinds = listOfNotNull(
+            if (useAlarmClock) "setAlarmClock" else null,
+            if (exactAllowed) "setAndAllowWhileIdle" else null,
+        ).joinToString(" + ")
+        LogFile.log("SyncScheduler", "sync alarm scheduled (in ${(firstTrigger - now) / 1000} s, $kinds)")
+    }
+
+    fun cancel(context: Context) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(context, SyncReceiver::class.java).setAction(SyncReceiver.ACTION_SYNC)
+        for (rc in intArrayOf(REQUEST_CODE, REQUEST_CODE_FALLBACK)) {
+            val pending = PendingIntent.getBroadcast(
+                context,
+                rc,
+                intent,
+                PendingIntent.FLAG_NO_CREATE or
+                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0),
+            )
+            if (pending != null) {
+                alarmManager.cancel(pending)
+                pending.cancel()
+            }
+        }
+    }
+}

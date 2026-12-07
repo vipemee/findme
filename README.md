@@ -1,8 +1,8 @@
-# FindMe
+# HopMap
 
 Group location sharing, **end-to-end encrypted**, open source (AGPLv3), **with no Google services**.
 
-FindMe lets a group of people (family, friends, team) share their location live and view a **travel
+HopMap lets a group of people (family, friends, team) share their location live and view a **travel
 history**, with end-to-end encryption: the server can never read the locations ("zero-knowledge"
 architecture). A **web app** (V2) will make it possible to find a lost phone from any browser.
 
@@ -17,7 +17,7 @@ architecture). A **web app** (V2) will make it possible to find a lost phone fro
 - **Sovereignty**: login possible with a **Murena account** (Login Flow v2, no password entered in
   the app), or with a local account on any self-hosted instance.
 
-> FindMe is an independent project, not affiliated with Murena. "Murena" is used only to designate
+> HopMap is an independent project, not affiliated with Murena. "Murena" is used only to designate
 > the optional identity provider.
 
 ## Project status
@@ -35,15 +35,15 @@ architecture). A **web app** (V2) will make it possible to find a lost phone fro
 Monorepo:
 
 ```
-FindMe/
-├── android/   Native Kotlin Android client (org.findme.app) — core of the MVP
+HopMap/
+├── android/   Native Kotlin Android client (io.github.vipemee.hopmap) — core of the MVP
 ├── docs/      Architecture, Murena WebDAV backend, decisions (ADR)
 ├── server/    Dedicated Node+TS+PostgreSQL server (zero-knowledge relay) — V2 option
 └── docker/    Dedicated server deployment (Docker Compose: PostgreSQL + ntfy + server) — V2
 ```
 
 The local **viewer** (webapp on 127.0.0.1 + Electron desktop app with release builds) lives in the
-separate repository [`vipemee/findme-viewer`](https://github.com/vipemee/findme-viewer).
+separate repository [`vipemee/hopmap-viewer`](https://github.com/vipemee/hopmap-viewer).
 
 **MVP: no server to host.** Storage/relay is handled by Murena Workspace (Nextcloud)
 via WebDAV and editable public links; all content is end-to-end encrypted (MLS), Murena only
@@ -55,7 +55,7 @@ decisions made (ADR 14: Murena backend for the MVP).
 
 A **beta version** of the Android app is available for direct download. It is published as a
 **pre-release** on the
-[Releases](https://github.com/vipemee/findme/releases) page of this repository (e.g. `v0.1.0-beta1`).
+[Releases](https://github.com/vipemee/hopmap/releases) page of this repository (e.g. `v0.1.0-beta1`).
 
 ⚠️ This is a **beta**: preferably install it on a test device, and wait for the stable version
 before any critical use.
@@ -75,19 +75,19 @@ offers them to you with one tap.
    application used (F-Droid, the browser, or the file manager). Open **Settings → Apps → Special
    app access → Install unknown apps**, then allow the relevant source.
 3. **Open Obtainium** → tap **"Add app"** (the `+` button) → choose the **"GitHub"** source →
-   enter **`vipemee/findme`** → confirm.
+   enter **`vipemee/hopmap`** → confirm.
 4. Obtainium automatically detects the project's releases → select the most recent
-   **pre-release** (e.g. `v0.1.0-beta1`) that contains a `findme-...apk` file → tap **Install**.
-5. Once installation is complete, open **FindMe** from the app launcher.
+   **pre-release** (e.g. `v0.1.0-beta1`) that contains a `hopmap-...apk` file → tap **Install**.
+5. Once installation is complete, open **HopMap** from the app launcher.
 6. **Updates**: Obtainium regularly checks for new pre-releases; a notification appears when a
    new beta is available → **Update**.
 
 ### Alternative without Obtainium (manual download)
 
 1. On the phone, open in the browser:
-   [github.com/vipemee/findme/releases](https://github.com/vipemee/findme/releases)
+   [github.com/vipemee/hopmap/releases](https://github.com/vipemee/hopmap/releases)
 2. Expand the desired pre-release (e.g. `v0.1.0-beta1`) and tap the
-   **`findme-0.1.0-beta1.apk`** file to download it.
+   **`hopmap-0.1.0-beta1.apk`** file to download it.
 3. Open the downloaded file (notification or file manager) → allow installation from the browser
    if asked → **Install**.
 4. For a later beta: download the new APK again and install it over the existing one (the
@@ -102,7 +102,7 @@ offers them to you with one tap.
 1. The group creator signs in with their **Murena account** in the Android app (Login Flow v2:
    no password entered in the app) and creates the group → the app creates the WebDAV folder and
    the editable public share.
-2. Members receive an **invitation link/QR** (`findme://join#...`) and join **without an account**.
+2. Members receive an **invitation link/QR** (`hopmap://join#...`) and join **without an account**.
 3. Everyone shares their location continuously (MLS-encrypted); 30-day history by default;
    MapLibre/OSM map.
 
@@ -111,8 +111,8 @@ offers them to you with one tap.
 - Android (MVP): open `android/` in Android Studio (minSdk 24, targetSdk 34).
 - Dedicated server (V2): `cd server && npm install && npx prisma migrate dev && npm run dev`;
   deployment: `cd docker && cp .env.example .env && docker compose up -d --build` (behind a TLS
-  reverse proxy in production — FindMe requires HTTPS).
-- Viewer (local webapp / Electron desktop app): separate repo [`vipemee/findme-viewer`](https://github.com/vipemee/findme-viewer) — `npm start` (web), `npm run electron` (desktop), `npm run dist` (release builds).
+  reverse proxy in production — HopMap requires HTTPS).
+- Viewer (local webapp / Electron desktop app): separate repo [`vipemee/hopmap-viewer`](https://github.com/vipemee/hopmap-viewer) — `npm start` (web), `npm run electron` (desktop), `npm run dist` (release builds).
 
 ## License
 
