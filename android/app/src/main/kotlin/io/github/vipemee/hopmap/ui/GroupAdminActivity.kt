@@ -179,6 +179,9 @@ class GroupAdminActivity : AppCompatActivity() {
     ) {
         run {
             SecureStore.addExpectedMemberEmail(this@GroupAdminActivity, uid) // hash of the uid
+            // A1-4: one secret per invitee, only in this invitee's e-mail.
+            val joinSecret = io.github.vipemee.hopmap.mls.JoinAuth.newSecret()
+            SecureStore.saveInviteSecret(this@GroupAdminActivity, GroupRepository.emailHash(uid), joinSecret)
             withContext(Dispatchers.Main) {
                 binding.etMemberEmail.text?.clear()
                 refreshExpectedEmails()
@@ -197,7 +200,12 @@ class GroupAdminActivity : AppCompatActivity() {
                 sendInviteEmail(
                     arrayOf(input), // the entered text is the e-mail address used by the composer
                     session.groupName.ifEmpty { session.groupId.take(8) },
-                    InviteLink.build(session.groupId, session.server),
+                    InviteLink.build(
+                        session.groupId, session.server,
+                        joinSecret = joinSecret,
+                        inviter = creds.loginName,
+                        groupName = session.groupName.ifEmpty { null },
+                    ),
                 )
             }
         }
@@ -297,10 +305,13 @@ class GroupAdminActivity : AppCompatActivity() {
                     session,
                     DavCredentials.Account(creds.loginName, creds.appPassword),
                     SecureStore.loadExpectedMemberEmails(this@GroupAdminActivity),
+                    SecureStore.loadInviteSecrets(this@GroupAdminActivity),
                 )
                 // Record emailHash -> memberId so exclusion can revoke the right OCS share.
                 for ((hash, memberId) in result.added) {
                     if (memberId != null) SecureStore.saveMemberIdForEmailHash(this@GroupAdminActivity, hash, memberId)
+                    // One invitation = one join: the secret cannot be used again.
+                    SecureStore.removeInviteSecret(this@GroupAdminActivity, hash)
                 }
                 withContext(Dispatchers.Main) {
                     binding.tvStatus.text = getString(R.string.join_requests_done, result.count)

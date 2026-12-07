@@ -937,6 +937,11 @@ object SecureStore {
     private const val KEY_EXPECTED_MEMBER_SHARES = "expected_member_shares"
     // emailHash -> MLS memberId (recorded when the join is approved).
     private const val KEY_MEMBER_ID_BY_EMAIL_HASH = "member_id_by_email_hash"
+    // accountHash -> per-invitee join secret (A1-4).
+    private const val KEY_INVITE_SECRETS = "invite_secrets"
+    // groupIds the user agreed to publish their position to (A1-7).
+    private const val KEY_GROUP_SHARE_CONSENT = "group_share_consent"
+    private const val KEY_GROUP_SHARE_CONSENT_MIGRATED = "group_share_consent_migrated"
 
     fun addExpectedMemberEmail(context: Context, email: String) {
         val h = io.github.vipemee.hopmap.mls.GroupRepository.emailHash(email)
@@ -968,6 +973,8 @@ object SecureStore {
             val shares = loadExpectedMemberShares(context).toMutableMap(); shares.remove(h)
             p.putString(KEY_EXPECTED_MEMBER_SHARES, org.json.JSONObject().apply { shares.forEach { (k, v) -> put(k, v.toString()) } }.toString())
             val ids = loadMemberIdsByEmailHash(context).toMutableMap(); ids.remove(h)
+            val ks = loadInviteSecrets(context).toMutableMap(); ks.remove(h)
+            p.putString(KEY_INVITE_SECRETS, org.json.JSONObject().apply { ks.forEach { (k, v) -> put(k, v) } }.toString())
             p.putString(KEY_MEMBER_ID_BY_EMAIL_HASH, org.json.JSONObject().apply { ids.forEach { (k, v) -> put(k, v) } }.toString())
             p.apply()
         } catch (e: Exception) {
@@ -985,6 +992,8 @@ object SecureStore {
             val shares = loadExpectedMemberShares(context).toMutableMap(); shares.remove(emailHash)
             p.putString(KEY_EXPECTED_MEMBER_SHARES, org.json.JSONObject().apply { shares.forEach { (k, v) -> put(k, v.toString()) } }.toString())
             val ids = loadMemberIdsByEmailHash(context).toMutableMap(); ids.remove(emailHash)
+            val ks = loadInviteSecrets(context).toMutableMap(); ks.remove(emailHash)
+            p.putString(KEY_INVITE_SECRETS, org.json.JSONObject().apply { ks.forEach { (k, v) -> put(k, v) } }.toString())
             p.putString(KEY_MEMBER_ID_BY_EMAIL_HASH, org.json.JSONObject().apply { ids.forEach { (k, v) -> put(k, v) } }.toString())
             p.apply()
         } catch (e: Exception) {
@@ -1027,6 +1036,65 @@ object SecureStore {
     fun loadMemberIdsByEmailHash(context: Context): Map<String, String> {
         return try {
             val o = org.json.JSONObject(prefs(context).getString(KEY_MEMBER_ID_BY_EMAIL_HASH, null) ?: "{}")
+            o.keys().asSequence().associateWith { o.getString(it) }
+        } catch (e: Exception) {
+            emptyMap()
+        }
+    }
+
+    /**
+     * Admin: per-invitee join secrets (A1-4, mls/JoinAuth.kt), accountHash -> secret. Each secret
+     * is only ever in that invitee's invitation link and here; it authenticates their join request.
+     */
+    fun saveInviteSecret(context: Context, accountHash: String, secret: String) {
+        try {
+            val map = loadInviteSecrets(context).toMutableMap()
+            map[accountHash] = secret
+            prefs(context).edit().putString(KEY_INVITE_SECRETS, org.json.JSONObject().apply { map.forEach { (k, v) -> put(k, v) } }.toString()).commit()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store an invite secret", e)
+        }
+    }
+
+    /**
+     * Per-group consent to publish MY position to that group (A1-7). Joining a group never starts
+     * sending positions by itself: the member says yes explicitly (default on only for the creator).
+     */
+    fun isGroupSharingEnabled(context: Context, groupId: String): Boolean = try {
+        val p = prefs(context)
+        if (!p.getBoolean(KEY_GROUP_SHARE_CONSENT_MIGRATED, false)) {
+            // Groups joined before this setting existed were already receiving positions:
+            // keep that behaviour once; only NEW joins need the explicit yes.
+            val existing = (loadGroupSessions(context).map { it.groupId } + listOfNotNull(loadGroupSession(context)?.groupId)).toSet()
+            val set = (p.getStringSet(KEY_GROUP_SHARE_CONSENT, emptySet()) ?: emptySet()) + existing
+            p.edit().putStringSet(KEY_GROUP_SHARE_CONSENT, set).putBoolean(KEY_GROUP_SHARE_CONSENT_MIGRATED, true).commit()
+        }
+        (p.getStringSet(KEY_GROUP_SHARE_CONSENT, emptySet()) ?: emptySet()).contains(groupId)
+    } catch (e: Exception) { false }
+
+    fun setGroupSharingEnabled(context: Context, groupId: String, enabled: Boolean) {
+        try {
+            val set = (prefs(context).getStringSet(KEY_GROUP_SHARE_CONSENT, emptySet()) ?: emptySet()).toMutableSet()
+            if (enabled) set.add(groupId) else set.remove(groupId)
+            prefs(context).edit().putStringSet(KEY_GROUP_SHARE_CONSENT, set).commit()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store the group sharing consent", e)
+        }
+    }
+
+    fun removeInviteSecret(context: Context, accountHash: String) {
+        try {
+            val map = loadInviteSecrets(context).toMutableMap()
+            if (map.remove(accountHash) == null) return
+            prefs(context).edit().putString(KEY_INVITE_SECRETS, org.json.JSONObject().apply { map.forEach { (k, v) -> put(k, v) } }.toString()).commit()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to remove an invite secret", e)
+        }
+    }
+
+    fun loadInviteSecrets(context: Context): Map<String, String> {
+        return try {
+            val o = org.json.JSONObject(prefs(context).getString(KEY_INVITE_SECRETS, null) ?: "{}")
             o.keys().asSequence().associateWith { o.getString(it) }
         } catch (e: Exception) {
             emptyMap()
@@ -1122,7 +1190,7 @@ object SecureStore {
                 KEY_PUBLIC_TOKEN, KEY_PUBLIC_PASSWORD, KEY_RETENTION_DAYS, KEY_INVITE_LINK,
                 KEY_MLS_STATE, KEY_SOLO_MLS_STATE, KEY_SYNC_ETAGS, KEY_PENDING_POSITIONS, KEY_GROUP_CONFIG,
                 KEY_PENDING_GROUP_CREATION, KEY_PENDING_INVITE, KEY_PENDING_BUNDLE, KEY_GROUP_SESSIONS,
-                KEY_EXPECTED_MEMBER_EMAILS, KEY_EXPECTED_MEMBER_SHARES, KEY_MEMBER_ID_BY_EMAIL_HASH,
+                KEY_EXPECTED_MEMBER_EMAILS, KEY_EXPECTED_MEMBER_SHARES, KEY_MEMBER_ID_BY_EMAIL_HASH, KEY_INVITE_SECRETS, KEY_GROUP_SHARE_CONSENT,
                 KEY_VIEWER_PASSPHRASE, KEY_VIEWER_RESEALED_AT, KEY_LAST_PUBLISHED_TS,
             )) e.remove(k)
             e.putBoolean(KEY_SHARING_ACTIVE, false)

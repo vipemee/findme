@@ -46,13 +46,25 @@ class HomeActivity : AppCompatActivity() {
     // Result of the mail-app chooser: when the user comes back from the mail app,
     // a pending navigation to the map is executed (group creation flow).
     private var openMapAfterMail = false
+    // Invitation e-mails still to send (recipient, group name, personal link), one at a time.
+    private val pendingInviteMails = ArrayDeque<Triple<String, String, String>>()
     private val mailLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
     ) {
-        if (openMapAfterMail) {
+        if (pendingInviteMails.isNotEmpty()) {
+            sendNextInviteEmail()
+        } else if (openMapAfterMail) {
             openMapAfterMail = false
             openMap()
         }
+    }
+
+    private fun sendNextInviteEmail() {
+        val (to, groupName, link) = pendingInviteMails.removeFirstOrNull() ?: run {
+            if (openMapAfterMail) { openMapAfterMail = false; openMap() }
+            return
+        }
+        sendInviteEmail(arrayOf(to), groupName, link)
     }
 
     // UI scope owned by the activity (equivalent of lifecycleScope, without the lifecycle-ktx dependency).
@@ -146,6 +158,19 @@ class HomeActivity : AppCompatActivity() {
                     }
                 }
             })
+            // A1-7: per-group consent to send MY position (off after a join until the user says yes).
+            container.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+                text = getString(R.string.group_share_switch)
+                textSize = 13f
+                setPadding(24, 0, 8, 8)
+                isChecked = SecureStore.isGroupSharingEnabled(this@HomeActivity, g.groupId)
+                setOnCheckedChangeListener { _, on ->
+                    uiScope.launch(Dispatchers.IO) {
+                        SecureStore.setGroupSharingEnabled(this@HomeActivity, g.groupId, on)
+                        SecureStore.logEvent(this@HomeActivity, if (on) "group_sharing_on" else "group_sharing_off", g.groupId.take(8))
+                    }
+                }
+            })
         }
     }
 
@@ -175,6 +200,7 @@ class HomeActivity : AppCompatActivity() {
             mailLauncher.launch(Intent.createChooser(intent, getString(R.string.send_invitation)))
         } catch (e: Exception) {
             Toast.makeText(this, R.string.no_mail_app, Toast.LENGTH_LONG).show()
+            pendingInviteMails.clear()
             if (openMapAfterMail) {
                 openMapAfterMail = false
                 openMap()
@@ -187,9 +213,24 @@ class HomeActivity : AppCompatActivity() {
      * the invitation before anything is published server-side.
      */
     private fun showInviteDialog(link: String) {
+        val invite = InviteLink.parse(link)
+        val ownServer = SecureStore.loadAccount(this)?.server
+        val message = if (invite == null) {
+            getString(R.string.invite_dialog_message)
+        } else {
+            // A1-7: who invites, to what, on which server. The inviter and name come from the
+            // link itself (display only); the server's folder share is what actually binds.
+            getString(
+                R.string.invite_dialog_details,
+                invite.inviter ?: getString(R.string.invite_unknown),
+                invite.groupName ?: getString(R.string.invite_unknown),
+                (invite.server ?: ownServer)?.let { android.net.Uri.parse(it).host ?: it }
+                    ?: getString(R.string.invite_unknown),
+            )
+        }
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.invite_dialog_title)
-            .setMessage(R.string.invite_dialog_message)
+            .setMessage(message)
             .setPositiveButton(R.string.accept) { _, _ -> joinGroup(link) }
             .setNegativeButton(R.string.refuse) { _, _ ->
                 Toast.makeText(this, R.string.invite_refused, Toast.LENGTH_SHORT).show()
@@ -278,7 +319,7 @@ class HomeActivity : AppCompatActivity() {
                     LogFile.log(TAG, "join approved, group ${session.groupId} joined, session persisted")
                     withContext(Dispatchers.Main) {
                         Toast.makeText(this@HomeActivity, "Group « ${session.groupName} » joined", Toast.LENGTH_SHORT).show()
-                        openMap()
+                        askGroupSharingThenOpenMap(session)
                     }
                 } else {
                     withContext(Dispatchers.Main) {
@@ -299,6 +340,23 @@ class HomeActivity : AppCompatActivity() {
                 pendingJoinCheckRunning = false
             }
         }
+    }
+
+    /** A1-7: joining a group never starts sending positions to it; the member says yes explicitly. */
+    private fun askGroupSharingThenOpenMap(session: io.github.vipemee.hopmap.mls.GroupSession) {
+        if (isFinishing || isDestroyed) return
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.group_share_ask_title)
+            .setMessage(getString(R.string.group_share_ask_msg, session.groupName))
+            .setCancelable(false)
+            .setPositiveButton(R.string.group_share_yes) { _, _ ->
+                uiScope.launch(Dispatchers.IO) {
+                    SecureStore.setGroupSharingEnabled(this@HomeActivity, session.groupId, true)
+                    withContext(Dispatchers.Main) { openMap() }
+                }
+            }
+            .setNegativeButton(R.string.group_share_not_now) { _, _ -> openMap() }
+            .show()
     }
 
     private fun openMap(autoStartSolo: Boolean = false) {
@@ -363,6 +421,8 @@ class HomeActivity : AppCompatActivity() {
                     memberId = memberId,
                 )
                 SecureStore.saveGroupSession(this@HomeActivity, session)
+                // The creator chose to create the group: sharing with it is on (switchable in the group screen).
+                SecureStore.setGroupSharingEnabled(this@HomeActivity, session.groupId, true)
                     SecureStore.addGroupSession(this@HomeActivity, session)
                 SecureStore.saveMlsState(this@HomeActivity, engine.exportState())
                 // Encrypted local config (config.bin MLS unreadable after a state restore).
@@ -381,6 +441,8 @@ class HomeActivity : AppCompatActivity() {
                 )
                 val account = DavCredentials.Account(creds.loginName, creds.appPassword)
                 val repo = GroupRepository(dav, engine)
+                // One e-mail per invitee: each link carries that invitee's own join secret (A1-4).
+                val invites = mutableListOf<Pair<String, String>>()
                 for (input in memberEmails) {
                     try {
                         val uid = repo.resolveAccountUid(creds.server, account, input)
@@ -388,8 +450,14 @@ class HomeActivity : AppCompatActivity() {
                             LogFile.log(TAG, "no exact Murena account match for an invited member — skipped")
                         } else {
                             SecureStore.addExpectedMemberEmail(this@HomeActivity, uid)
+                            val joinSecret = io.github.vipemee.hopmap.mls.JoinAuth.newSecret()
+                            SecureStore.saveInviteSecret(this@HomeActivity, GroupRepository.emailHash(uid), joinSecret)
                             val share = repo.addMemberByEmail(session, creds.server, account, uid)
                             if (share.id > 0) SecureStore.saveExpectedMemberShare(this@HomeActivity, uid, share.id)
+                            invites += input to InviteLink.build(
+                                session.groupId, session.server,
+                                joinSecret = joinSecret, inviter = creds.loginName, groupName = name,
+                            )
                         }
                     } catch (e: Exception) {
                         LogFile.log(TAG, "share to member failed: ${e.message}")
@@ -400,10 +468,12 @@ class HomeActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) {
                     renderGroups()
                     Toast.makeText(this@HomeActivity, getString(R.string.group_created_ok, name), Toast.LENGTH_SHORT).show()
-                    if (memberEmails.isNotEmpty()) {
-                        // Wait for the mail app to close before leaving this screen.
+                    if (invites.isNotEmpty()) {
+                        // Wait for the mail app to close (after the last e-mail) before leaving this screen.
                         openMapAfterMail = true
-                        sendInviteEmail(memberEmails.toTypedArray(), name, InviteLink.build(session.groupId, session.server))
+                        pendingInviteMails.clear()
+                        invites.forEach { (to, link) -> pendingInviteMails.addLast(Triple(to, name, link)) }
+                        sendNextInviteEmail()
                     } else {
                         openMap()
                     }
@@ -470,7 +540,7 @@ class HomeActivity : AppCompatActivity() {
                 LogFile.log(TAG, "group ${session.groupId} joined (member), session persisted")
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@HomeActivity, "Group « ${session.groupName} » joined", Toast.LENGTH_SHORT).show()
-                    openMap()
+                    askGroupSharingThenOpenMap(session)
                 }
             } catch (e: MlsEngineUnavailableException) {
                 LogFile.log(TAG, "joinGroup: MLS engine unavailable")

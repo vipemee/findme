@@ -97,6 +97,9 @@ class HopMapApp : Application() {
         // MlsEngines.engine/soloEngine are @Volatile, safe to publish from here.
         Thread {
             try {
+                // One-time: groups joined before per-group consent existed keep receiving
+                // positions (must run before any new join is saved, A1-7).
+                SecureStore.isGroupSharingEnabled(this, "")
                 // Preload MapLibre's 13 MB native lib OFF the main thread: once loaded,
                 // MapLibre.getInstance() in MapActivity (UI thread, required by MapLibre)
                 // is a cheap no-op instead of a multi-second APK read that triggered ANRs.

@@ -132,28 +132,42 @@ data class GroupSession(
  * with their own Murena account, and the group folder is shared to that account (OCS
  * shareType=0) when the admin adds the member. **The group key is NEVER in the link**: MLS
  * membership happens via KeyPackage/Welcome relayed encrypted in the folder.
+ *
+ * Per-invitee fields (sent only in that invitee's e-mail):
+ * - `k`: join secret authenticating the invitee's KeyPackage (A1-4, see [JoinAuth]);
+ * - `by`: the inviting account, `n`: the group name, shown before the invitee accepts (A1-7).
+ *   Display only: the group folder share itself (made by the inviter's account) is what the
+ *   server enforces.
  */
 object InviteLink {
 
     const val SCHEME = "hopmap"
     const val HOST = "join"
 
-    fun build(groupId: String, server: String? = null, token: String? = null, password: String? = null): String {
+    fun build(
+        groupId: String,
+        server: String? = null,
+        joinSecret: String? = null,
+        inviter: String? = null,
+        groupName: String? = null,
+    ): String {
         fun enc(s: String) = URLEncoder.encode(s, StandardCharsets.UTF_8.name())
         val frag = buildString {
             append("group=").append(enc(groupId))
             if (!server.isNullOrEmpty()) append("&server=").append(enc(server))
-            if (!token.isNullOrEmpty()) append("&token=").append(enc(token))
-            if (!password.isNullOrEmpty()) append("&pw=").append(enc(password))
+            if (!joinSecret.isNullOrEmpty()) append("&k=").append(enc(joinSecret))
+            if (!inviter.isNullOrEmpty()) append("&by=").append(enc(inviter))
+            if (!groupName.isNullOrEmpty()) append("&n=").append(enc(groupName))
         }
         return "$SCHEME://$HOST#$frag"
     }
 
     data class Invite(
         val groupId: String,
-        val server: String? = null,  // null = the member's own signed-in Murena server
-        val token: String? = null,   // legacy public-link invites only; unused by the account-based join
-        val password: String? = null,
+        val server: String? = null,     // null = the member's own signed-in Murena server
+        val joinSecret: String? = null, // per-invitee secret (A1-4); null = old link, join refused
+        val inviter: String? = null,    // inviting account, display only
+        val groupName: String? = null,  // display only
     )
 
     /** Parses a hopmap://join#... link. Returns null if the link is invalid. */
@@ -171,7 +185,15 @@ object InviteLink {
                 }
             }.toMap()
             val group = params["group"] ?: return null
-            Invite(groupId = group, server = params["server"], token = params["token"], password = params["pw"])
+            // groupId is a 32-hex id: refuse anything else (it ends up in WebDAV paths).
+            if (!Regex("^[0-9a-f]{32}$").matches(group)) return null
+            Invite(
+                groupId = group,
+                server = params["server"],
+                joinSecret = params["k"]?.takeIf { Regex("^[A-Za-z0-9_-]{22}$").matches(it) },
+                inviter = params["by"]?.take(100),
+                groupName = params["n"]?.take(100),
+            )
         } catch (e: Exception) {
             null
         }

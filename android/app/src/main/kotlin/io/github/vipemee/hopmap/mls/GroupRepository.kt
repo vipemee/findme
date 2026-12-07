@@ -283,10 +283,14 @@ class GroupRepository(
         // 2. KeyPackage published under sha256(account email) — the admin verifies the joiner
         //    by correlating this hash with the email they entered. BEFORE any waiting: if the
         //    MLS engine is not plugged in, we fail here, before writing anything server-side.
+        val secret = invite.joinSecret
+            ?: throw IOException("This invitation link is incomplete or from an older version: ask the group admin for a new one.")
         val keyPackage = engine.prepareJoin(memberId)
         val emailKey = emailHash(accountEmail)
-        dav.put("$root/keypackages/$emailKey.bin", keyPackage, creds)
-        LogFile.log(TAG, "KeyPackage published in keypackages/ (email-correlated), waiting for the admin's Welcome…")
+        // A1-4: authenticated with the secret only this invitee received, so no other member
+        // can publish a request in our name.
+        dav.put("$root/keypackages/$emailKey.bin", JoinAuth.seal(secret, invite.groupId, emailKey, keyPackage), creds)
+        LogFile.log(TAG, "authenticated KeyPackage published in keypackages/, waiting for the admin's Welcome…")
 
         // 3. Waiting for the Welcome relayed in mls/ (polling — no push in MVP, ADR 14)
         var joined: ByteArray? = null
@@ -426,7 +430,12 @@ class GroupRepository(
      * Returns the number of approved requests + the (emailHash, memberId) pairs, so the caller
      * can later revoke the right OCS share when the member is excluded.
      */
-    fun processJoinRequests(session: GroupSession, account: DavCredentials.Account, expectedHashes: Set<String>): ProcessJoinResult {
+    fun processJoinRequests(
+        session: GroupSession,
+        account: DavCredentials.Account,
+        expectedHashes: Set<String>,
+        inviteSecrets: Map<String, String>,
+    ): ProcessJoinResult {
         val root = session.webdavBase
         val entries = dav.list("$root/keypackages", account)
         val added = mutableListOf<Pair<String, String?>>()
@@ -443,8 +452,19 @@ class GroupRepository(
                 LogFile.log(TAG, "KeyPackage $kpMember… not matching any expected email — left pending")
                 continue
             }
+            val secret = inviteSecrets[kpMember]
+            if (secret == null) {
+                LogFile.log(TAG, "KeyPackage ${kpMember.take(8)}… has no invitation secret on this device — left pending (re-invite)")
+                continue
+            }
             try {
-                val keyPackage = dav.get(e.href, account)
+                val keyPackage = JoinAuth.open(secret, session.groupId, kpMember, dav.get(e.href, account))
+                if (keyPackage == null) {
+                    // Not written with this invitee's secret: another member (or the server) tried
+                    // to join in their name. Never approved; left for the admin to see.
+                    LogFile.log(TAG, "join request ${kpMember.take(8)}… REFUSED: not authenticated by the invitation secret")
+                    continue
+                }
                 val before = engine.memberIds().toSet()
                 val result = engine.addMember(keyPackage)
                 val newMember = engine.memberIds().firstOrNull { it !in before }

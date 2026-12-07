@@ -68,6 +68,11 @@ class GroupSync(
      */
     @Throws(Exception::class)
     fun publishPosition(context: Context, geojson: String, includeHistory: Boolean = false, currentGeojson: String = geojson) {
+        // A1-7: nothing is sent to a group the user has not agreed to share with.
+        if (!SecureStore.isGroupSharingEnabled(context, session.groupId)) {
+            LogFile.log(TAG, "position not sent: sharing with this group is off")
+            return
+        }
         // Serialize with the daemon/manual publishes: no racing PUTs on pos/ or hist/.
         PublishSerializer.lock.lock()
         try {
@@ -133,6 +138,7 @@ class GroupSync(
      */
     @Throws(Exception::class)
     fun publishHeartbeat(context: Context, stampedCurrentGeojson: String) {
+        if (!SecureStore.isGroupSharingEnabled(context, session.groupId)) return
         PublishSerializer.lock.lock()
         try {
             val tsMs = io.github.vipemee.hopmap.location.PositionPolicy.timestampMs(stampedCurrentGeojson)
