@@ -201,4 +201,66 @@ class MlsKmpEngineTest {
             assertNotEquals(null, e)
         }
     }
+
+    /** Three members: Alice (creator), Bob, Carol. Returns the engines and ids. */
+    private fun threeMembers(): Triple<List<MlsKmpEngine>, List<String>, String> {
+        val groupId = newMemberId()
+        val ids = listOf(newMemberId(), newMemberId(), newMemberId())
+        val alice = MlsKmpEngine().also { it.createGroup(groupId, ids[0]) }
+        val bob = MlsKmpEngine()
+        val addBob = alice.addMember(bob.prepareJoin(ids[1]))
+        bob.joinGroup(addBob.welcome)
+        val carol = MlsKmpEngine()
+        val addCarol = alice.addMember(carol.prepareJoin(ids[2]))
+        carol.joinGroup(addCarol.welcome)
+        bob.processRelayedMessage(addCarol.commit)
+        return Triple(listOf(alice, bob, carol), ids, groupId)
+    }
+
+    @Test
+    fun decryptReportsTheAuthenticatedSender() {
+        val (e, ids) = threeMembers()
+        val (alice, bob, carol) = e
+        assertEquals(ids[1], alice.decryptWithSender(bob.encryptApplicationMessage("b".toByteArray())).senderId)
+        assertEquals(ids[2], bob.decryptWithSender(carol.encryptApplicationMessage("c".toByteArray())).senderId)
+        assertEquals(ids[0], carol.decryptWithSender(alice.encryptApplicationMessage("a".toByteArray())).senderId)
+    }
+
+    @Test
+    fun aMemberCannotPassItsMessageOffAsAnotherMembers() {
+        val (e, ids) = threeMembers()
+        val (alice, bob, carol) = e
+        // Carol writes a fake position into Bob's file pos/<bob>.bin: the sender says Carol.
+        val forged = carol.encryptApplicationMessage("{\"fake\":true}".toByteArray())
+        val dec = alice.decryptWithSender(forged)
+        assertNotEquals(ids[1], dec.senderId)
+        assertEquals(ids[2], dec.senderId)
+        // The same check GroupSync applies before accepting pos/<bob>.bin.
+        assertTrue(!dec.senderId.equals(ids[1], ignoreCase = true))
+    }
+
+    @Test
+    fun configRewrittenByANonCreatorIsRefused() {
+        val (e, ids, groupId) = threeMembers()
+        val (alice, bob, carol) = e
+        fun config(createdBy: String) = GroupConfig(
+            groupId = groupId, name = "family", retentionDays = 30,
+            createdBy = createdBy, createdAt = "2026-12-07T00:00:00.000Z",
+        ).toJson().toByteArray()
+
+        // Genuine config from the creator: accepted.
+        assertEquals("family", GroupRepository.decryptConfig(bob, alice.encryptApplicationMessage(config(ids[0])), knownCreator = null).name)
+        // Carol rewrites config.bin keeping createdBy = Alice: the sender gives her away.
+        expectSecurityException { GroupRepository.decryptConfig(bob, carol.encryptApplicationMessage(config(ids[0])), null) }
+        // Carol claims to be the creator: refused when the creator is already known.
+        expectSecurityException { GroupRepository.decryptConfig(bob, carol.encryptApplicationMessage(config(ids[2])), knownCreator = ids[0]) }
+    }
+
+    private fun expectSecurityException(block: () -> Unit) {
+        try {
+            block()
+            fail("expected a SecurityException")
+        } catch (expected: SecurityException) {
+        }
+    }
 }

@@ -49,7 +49,14 @@ interface MlsEngine {
     fun encryptApplicationMessage(plaintext: ByteArray): ByteArray
 
     /** Decrypts a received application message (config.bin, pos/, hist/). */
-    fun decryptApplicationMessage(ciphertext: ByteArray): ByteArray
+    fun decryptApplicationMessage(ciphertext: ByteArray): ByteArray = decryptWithSender(ciphertext).content
+
+    /**
+     * Decrypts and reports WHO sent it: the MLS-authenticated sender's memberId (hex), or null
+     * when it cannot be resolved. Callers that attribute data to a member MUST check it (A1-3):
+     * any member can write any file in the shared folder, only the MLS signature says who wrote it.
+     */
+    fun decryptWithSender(ciphertext: ByteArray): Decrypted
 
     /** Serialized MLS state (to be stored encrypted via SecureStore). */
     fun exportState(): ByteArray
@@ -59,6 +66,9 @@ interface MlsEngine {
 data class CreatedGroup(val state: ByteArray, val keyPackage: ByteArray)
 
 data class AddMemberResult(val welcome: ByteArray, val commit: ByteArray)
+
+/** A decrypted application message and its MLS-authenticated sender (memberId hex, null if unknown). */
+class Decrypted(val content: ByteArray, val senderId: String?)
 
 class MlsEngineUnavailableException(message: String) : Exception(message)
 

@@ -158,11 +158,14 @@ class GroupSync(
             .onFailure { LogFile.log(TAG, "could not remove own pos/ file: ${it.message}") }
     }
 
-    /** Reads config.bin (MLS-encrypted): group name, retention and members. */
+    /**
+     * Reads config.bin (MLS-encrypted): group name, retention and members. Refused unless written
+     * by the group creator ([knownCreator] = the creator from the locally cached config, if any).
+     */
     @Throws(Exception::class)
-    fun readConfig(): GroupConfig {
+    fun readConfig(knownCreator: String? = null): GroupConfig {
         val blob = dav.get("${session.webdavBase}/config.bin", creds)
-        return GroupConfig.fromJson(String(engine.decryptApplicationMessage(blob), Charsets.UTF_8))
+        return io.github.vipemee.hopmap.mls.GroupRepository.decryptConfig(engine, blob, knownCreator)
     }
 
     /**
@@ -188,8 +191,18 @@ class GroupSync(
             val fileMember = e.href.substringAfterLast('/').removeSuffix(".bin")
             try {
                 val blob = dav.get(e.href, creds)
-                val plain = engine.decryptApplicationMessage(blob)
-                points.put(JSONObject(String(plain, Charsets.UTF_8)))
+                val dec = engine.decryptWithSender(blob)
+                // A1-3: anyone in the group can write any pos/<x>.bin; only the MLS sender proves
+                // who wrote it. A position is accepted only from the member the file is named after.
+                if (dec.senderId == null || !dec.senderId.equals(fileMember, ignoreCase = true)) {
+                    etags[e.href] = e.etag ?: "" // do not re-download the forged file every cycle
+                    LogFile.log(TAG, "position REFUSED (${fileMember.take(8)}…): written by another member")
+                    continue
+                }
+                val point = JSONObject(String(dec.content, Charsets.UTF_8))
+                // Verified author, overriding anything the sender put there itself.
+                point.optJSONObject("properties")?.put("_sender", dec.senderId)
+                points.put(point)
                 etags[e.href] = e.etag ?: ""
             } catch (ex: Exception) {
                 if (all && fileMember == session.memberId) {

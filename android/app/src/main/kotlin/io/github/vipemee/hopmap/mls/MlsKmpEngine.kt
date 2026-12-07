@@ -149,17 +149,20 @@ class MlsKmpEngine(
     }
 
     @Synchronized
-    override fun decryptApplicationMessage(ciphertext: ByteArray): ByteArray {
+    override fun decryptWithSender(ciphertext: ByteArray): Decrypted {
         val g = group!!
-        val plain = try {
-            g.decrypt(ciphertext).content
+        val msg = try {
+            g.decrypt(ciphertext)
         } catch (e: Exception) {
             // Position/config written in a former epoch: fallback to retained epochs.
-            g.decryptFormerEpoch(ciphertext).content
+            g.decryptFormerEpoch(ciphertext)
         }
         // Receiver ratchets advance too (consumed generations are deleted).
         persist()
-        return plain
+        // Sender = identity at the sender's leaf. For a former epoch the leaf is resolved in the
+        // CURRENT tree: if that leaf was since reused by someone else, the caller's identity check
+        // fails and the (stale) message is dropped, never mis-attributed.
+        return Decrypted(msg.content, runCatching { g.memberIdentityHex(msg.senderLeafIndex) }.getOrNull())
     }
 
     @Synchronized

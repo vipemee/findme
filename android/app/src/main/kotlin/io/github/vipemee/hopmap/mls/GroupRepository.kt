@@ -41,6 +41,24 @@ class GroupRepository(
         private const val TAG = "GroupRepository"
         const val ROOT_FOLDER = "HopMap"
 
+        /**
+         * Decrypts config.bin and checks who wrote it (A1-3): only the group creator writes the
+         * config, so the MLS sender must be `createdBy`, and `createdBy` must not differ from the
+         * one we already know ([knownCreator], from the locally cached config). Any member can
+         * overwrite the file on WebDAV; this refuses a config rewritten by someone else.
+         */
+        fun decryptConfig(engine: MlsEngine, blob: ByteArray, knownCreator: String?): GroupConfig {
+            val dec = engine.decryptWithSender(blob)
+            val config = GroupConfig.fromJson(String(dec.content, Charsets.UTF_8))
+            if (knownCreator != null && !config.createdBy.equals(knownCreator, ignoreCase = true)) {
+                throw SecurityException("group config refused: the creator changed")
+            }
+            if (dec.senderId == null || !dec.senderId.equals(config.createdBy, ignoreCase = true)) {
+                throw SecurityException("group config refused: not written by the group creator")
+            }
+            return config
+        }
+
         /** sha256 hex of the lowercased email — KeyPackage filename / correlation key. */
         fun emailHash(email: String): String {
             val md = java.security.MessageDigest.getInstance("SHA-256")
@@ -296,7 +314,7 @@ class GroupRepository(
 
         // 4. decrypted config.bin (current epoch) for name + retention
         val configBlob = dav.get("$root/config.bin", creds)
-        val config = GroupConfig.fromJson(String(engine.decryptApplicationMessage(configBlob), Charsets.UTF_8))
+        val config = decryptConfig(engine, configBlob, knownCreator = null)
 
         return GroupSession(
             server = server,
@@ -352,7 +370,7 @@ class GroupRepository(
                     }
                 }
                 val configBlob = dav.get("$root/config.bin", creds)
-                val config = GroupConfig.fromJson(String(engine.decryptApplicationMessage(configBlob), Charsets.UTF_8))
+                val config = decryptConfig(engine, configBlob, knownCreator = null)
                 return GroupSession(
                     server = server,
                     groupId = invite.groupId,
