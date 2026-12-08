@@ -106,8 +106,8 @@
     <string name="share_confirm_ok">Share</string>
     <string name="export_backup_in_progress">Preparing the backup…</string>
     <string name="export_backup_failed">Backup export failed, see the diagnostic log.</string>
-    <string name="delete_all_trace_confirm">Delete ALL your recorded positions — on this device AND in your Murena backup (HopMap/solo/)? This cannot be undone.</string>
-    <string name="delete_all_trace_done">All trace deleted (local + Murena backup).</string>
+    <string name="delete_all_trace_confirm">Delete ALL your recorded positions — on this device AND in your Murena backup (HopMap/solo/)? This cannot be undone.\n\nNote: Murena (Nextcloud) keeps deleted files in its Trash and older copies in file Versions for a while. They stay encrypted, but to remove them now, empty the Trash and delete the versions of the HopMap folder on murena.io.</string>
+    <string name="delete_all_trace_done">All trace deleted (local + Murena backup). Remember to empty the Trash on murena.io to remove the encrypted copies Nextcloud keeps.</string>
     <string name="section_general">General</string>
     <string name="history_depth">Position history kept</string>
     <string name="history_depth_summary">Older positions are deleted from the server (WebDAV).</string>
@@ -229,7 +229,7 @@
     <string name="pair_failed">Pairing failed: %1$s</string>
     <string name="pair_deeplink_msg">For your safety, a desktop app can only be paired by scanning its QR code with HopMap\'s own scanner.</string>
     <string name="unpair_desktop">Unpair the desktop app…</string>
-    <string name="unpair_confirm_msg">The desktop app\'s copy of your trace is deleted from your Murena storage, and it stops getting updates. You can pair again later.</string>
+    <string name="unpair_confirm_msg">The desktop app\'s copy of your trace is deleted from your Murena storage, and it stops getting updates. You can pair again later.\n\nNote: Murena (Nextcloud) keeps deleted files in its Trash for a while. The copy stays encrypted, but the desktop app still holds its key: empty the Trash on murena.io, and remove the desktop app\'s data on that computer if you no longer trust it.</string>
     <string name="unpair_confirm_ok">Unpair</string>
     <string name="unpair_done">Desktop app unpaired.</string>
     <string name="unpair_failed">Could not delete the desktop copy from the server (offline?). Try again.</string>
