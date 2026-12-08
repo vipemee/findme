@@ -24,6 +24,7 @@ import io.github.vipemee.hopmap.mls.MlsEngineUnavailableException
 import io.github.vipemee.hopmap.mls.MlsEngines
 import io.github.vipemee.hopmap.mls.MlsKmpEngine
 import io.github.vipemee.hopmap.util.LogFile
+import io.github.vipemee.hopmap.util.friendlyError
 import io.github.vipemee.hopmap.webdav.DavCredentials
 import io.github.vipemee.hopmap.webdav.WebDavClient
 
@@ -394,6 +395,11 @@ class HomeActivity : AppCompatActivity() {
                     withContext(Dispatchers.Main) {
                         binding.tvStatus.text = "The group no longer exists (deleted by its admin). Join request revoked."
                         Toast.makeText(this@HomeActivity, "The group no longer exists (deleted by its admin).", Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    // A4-12: no longer swallowed — the request is kept and retried, but the user sees why it stalls.
+                    withContext(Dispatchers.Main) {
+                        binding.tvStatus.text = getString(R.string.pending_join_error, friendlyError(e))
                     }
                 }
             } finally {

@@ -77,6 +77,15 @@
     <string name="no_group_title">No group configured</string>
     <string name="no_group_hint">Sign in to Murena or join a group with an invite link.</string>
     <string name="no_positions">No positions yet</string>
+    <string name="err_offline">No connection to the server. Check the network; HopMap retries by itself.</string>
+    <string name="err_timeout">The server took too long to answer. HopMap retries by itself.</string>
+    <string name="err_auth">The server refused the sign-in. Sign in to Murena again (Account).</string>
+    <string name="err_not_found">The file or folder is no longer on the server.</string>
+    <string name="err_server">The server had a problem. Try again later.</string>
+    <string name="err_security">A security check failed, so the data was refused. See the diagnostic log.</string>
+    <string name="err_other">Something went wrong. Details are in the diagnostic log.</string>
+    <string name="pending_join_error">Join request waiting: %1$s</string>
+    <string name="no_positions_hint">No positions yet.\nPress the round button at the bottom right to start recording.</string>
     <string name="positions_count">%1$d position(s)</string>
     <string name="syncing">Syncing…</string>
     <string name="clipboard_empty">No invite link in the clipboard</string>

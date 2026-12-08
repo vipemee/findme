@@ -1378,9 +1378,8 @@ class MapActivity : AppCompatActivity() {
                 m.moveCamera(CameraUpdateFactory.newLatLngZoom(target, 15.0))
             }
         }
-        if (all.isEmpty()) {
-            Toast.makeText(this, R.string.no_positions, Toast.LENGTH_SHORT).show()
-        }
+        // A4-12: an empty state on the map, not a Toast popping up at every refresh.
+        binding.tvEmpty.visibility = if (all.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
     }
 
     /** Circle of radius radiusM around center, rendered as a polygon (48 vertices + closed ring). */
