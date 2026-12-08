@@ -84,29 +84,13 @@
             android:textSize="14sp"
             android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/tvMembers"
+        <!-- A4-2: one row per MLS member, each with its own "Exclude" button. -->
+        <LinearLayout
+            android:id="@+id/llMembers"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:textIsSelectable="true"
-            android:textSize="12sp"
-            android:typeface="monospace" />
-
-        <EditText
-            android:id="@+id/etMemberId"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:hint="@string/member_id_hint"
-            android:inputType="text" />
-
-        <Button
-            android:id="@+id/btnRemoveMember"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/exclude_member" />
+            android:orientation="vertical" />
 
         <Button
             android:id="@+id/btnDeleteGroup"

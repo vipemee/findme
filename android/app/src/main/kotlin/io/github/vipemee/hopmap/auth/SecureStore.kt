@@ -1108,6 +1108,7 @@ object SecureStore {
 
     fun addExpectedMemberEmail(context: Context, groupId: String, email: String) {
         val h = io.github.vipemee.hopmap.mls.GroupRepository.memberHash(groupId, email)
+        saveMemberLabel(context, h, email.trim()) // A4-2: local name for the member list
         val set = loadExpectedMemberEmails(context).toMutableSet()
         set.add(h)
         try {
@@ -1297,6 +1298,31 @@ object SecureStore {
         return loadMemberIdsByEmailHash(context).entries.firstOrNull { it.value == memberId }?.key
     }
 
+    private const val KEY_MEMBER_LABELS = "member_labels"
+
+    /**
+     * A4-2: admin only, LOCAL: memberHash -> the login the admin typed when inviting, so the member
+     * list shows names instead of hex ids. Never sent anywhere (the server only sees hashes).
+     */
+    fun saveMemberLabel(context: Context, hash: String, label: String) {
+        try {
+            val o = org.json.JSONObject(prefs(context).getString(KEY_MEMBER_LABELS, "{}") ?: "{}")
+            o.put(hash, label)
+            prefs(context).edit().putString(KEY_MEMBER_LABELS, o.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store a member label", e)
+        }
+    }
+
+    fun loadMemberLabels(context: Context): Map<String, String> = try {
+        val o = org.json.JSONObject(prefs(context).getString(KEY_MEMBER_LABELS, "{}") ?: "{}")
+        o.keys().asSequence().associateWith { o.getString(it) }
+    } catch (e: Exception) { emptyMap() }
+
+    /** The admin-side label of [memberId], if this phone invited that member. */
+    fun labelForMemberId(context: Context, memberId: String): String? =
+        findEmailHashForMemberId(context, memberId)?.let { loadMemberLabels(context)[it] }
+
     /** Clears the active group session (leave/delete group). */
     fun clearGroupSession(context: Context) {
         try {
@@ -1382,7 +1408,7 @@ object SecureStore {
                 KEY_MLS_STATE, KEY_SOLO_MLS_STATE, KEY_SYNC_ETAGS, KEY_PENDING_POSITIONS, KEY_GROUP_CONFIG,
                 KEY_PENDING_GROUP_CREATION, KEY_PENDING_INVITE, KEY_PENDING_BUNDLE, KEY_GROUP_SESSIONS,
                 KEY_EXPECTED_MEMBER_EMAILS, KEY_EXPECTED_MEMBER_SHARES, KEY_MEMBER_ID_BY_EMAIL_HASH, KEY_INVITE_SECRETS, KEY_GROUP_SHARE_CONSENT,
-                KEY_MEMBER_KEYS,
+                KEY_MEMBER_KEYS, KEY_MEMBER_LABELS,
                 KEY_VIEWER_PASSPHRASE, KEY_VIEWER_RESEALED_AT, KEY_LAST_PUBLISHED_TS,
             )) e.remove(k)
             removeAllGroupMlsStates(e, prefs(context))

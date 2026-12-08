@@ -146,7 +146,11 @@
     <string name="leave_group_confirm">Leave the group « %1$s »? Your shared position is removed; your private trace is kept.</string>
     <string name="group_deleted">Group deleted.</string>
     <string name="group_left">You left the group.</string>
-    <string name="member_id_hint">memberId to exclude</string>
+    <string name="member_you_admin">You (creator)</string>
+    <string name="member_unnamed">Member %1$s…</string>
+    <string name="members_none">No members yet.</string>
+    <string name="exclude_member_confirm">Exclude %1$s from the group? Their access is revoked and their shared files are deleted. They would need a new invitation to come back.</string>
+    <string name="exclude_member_named">Exclude %1$s</string>
     <string name="member_excluded">Member %1$s… excluded (new MLS epoch, files deleted).</string>
     <string name="members_title">Group members</string>
 

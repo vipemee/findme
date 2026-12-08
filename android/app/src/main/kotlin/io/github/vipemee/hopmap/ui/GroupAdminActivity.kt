@@ -46,7 +46,6 @@ class GroupAdminActivity : AppCompatActivity() {
     ) {
         waitingForMail = false
         binding.btnAddMember.isEnabled = true
-        binding.btnRemoveMember.isEnabled = true
         binding.btnDeleteGroup.isEnabled = true
         binding.tvStatus.text = ""
         session()?.let { refreshJoinRequestsButton(it) } // restores the scan button state
@@ -83,7 +82,6 @@ class GroupAdminActivity : AppCompatActivity() {
 
         binding.btnAddMember.setOnClickListener { addExpectedMember(session) }
         binding.btnScanKeyPackages.setOnClickListener { scanJoinRequests(session) }
-        binding.btnRemoveMember.setOnClickListener { removeMember(session) }
         binding.btnDeleteGroup.setOnClickListener { confirmDeleteGroup(session) }
 
         loadMembers(session)
@@ -100,19 +98,44 @@ class GroupAdminActivity : AppCompatActivity() {
     private fun loadMembers(session: io.github.vipemee.hopmap.mls.GroupSession) {
         uiScope.launch(Dispatchers.IO) {
             try {
-                val local = SecureStore.loadGroupConfig(this@GroupAdminActivity)
-                val config = if (local != null) {
-                    io.github.vipemee.hopmap.mls.GroupConfig.fromJson(local)
-                } else {
-                    val engine = MlsEngines.get()
-                    io.github.vipemee.hopmap.sync.GroupSync.forSession(dav, engine, session, SecureStore.loadAccount(this@GroupAdminActivity))
-                        .readConfig()
+                // A4-2: the LIVE MLS membership (config.bin is only written at creation and was
+                // never updated after approvals), named with the logins this phone invited.
+                val ids = MlsEngines.forGroup(session.groupId).memberIds()
+                val rows = ids.map { id ->
+                    val label = when {
+                        id.equals(session.memberId, ignoreCase = true) -> getString(R.string.member_you_admin)
+                        else -> SecureStore.labelForMemberId(this@GroupAdminActivity, id)
+                            ?: getString(R.string.member_unnamed, id.take(8))
+                    }
+                    Triple(id, label, !id.equals(session.memberId, ignoreCase = true))
                 }
                 withContext(Dispatchers.Main) {
-                    binding.tvMembers.text = if (config.members.isEmpty()) {
-                        ""
-                    } else {
-                        config.members.joinToString("\n") { "${it.memberId.take(8)}… — ${it.role}" }
+                    val list = binding.llMembers
+                    list.removeAllViews()
+                    if (rows.isEmpty()) {
+                        list.addView(android.widget.TextView(this@GroupAdminActivity).apply { text = getString(R.string.members_none) })
+                    }
+                    for ((id, label, removable) in rows) {
+                        val row = android.widget.LinearLayout(this@GroupAdminActivity).apply {
+                            orientation = android.widget.LinearLayout.HORIZONTAL
+                            gravity = android.view.Gravity.CENTER_VERTICAL
+                            minimumHeight = (48 * resources.displayMetrics.density).toInt()
+                        }
+                        row.addView(android.widget.TextView(this@GroupAdminActivity).apply {
+                            text = label
+                            textSize = 15f
+                            layoutParams = android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        })
+                        if (removable) {
+                            row.addView(com.google.android.material.button.MaterialButton(
+                                this@GroupAdminActivity, null, com.google.android.material.R.attr.borderlessButtonStyle,
+                            ).apply {
+                                text = getString(R.string.exclude_member)
+                                contentDescription = getString(R.string.exclude_member_named, label)
+                                setOnClickListener { confirmRemoveMember(session, id, label) }
+                            })
+                        }
+                        list.addView(row)
                     }
                 }
             } catch (e: Exception) {
@@ -236,7 +259,6 @@ class GroupAdminActivity : AppCompatActivity() {
         try {
             waitingForMail = true
             binding.btnAddMember.isEnabled = false
-            binding.btnRemoveMember.isEnabled = false
             binding.btnDeleteGroup.isEnabled = false
             binding.btnScanKeyPackages.isEnabled = false
             binding.tvStatus.text = getString(R.string.waiting_mail_app)
@@ -333,21 +355,29 @@ class GroupAdminActivity : AppCompatActivity() {
     }
 
     /** Admin: excludes a member = removal Commit MLS (new epoch) + DELETE of their files + OCS share revoked. */
-    private fun removeMember(session: io.github.vipemee.hopmap.mls.GroupSession) {
+    private var removingMember = false
+
+    /** A4-2: confirmation naming the member before an exclusion (which cannot be undone). */
+    private fun confirmRemoveMember(session: io.github.vipemee.hopmap.mls.GroupSession, target: String, label: String) {
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.exclude_member)
+            .setMessage(getString(R.string.exclude_member_confirm, label))
+            .setPositiveButton(R.string.exclude_member) { _, _ -> removeMember(session, target) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun removeMember(session: io.github.vipemee.hopmap.mls.GroupSession, target: String) {
         val creds = SecureStore.loadAccount(this)
         if (creds == null) {
             Toast.makeText(this, R.string.admin_only, Toast.LENGTH_SHORT).show()
             return
         }
-        val target = binding.etMemberId.text.toString().trim()
-        if (target.isEmpty()) {
-            Toast.makeText(this, R.string.member_id_hint, Toast.LENGTH_SHORT).show()
-            return
-        }
+        if (removingMember) return
+        removingMember = true
         // Find the OCS share created for this member (via emailHash -> memberId -> shareId).
         val emailHash = SecureStore.findEmailHashForMemberId(this, target)
         val shareId = emailHash?.let { SecureStore.loadExpectedMemberShares(this)[it] }
-        binding.btnRemoveMember.isEnabled = false
         uiScope.launch(Dispatchers.IO) {
             try {
                 val engine = MlsEngines.get()
@@ -370,7 +400,7 @@ class GroupAdminActivity : AppCompatActivity() {
                 LogFile.log(TAG, "removeMember error: ${e.message}")
                 withContext(Dispatchers.Main) { binding.tvStatus.text = "Error: ${e.message}" }
             } finally {
-                withContext(Dispatchers.Main) { binding.btnRemoveMember.isEnabled = true }
+                withContext(Dispatchers.Main) { removingMember = false }
             }
         }
     }
