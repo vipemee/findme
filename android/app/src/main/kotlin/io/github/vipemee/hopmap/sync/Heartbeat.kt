@@ -58,7 +58,7 @@ object Heartbeat {
         val session = SecureStore.loadGroupSession(context)
         if (session != null) {
             runCatching {
-                GroupSync.forSession(WebDavClient(), MlsEngines.get(), session, account)
+                GroupSync.forSession(WebDavClient(), MlsEngines.forGroup(session.groupId), session, account)
                     .publishHeartbeat(context, stamped)
             }.onFailure { LogFile.log(TAG, "heartbeat group failed: ${it.message}") }
         }

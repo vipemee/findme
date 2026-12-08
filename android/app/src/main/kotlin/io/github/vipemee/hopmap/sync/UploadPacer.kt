@@ -59,7 +59,7 @@ object UploadPacer {
             val current = SecureStore.loadOwnLastPosition(context)
             if (session != null) {
                 try {
-                    val sync = GroupSync.forSession(WebDavClient(), engine, session, account)
+                    val sync = GroupSync.forSession(WebDavClient(), MlsEngines.forGroup(session.groupId), session, account) // A0-5
                     if (current != null) sync.publishSlot(context, current)
                     sync.syncPositions(context)
                     sync.purgeRetention()

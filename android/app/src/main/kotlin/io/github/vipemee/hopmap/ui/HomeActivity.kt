@@ -171,9 +171,9 @@ class HomeActivity : AppCompatActivity() {
                     }
                 }
             })
-            // A1-8: safety numbers. The MLS engine holds the active group only.
-            if (g.groupId == active) {
-                val engine = runCatching { io.github.vipemee.hopmap.mls.MlsEngines.get() }.getOrNull()
+            // A1-8: safety numbers, for every group (A0-5: each group has its own engine).
+            run {
+                val engine = runCatching { io.github.vipemee.hopmap.mls.MlsEngines.forGroup(g.groupId) }.getOrNull()
                 val changed = engine?.let { io.github.vipemee.hopmap.mls.MemberKeyCheck.check(this, it, g.groupId) }.orEmpty()
                 if (changed.isNotEmpty()) {
                     container.addView(android.widget.TextView(this).apply {
@@ -307,12 +307,13 @@ class HomeActivity : AppCompatActivity() {
                 uiScope.launch(Dispatchers.IO) {
                     try {
                         if (creds != null) {
-                            GroupRepository(dav, MlsEngines.get()).leaveGroup(
+                            GroupRepository(dav, MlsEngines.forGroup(session.groupId)).leaveGroup(
                                 session, DavCredentials.Account(creds.loginName, creds.appPassword),
                             )
                         }
                         SecureStore.clearGroupSession(this@HomeActivity)
                         SecureStore.removeGroupSession(this@HomeActivity, session.groupId)
+                        MlsEngines.forget(this@HomeActivity, session.groupId) // A0-5
                         withContext(Dispatchers.Main) {
                             Toast.makeText(this@HomeActivity, R.string.group_left, Toast.LENGTH_LONG).show()
                             finish()
@@ -361,7 +362,7 @@ class HomeActivity : AppCompatActivity() {
         binding.tvStatus.text = "Checking admin approval…"
         uiScope.launch(Dispatchers.IO) {
             try {
-                val engine = MlsEngines.get()
+                val engine = MlsEngines.fresh() // A0-5: never the active group's engine
                 (engine as? MlsKmpEngine)?.importPendingBundle(pending.bundle)
                 val memberId = SecureStore.groupMemberId(this@HomeActivity, invite.groupId) // A1-12
                 val creds = SecureStore.loadAccount(this@HomeActivity) ?: return@launch
@@ -371,9 +372,9 @@ class HomeActivity : AppCompatActivity() {
                     invite, memberId, creds.loginName, account, creds.server, base,
                 )
                 if (session != null) {
+                    MlsEngines.register(engine) // A0-5: before the session becomes active
                     SecureStore.saveGroupSession(this@HomeActivity, session)
                     SecureStore.addGroupSession(this@HomeActivity, session)
-                    SecureStore.saveMlsState(this@HomeActivity, engine.exportState())
                     SecureStore.clearPendingJoin(this@HomeActivity)
                     LogFile.log(TAG, "join approved, group ${session.groupId.take(8)} joined, session persisted")
                     withContext(Dispatchers.Main) {
@@ -467,7 +468,7 @@ class HomeActivity : AppCompatActivity() {
 
         uiScope.launch(Dispatchers.IO) {
             try {
-                val engine = MlsEngines.get()
+                val engine = MlsEngines.fresh() // A0-5: never the active group's engine
                 val memberId = GroupRepository.newId() // A1-12: fresh pseudonym per group, not the device id
                 val server = MurenaClient.normalizeServerUrl(creds.server)
                 val base = dav.findAccountBase(server, DavCredentials.Account(creds.loginName, creds.appPassword))
@@ -479,11 +480,11 @@ class HomeActivity : AppCompatActivity() {
                     retentionDays = retentionDays,
                     memberId = memberId,
                 )
+                MlsEngines.register(engine) // A0-5: before the session becomes active
                 SecureStore.saveGroupSession(this@HomeActivity, session)
                 // The creator chose to create the group: sharing with it is on (switchable in the group screen).
                 SecureStore.setGroupSharingEnabled(this@HomeActivity, session.groupId, true)
                     SecureStore.addGroupSession(this@HomeActivity, session)
-                SecureStore.saveMlsState(this@HomeActivity, engine.exportState())
                 // Encrypted local config (config.bin MLS unreadable after a state restore).
                 SecureStore.saveGroupConfig(
                     this@HomeActivity,
@@ -588,14 +589,14 @@ class HomeActivity : AppCompatActivity() {
         uiScope.launch(Dispatchers.IO) {
             var engine: MlsEngine? = null
             try {
-                engine = MlsEngines.get()
+                engine = MlsEngines.fresh() // A0-5: never the active group's engine
                 val memberId = SecureStore.groupMemberId(this@HomeActivity, invite.groupId) // A1-12
                 val account = DavCredentials.Account(creds.loginName, creds.appPassword)
                 val base = dav.findAccountBase(creds.server, account)
                 val session = GroupRepository(dav, engine).joinGroup(invite, memberId, creds.loginName, account, creds.server, base)
+                MlsEngines.register(engine) // A0-5: before the session becomes active
                 SecureStore.saveGroupSession(this@HomeActivity, session)
                     SecureStore.addGroupSession(this@HomeActivity, session)
-                SecureStore.saveMlsState(this@HomeActivity, engine.exportState())
                 LogFile.log(TAG, "group ${session.groupId.take(8)} joined (member), session persisted")
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@HomeActivity, "Group « ${session.groupName} » joined", Toast.LENGTH_SHORT).show()

@@ -117,23 +117,26 @@ class HopMapApp : Application() {
                 // MLS engine (mls-kmp, RFC 9420) + restore of the encrypted persisted group state.
                 // The MLS state is only restored if it matches the group of the saved session
                 // (otherwise decryption of the active group's blobs would fail).
-                var engine = MlsEngines.newGroupEngine(this)
-                val session = SecureStore.loadGroupSession(this)
+                // A0-5: one state PER GROUP. One-time migration of the old single state: it is
+                // filed under the group it belongs to (it used to be discarded on a mismatch).
                 SecureStore.loadMlsState(this)?.let { state ->
                     try {
-                        engine.importState(state)
-                        if (session != null && engine.groupId != session.groupId) {
-                            // State of an old group: discarded (inconsistent decryption).
-                            LogFile.log("HopMapApp", "MLS state of another group ignored (${engine.groupId?.take(8)}… != ${session.groupId.take(8)}…)")
-                            engine = MlsEngines.newGroupEngine(this)
-                        } else {
-                            LogFile.log("HopMapApp", "MLS state restored (group ${engine.groupId?.take(8)}…, epoch ${engine.epoch})")
+                        val legacy = MlsEngines.newGroupEngine(this)
+                        legacy.importState(state)
+                        legacy.groupId?.let { gid ->
+                            if (SecureStore.loadMlsStateFor(this, gid) == null) SecureStore.saveMlsStateFor(this, gid, state)
+                            LogFile.log("HopMapApp", "MLS state moved to its group (${gid.take(8)}…)")
                         }
+                        SecureStore.clearLegacyMlsState(this)
                     } catch (e: Exception) {
-                        LogFile.log("HopMapApp", "MLS state restore failed: ${e.message}")
+                        LogFile.log("HopMapApp", "legacy MLS state migration failed: ${e.message}")
                     }
                 }
-                MlsEngines.engine = engine
+                MlsEngines.init(this, MlsEngines.newGroupEngine(this))
+                SecureStore.loadGroupSession(this)?.let { s ->
+                    val e = MlsEngines.forGroup(s.groupId)
+                    LogFile.log("HopMapApp", "MLS state restored (group ${s.groupId.take(8)}…, epoch ${e.epoch})")
+                }
                 // Solo-mode MLS engine (ADR 15): restore of the persisted state, if any.
                 // Same lock as SoloSync.prepare: only one of them initialises the solo engine.
                 synchronized(MlsEngines.soloInitLock) {

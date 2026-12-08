@@ -91,10 +91,62 @@ object MlsEngines {
     @Volatile
     var soloEngine: MlsEngine? = null
 
-    /** Group engine whose state is persisted after every state change (A0-3). */
+    /**
+     * Group engine whose state is persisted after every state change (A0-3), under ITS OWN
+     * group id (A0-5): several groups never overwrite each other's state.
+     */
     fun newGroupEngine(context: android.content.Context): MlsKmpEngine {
         val app = context.applicationContext
-        return MlsKmpEngine(persister = { io.github.vipemee.hopmap.auth.SecureStore.saveMlsState(app, it) })
+        lateinit var e: MlsKmpEngine
+        e = MlsKmpEngine(persister = { bytes ->
+            e.groupId?.let { io.github.vipemee.hopmap.auth.SecureStore.saveMlsStateFor(app, it, bytes) }
+        })
+        return e
+    }
+
+    /** A0-5: one engine per group id, restored lazily from that group's own state. */
+    private val byGroup = java.util.concurrent.ConcurrentHashMap<String, MlsKmpEngine>()
+
+    @Volatile
+    private var appContext: android.content.Context? = null
+
+    /** Called once by HopMapApp when the engines are ready. */
+    fun init(context: android.content.Context, blank: MlsEngine) {
+        appContext = context.applicationContext
+        engine = blank
+    }
+
+    /** The engine of [groupId] (restored from its saved state the first time). */
+    @Synchronized
+    fun forGroup(groupId: String): MlsEngine {
+        val key = groupId.lowercase()
+        byGroup[key]?.let { return it }
+        val ctx = appContext ?: return get()
+        val e = newGroupEngine(ctx)
+        io.github.vipemee.hopmap.auth.SecureStore.loadMlsStateFor(ctx, key)?.let { state ->
+            try {
+                e.importState(state)
+            } catch (ex: Exception) {
+                io.github.vipemee.hopmap.util.LogFile.log("MlsEngines", "MLS state of group ${key.take(8)} unreadable: ${ex.message}")
+            }
+        }
+        byGroup[key] = e
+        return e
+    }
+
+    /** A fresh engine for creating or joining a group: never the active group's engine (A0-5). */
+    fun fresh(): MlsKmpEngine = newGroupEngine(appContext ?: throw MlsEngineUnavailableException("MLS engines not initialised yet"))
+
+    /** Registers [e] under its group id once it holds a group (after create/join). */
+    fun register(e: MlsEngine) {
+        val gid = e.groupId ?: return
+        if (e is MlsKmpEngine) byGroup[gid.lowercase()] = e
+    }
+
+    /** Forgets a group the user left or deleted: engine and saved state. */
+    fun forget(context: android.content.Context, groupId: String) {
+        byGroup.remove(groupId.lowercase())
+        io.github.vipemee.hopmap.auth.SecureStore.removeMlsStateFor(context, groupId)
     }
 
     /** Solo engine whose state is persisted after every state change (A0-3). */
@@ -106,10 +158,19 @@ object MlsEngines {
     /** Serialises the one-time solo engine initialisation (HopMapApp vs SoloSync.prepare race, A0-4). */
     val soloInitLock = Any()
 
-    fun get(): MlsEngine = engine ?: throw MlsEngineUnavailableException(
-        "MLS engine not plugged in (HopMapApp did not initialize it). " +
-            "No blob is written in cleartext without an MLS engine."
-    )
+    /**
+     * The engine of the ACTIVE group session (A0-5), or the blank engine when there is no
+     * group. Throws while HopMapApp has not initialised the engines.
+     */
+    fun get(): MlsEngine {
+        val blank = engine ?: throw MlsEngineUnavailableException(
+            "MLS engine not plugged in (HopMapApp did not initialize it). " +
+                "No blob is written in cleartext without an MLS engine."
+        )
+        val ctx = appContext ?: return blank
+        val gid = io.github.vipemee.hopmap.auth.SecureStore.loadGroupSession(ctx)?.groupId ?: return blank
+        return forGroup(gid)
+    }
 
     /**
      * Waits (suspending) for HopMapApp's background init to plug in the engine — a cold
@@ -119,7 +180,7 @@ object MlsEngines {
     suspend fun await(timeoutMs: Long): MlsEngine {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (true) {
-            engine?.let { return it }
+            if (engine != null) return get() // A0-5: the ACTIVE group's engine
             if (System.currentTimeMillis() >= deadline) return get()
             kotlinx.coroutines.delay(100)
         }

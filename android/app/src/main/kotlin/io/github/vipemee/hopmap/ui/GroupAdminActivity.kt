@@ -384,11 +384,12 @@ class GroupAdminActivity : AppCompatActivity() {
                 val creds = SecureStore.loadAccount(this) ?: return@setPositiveButton
                 uiScope.launch(Dispatchers.IO) {
                     try {
-                        GroupRepository(dav, MlsEngines.get()).deleteGroup(
+                        GroupRepository(dav, MlsEngines.forGroup(session.groupId)).deleteGroup(
                             session, DavCredentials.Account(creds.loginName, creds.appPassword),
                         )
                         SecureStore.clearGroupSession(this@GroupAdminActivity)
                         SecureStore.removeGroupSession(this@GroupAdminActivity, session.groupId)
+                        io.github.vipemee.hopmap.mls.MlsEngines.forget(this@GroupAdminActivity, session.groupId) // A0-5
                         withContext(Dispatchers.Main) {
                             Toast.makeText(this@GroupAdminActivity, R.string.group_deleted, Toast.LENGTH_LONG).show()
                             finish()

@@ -477,7 +477,7 @@ class MapActivity : AppCompatActivity() {
             if (session != null) {
                 uiScope.launch(Dispatchers.IO) {
                     try {
-                        GroupSync.forSession(dav, MlsEngines.get(), session, SecureStore.loadAccount(this@MapActivity))
+                        GroupSync.forSession(dav, MlsEngines.forGroup(session.groupId), session, SecureStore.loadAccount(this@MapActivity))
                             .deleteOwnPosition()
                     } catch (e: Exception) {
                         LogFile.log(TAG, "stop sharing: could not remove shared position: ${e.message}")
@@ -721,7 +721,7 @@ class MapActivity : AppCompatActivity() {
                     }
                     // Group shared folder: latest position only.
                     if (session != null) {
-                        val sync = GroupSync.forSession(dav, MlsEngines.get(), session, account)
+                        val sync = GroupSync.forSession(dav, MlsEngines.forGroup(session.groupId), session, account)
                         try {
                             sync.publishPosition(this@MapActivity, geojson, currentGeojson = current)
                         } catch (e: Exception) {

@@ -146,11 +146,12 @@ class SyncReceiver : BroadcastReceiver() {
                     if (pending != null && invite != null) {
                         val accountCreds = SecureStore.loadAccount(appContext)
                         if (accountCreds != null) {
-                            (engine as? MlsKmpEngine)?.importPendingBundle(pending.bundle)
+                            val joinEngine = MlsEngines.fresh() // A0-5: never the active group's engine
+                            joinEngine.importPendingBundle(pending.bundle)
                             val dav = WebDavClient()
                             val account = DavCredentials.Account(accountCreds.loginName, accountCreds.appPassword)
                             val base = dav.findAccountBase(accountCreds.server, account)
-                            val joined = GroupRepository(dav, engine)
+                            val joined = GroupRepository(dav, joinEngine)
                                 .tryCompletePendingJoin(
                                     invite,
                                     SecureStore.groupMemberId(appContext, invite.groupId), // A1-12: same per-group id as the KeyPackage
@@ -160,10 +161,11 @@ class SyncReceiver : BroadcastReceiver() {
                                     base,
                                 )
                             if (joined != null) {
+                                MlsEngines.register(joinEngine) // A0-5
                                 SecureStore.saveGroupSession(appContext, joined)
-                                SecureStore.saveMlsState(appContext, engine.exportState())
+                                SecureStore.addGroupSession(appContext, joined)
                                 SecureStore.clearPendingJoin(appContext)
-                                LogFile.log(TAG, "join approved in the background, group ${joined.groupId} joined")
+                                LogFile.log(TAG, "join approved in the background, group ${joined.groupId.take(8)} joined")
                             }
                         }
                     }
@@ -201,7 +203,7 @@ class SyncReceiver : BroadcastReceiver() {
                 return@run
             }
             try {
-                val sync = GroupSync.forSession(WebDavClient(), engine, session, SecureStore.loadAccount(appContext))
+                val sync = GroupSync.forSession(WebDavClient(), MlsEngines.forGroup(session.groupId), session, SecureStore.loadAccount(appContext)) // A0-5
                 // Offline queue: re-send pending positions as soon as the
                 // network is back, even if the app is closed.
                 // Flushed raw points go to the history only — never overwrite the displayed position.

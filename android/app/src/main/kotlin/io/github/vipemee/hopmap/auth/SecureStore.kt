@@ -215,7 +215,40 @@ object SecureStore {
         }
     }
 
-    /** MLS state serialized by MlsEngine.exportState(), base64-encoded. */
+    private const val KEY_MLS_STATE_PREFIX = "mls_state_"
+
+    /** A0-5: MLS state of ONE group (several groups each keep their own state). */
+    fun saveMlsStateFor(context: Context, groupId: String, state: ByteArray) {
+        try {
+            prefs(context).edit()
+                .putString(KEY_MLS_STATE_PREFIX + groupId.lowercase(), Base64.encodeToString(state, Base64.NO_WRAP))
+                .commit() // synchronous: the epoch secrets must be on disk before we act on them
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store a group MLS state", e)
+        }
+    }
+
+    fun loadMlsStateFor(context: Context, groupId: String): ByteArray? = try {
+        prefs(context).getString(KEY_MLS_STATE_PREFIX + groupId.lowercase(), null)?.let { Base64.decode(it, Base64.NO_WRAP) }
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed to read a group MLS state", e)
+        null
+    }
+
+    fun removeMlsStateFor(context: Context, groupId: String) {
+        try { prefs(context).edit().remove(KEY_MLS_STATE_PREFIX + groupId.lowercase()).commit() } catch (e: Exception) { Log.e(TAG, "Failed to remove a group MLS state", e) }
+    }
+
+    private fun removeAllGroupMlsStates(e: android.content.SharedPreferences.Editor, p: android.content.SharedPreferences) {
+        p.all.keys.filter { it.startsWith(KEY_MLS_STATE_PREFIX) }.forEach { e.remove(it) }
+    }
+
+    /** Legacy single MLS state (before A0-5): read once at startup, then moved to its group. */
+    fun clearLegacyMlsState(context: Context) {
+        try { prefs(context).edit().remove(KEY_MLS_STATE).commit() } catch (e: Exception) { Log.e(TAG, "Failed to clear the legacy MLS state", e) }
+    }
+
+    /** MLS state serialized by MlsEngine.exportState(), base64-encoded (legacy single state). */
     fun saveMlsState(context: Context, state: ByteArray) {
         try {
             prefs(context).edit()
@@ -1333,6 +1366,7 @@ object SecureStore {
                 KEY_MEMBER_KEYS,
                 KEY_VIEWER_PASSPHRASE, KEY_VIEWER_RESEALED_AT, KEY_LAST_PUBLISHED_TS,
             )) e.remove(k)
+            removeAllGroupMlsStates(e, prefs(context))
             e.putBoolean(KEY_SHARING_ACTIVE, false)
             e.apply()
             // The offline queue belongs to the account: drop it too (it now lives in the store).

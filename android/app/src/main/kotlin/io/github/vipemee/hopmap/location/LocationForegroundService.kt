@@ -284,7 +284,7 @@ class LocationForegroundService : Service() {
                 if (session != null) {
                     if (sync == null || session.groupId != currentGroupId) {
                         currentGroupId = session.groupId
-                        sync = GroupSync.forSession(WebDavClient(), engine, session, account)
+                        sync = GroupSync.forSession(WebDavClient(), MlsEngines.forGroup(session.groupId), session, account) // A0-5
                         LogFile.log(TAG, "active session: group ${session.groupId.take(8)}… (${session.role})")
                     }
                     sync!!.publishPosition(this, geojson, currentGeojson = current)
