@@ -53,12 +53,24 @@ object AdaptiveInterval {
         return r.nextLong(range.second, range.third + 1)
     }
 
-    /** Runtime variant: presets read from the user settings (AGENTS.md rule). */
+    /**
+     * A2-2: the state whose interval schedules the next cycle. While an UPGRADE is pending
+     * (candidate faster than the confirmed state, e.g. a trip starting), the next fix comes at
+     * the candidate's pace, so the move is confirmed within a minute or two instead of after a
+     * whole stopped interval (5–15 min). A pending downgrade keeps the current, faster pace.
+     */
+    fun effectiveState(state: MovementState, candidate: MovementState?): MovementState =
+        if (candidate != null && candidate.ordinal > state.ordinal) candidate else state
+
+    /** Runtime variant: presets read from the user settings (AGENTS.md rule), candidate-aware. */
     fun next(
         context: android.content.Context,
         state: MovementState,
         ranges: Ranges = DEFAULT_RANGES,
-    ): Long = next(state, ranges)
+    ): Long {
+        val candidate = io.github.vipemee.hopmap.auth.SecureStore.loadMovementCandidate(context)?.let { MovementState.fromLabel(it) }
+        return next(effectiveState(state, candidate), ranges)
+    }
 
     /**
      * Next delay before a stopped-motion HEARTBEAT: re-publish the shared position's
