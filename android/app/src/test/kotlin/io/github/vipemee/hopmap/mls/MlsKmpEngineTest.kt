@@ -256,6 +256,49 @@ class MlsKmpEngineTest {
         expectSecurityException { GroupRepository.decryptConfig(bob, carol.encryptApplicationMessage(config(ids[2])), knownCreator = ids[0]) }
     }
 
+
+    @Test
+    fun onlyTheCreatorCanChangeMembership() {
+        val (e, _) = threeMembers()
+        val (alice, bob, carol) = e
+        // Carol (not the admin) tries to add a device of her own: refused, wherever the check fires.
+        val daveKp = MlsKmpEngine().prepareJoin(newMemberId())
+        val refused = try {
+            val r = carol.addMember(daveKp)
+            alice.processRelayedMessage(r.commit)
+            false
+        } catch (ex: Exception) {
+            val chain = generateSequence<Throwable>(ex) { it.cause }.joinToString(" | ") { it.message ?: "" }
+            assertTrue(chain, chain.contains("non-admin"))
+            true
+        }
+        assertTrue(refused)
+        assertEquals(3, alice.memberIds().size)
+        // The creator still can.
+        val ok = alice.addMember(MlsKmpEngine().prepareJoin(newMemberId()))
+        bob.processRelayedMessage(ok.commit)
+        assertEquals(4, bob.memberIds().size)
+    }
+
+    @Test
+    fun safetyNumbersAndGroupCodeMatchAcrossMembers() {
+        val (e, ids) = threeMembers()
+        val (alice, bob, carol) = e
+        val carolKeySeenByAlice = alice.memberSignatureKeys().getValue(ids[2])
+        val carolKeySeenByBob = bob.memberSignatureKeys().getValue(ids[2])
+        assertEquals(SafetyNumbers.of(ids[2], carolKeySeenByAlice), SafetyNumbers.of(ids[2], carolKeySeenByBob))
+        assertNotEquals(SafetyNumbers.of(ids[1], bob.memberSignatureKeys().getValue(ids[1])), SafetyNumbers.of(ids[2], carolKeySeenByBob))
+        val codes = e.map { SafetyNumbers.groupCheckCode(it.epochAuthenticator()!!) }.toSet()
+        assertEquals(1, codes.size)
+        assertTrue(Regex("[0-9]{3} [0-9]{3} [0-9]{3}").matches(codes.first()))
+        assertTrue(Regex("([0-9]{5} ){5}[0-9]{5}").matches(SafetyNumbers.of(ids[0], alice.memberSignatureKeys().getValue(ids[0]))))
+        // Key change detection: first sight is remembered, a different key later is flagged.
+        val (none, known) = SafetyNumbers.detectChanges(alice.memberSignatureKeys(), emptyMap())
+        assertTrue(none.isEmpty())
+        val (changed, _) = SafetyNumbers.detectChanges(mapOf(ids[2] to ByteArray(32)), known)
+        assertEquals(setOf(ids[2]), changed)
+        assertNotEquals(null, carol)
+    }
     private fun expectSecurityException(block: () -> Unit) {
         try {
             block()

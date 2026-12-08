@@ -171,7 +171,66 @@ class HomeActivity : AppCompatActivity() {
                     }
                 }
             })
+            // A1-8: safety numbers. The MLS engine holds the active group only.
+            if (g.groupId == active) {
+                val engine = runCatching { io.github.vipemee.hopmap.mls.MlsEngines.get() }.getOrNull()
+                val changed = engine?.let { io.github.vipemee.hopmap.mls.MemberKeyCheck.check(this, it, g.groupId) }.orEmpty()
+                if (changed.isNotEmpty()) {
+                    container.addView(android.widget.TextView(this).apply {
+                        text = getString(R.string.verify_key_changed_banner, changed.size)
+                        textSize = 13f
+                        setTextColor(0xFFB3261E.toInt())
+                        setPadding(24, 0, 8, 4)
+                    })
+                }
+                container.addView(android.widget.TextView(this).apply {
+                    text = getString(R.string.verify_members_link)
+                    textSize = 13f
+                    setPadding(24, 0, 8, 12)
+                    setTextColor(com.google.android.material.color.MaterialColors.getColor(this, androidx.appcompat.R.attr.colorPrimary))
+                    isClickable = true
+                    setOnClickListener { if (engine != null) showVerifyDialog(g, engine, changed) }
+                })
+            }
         }
+    }
+
+    /**
+     * A1-8: group check code (epoch authenticator: identical on every member's phone) and one
+     * safety number per member, to compare in person or on a call.
+     */
+    private fun showVerifyDialog(g: io.github.vipemee.hopmap.mls.GroupSession, engine: io.github.vipemee.hopmap.mls.MlsEngine, changed: Set<String>) {
+        val sn = io.github.vipemee.hopmap.mls.SafetyNumbers
+        val keys = engine.memberSignatureKeys()
+        val verified = SecureStore.loadMemberKeys(this, g.groupId).verified
+        val ids = engine.memberIds()
+        val sb = StringBuilder()
+        engine.epochAuthenticator()?.let { sb.append(getString(R.string.verify_group_code, sn.groupCheckCode(it), engine.epoch)).append("\n\n") }
+        ids.forEachIndexed { i, id ->
+            val who = when {
+                id.equals(g.memberId, ignoreCase = true) -> getString(R.string.verify_you)
+                i == 0 -> getString(R.string.verify_creator)
+                else -> getString(R.string.verify_member)
+            }
+            val mark = when (id) {
+                in changed -> " ⚠ " + getString(R.string.verify_changed)
+                in verified -> " ✓"
+                else -> ""
+            }
+            sb.append("$who ${id.take(8)}$mark\n")
+            keys[id]?.let { sb.append(sn.of(id, it)).append("\n\n") }
+        }
+        sb.append(getString(R.string.verify_howto))
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.verify_title, g.groupName.ifEmpty { g.groupId.take(8) }))
+            .setMessage(sb.toString())
+            .setPositiveButton(R.string.verify_mark_all) { _, _ ->
+                io.github.vipemee.hopmap.mls.MemberKeyCheck.acceptAll(this, engine, g.groupId)
+                SecureStore.logEvent(this, "members_verified", g.groupId.take(8))
+                renderGroups()
+            }
+            .setNegativeButton(R.string.verify_close, null)
+            .show()
     }
 
     /**

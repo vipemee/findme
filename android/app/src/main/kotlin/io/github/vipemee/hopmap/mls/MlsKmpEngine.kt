@@ -63,7 +63,7 @@ class MlsKmpEngine(
     @Synchronized
     override fun createGroup(groupId: String, memberId: String): CreatedGroup {
         identity = hexDecode(memberId)
-        val g = MlsGroup.create(identity = identity!!, groupId = hexDecode(groupId))
+        val g = MlsGroup.create(identity = identity!!, groupId = hexDecode(groupId), policy = AdminOnlyMembershipPolicy)
         group = g
         // Creator's KeyPackage, signed with the group signature key (persisted in saveState).
         val bundle = g.createKeyPackage(identity!!, g.saveState().signingPrivateKey)
@@ -74,7 +74,7 @@ class MlsKmpEngine(
     @Synchronized
     override fun prepareJoin(memberId: String): ByteArray {
         identity = hexDecode(memberId)
-        val bundle = MlsGroup.createKeyPackage(identity!!, MlsGroupPolicy.Permissive)
+        val bundle = MlsGroup.createKeyPackage(identity!!, AdminOnlyMembershipPolicy)
         pendingBundle = bundle
         return bundle.keyPackage.toTlsBytes()
     }
@@ -82,7 +82,7 @@ class MlsKmpEngine(
     @Synchronized
     override fun joinGroup(welcome: ByteArray, expectedGroupId: String?): ByteArray {
         val bundle = pendingBundle ?: throw IllegalStateException("call prepareJoin() first")
-        val g = MlsGroup.processWelcome(welcome, bundle, MlsGroupPolicy.Permissive)
+        val g = MlsGroup.processWelcome(welcome, bundle, AdminOnlyMembershipPolicy)
         // A1-5: anyone who can write in mls/ could drop a Welcome for THEIR own group; accept
         // only the group named by the invitation, before it replaces any state (bundle kept).
         val gid = hexEncode(g.groupId)
@@ -140,6 +140,17 @@ class MlsKmpEngine(
     }
 
     @Synchronized
+    override fun memberSignatureKeys(): Map<String, ByteArray> {
+        val g = group ?: return emptyMap()
+        return g.members().mapNotNull { (leaf, node) ->
+            g.memberIdentityHex(leaf)?.let { it to node.signatureKey }
+        }.toMap()
+    }
+
+    @Synchronized
+    override fun epochAuthenticator(): ByteArray? = group?.epochAuthenticator
+
+    @Synchronized
     override fun encryptApplicationMessage(plaintext: ByteArray): ByteArray {
         val ct = group!!.encrypt(plaintext)
         // The sender ratchet advanced: persist before the ciphertext leaves, so a restart can
@@ -172,7 +183,7 @@ class MlsKmpEngine(
 
     @Synchronized
     override fun importState(state: ByteArray) {
-        group = MlsGroup.restore(MlsGroupState.decodeTls(state), MlsGroupPolicy.Permissive)
+        group = MlsGroup.restore(MlsGroupState.decodeTls(state), AdminOnlyMembershipPolicy)
     }
 
     /** Serialized join bundle (private keys) — to persist encrypted if the join is interrupted. */

@@ -45,6 +45,12 @@ interface MlsEngine {
     /** Current memberIds (hex) of the MLS group — used to map an approved join to its memberId. */
     fun memberIds(): List<String>
 
+    /** memberId (hex) -> that member's MLS signature public key, for safety numbers (A1-8). */
+    fun memberSignatureKeys(): Map<String, ByteArray> = emptyMap()
+
+    /** RFC 9420 epoch authenticator of the current epoch (same for every member), or null. */
+    fun epochAuthenticator(): ByteArray? = null
+
     /** Encrypts an application message (GeoJSON position, config) in the current epoch. */
     fun encryptApplicationMessage(plaintext: ByteArray): ByteArray
 

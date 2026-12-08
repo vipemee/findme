@@ -1084,6 +1084,34 @@ object SecureStore {
         (p.getStringSet(KEY_GROUP_SHARE_CONSENT, emptySet()) ?: emptySet()).contains(groupId)
     } catch (e: Exception) { false }
 
+    private const val KEY_MEMBER_KEYS = "mls_member_keys"
+
+    /**
+     * A1-8: per group, the remembered signature-key fingerprint of each member (trust on first
+     * use) and the members the user verified in person. JSON {groupId: {"keys":{id:fp}, "verified":[id]}}.
+     */
+    class MemberKeys(val keys: Map<String, String>, val verified: Set<String>)
+
+    fun loadMemberKeys(context: Context, groupId: String): MemberKeys = try {
+        val all = org.json.JSONObject(prefs(context).getString(KEY_MEMBER_KEYS, "{}") ?: "{}")
+        val g = all.optJSONObject(groupId) ?: org.json.JSONObject()
+        val k = g.optJSONObject("keys") ?: org.json.JSONObject()
+        val v = g.optJSONArray("verified") ?: org.json.JSONArray()
+        MemberKeys(k.keys().asSequence().associateWith { k.getString(it) }, (0 until v.length()).map { v.getString(it) }.toSet())
+    } catch (e: Exception) { MemberKeys(emptyMap(), emptySet()) }
+
+    fun saveMemberKeys(context: Context, groupId: String, mk: MemberKeys) {
+        try {
+            val all = org.json.JSONObject(prefs(context).getString(KEY_MEMBER_KEYS, "{}") ?: "{}")
+            all.put(groupId, org.json.JSONObject()
+                .put("keys", org.json.JSONObject().apply { mk.keys.forEach { (id, fp) -> put(id, fp) } })
+                .put("verified", org.json.JSONArray(mk.verified.toList())))
+            prefs(context).edit().putString(KEY_MEMBER_KEYS, all.toString()).commit()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store member keys", e)
+        }
+    }
+
     fun setGroupSharingEnabled(context: Context, groupId: String, enabled: Boolean) {
         try {
             val set = (prefs(context).getStringSet(KEY_GROUP_SHARE_CONSENT, emptySet()) ?: emptySet()).toMutableSet()
@@ -1203,6 +1231,7 @@ object SecureStore {
                 KEY_MLS_STATE, KEY_SOLO_MLS_STATE, KEY_SYNC_ETAGS, KEY_PENDING_POSITIONS, KEY_GROUP_CONFIG,
                 KEY_PENDING_GROUP_CREATION, KEY_PENDING_INVITE, KEY_PENDING_BUNDLE, KEY_GROUP_SESSIONS,
                 KEY_EXPECTED_MEMBER_EMAILS, KEY_EXPECTED_MEMBER_SHARES, KEY_MEMBER_ID_BY_EMAIL_HASH, KEY_INVITE_SECRETS, KEY_GROUP_SHARE_CONSENT,
+                KEY_MEMBER_KEYS,
                 KEY_VIEWER_PASSPHRASE, KEY_VIEWER_RESEALED_AT, KEY_LAST_PUBLISHED_TS,
             )) e.remove(k)
             e.putBoolean(KEY_SHARING_ACTIVE, false)

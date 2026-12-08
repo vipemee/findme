@@ -165,6 +165,17 @@
     <string name="invite_dialog_details">Invited by: %1$s\nGroup: %2$s\nServer: %3$s\n\nJoining does not share your position yet: you will be asked.</string>
     <string name="invite_unknown">(not given)</string>
     <string name="login_page_host">Page from: %1$s</string>
+    <string name="verify_members_link">Verify members…</string>
+    <string name="verify_key_changed_banner">Warning: the security key of %1$d member(s) changed. Verify the group again.</string>
+    <string name="verify_title">Verify \"%1$s\"</string>
+    <string name="verify_group_code">Group check code: %1$s (epoch %2$d)</string>
+    <string name="verify_you">You</string>
+    <string name="verify_creator">Creator</string>
+    <string name="verify_member">Member</string>
+    <string name="verify_changed">key changed</string>
+    <string name="verify_howto">Compare these numbers with the other members, in person or on a call. Everyone must see the same group check code, and the same number for each member. If they match, no one has slipped a different key into the group.</string>
+    <string name="verify_mark_all">They match</string>
+    <string name="verify_close">Close</string>
     <string name="login_blocked_host">Blocked: the sign-in page tried to open %1$s, which is not your server.</string>
     <string name="group_share_ask_title">Share your position?</string>
     <string name="group_share_ask_msg">Send your position to the members of « %1$s »? You can change this at any time on the home screen.</string>
