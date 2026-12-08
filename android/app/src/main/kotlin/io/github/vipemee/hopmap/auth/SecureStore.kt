@@ -701,6 +701,23 @@ object SecureStore {
     /** hopmap.log size cap before rotation to hopmap.log.old. */
     fun loadLogMaxBytes(context: Context): Long = getLongPref(context, KEY_LOG_MAX_BYTES, 2_097_152L)
 
+    /** A2-4: a fix another app got at most this long ago (ms) is reused instead of starting the GPS. */
+    fun loadPassiveMaxAgeMs(context: Context): Long = getLongPref(context, "passive_max_age_ms", 120_000L)
+
+    fun savePassiveMaxAgeMs(context: Context, ms: Long) = putLongPref(context, "passive_max_age_ms", ms)
+
+    /** A2-4: ... and only if its accuracy is at most this (metres). */
+    fun loadPassiveMaxAccuracyM(context: Context): Float = getFloatPref(context, "passive_max_accuracy_m", 30f)
+
+    fun savePassiveMaxAccuracyM(context: Context, m: Float) {
+        try { prefs(context).edit().putFloat("passive_max_accuracy_m", m).apply() } catch (e: Exception) { Log.e(TAG, "Failed to store passive accuracy", e) }
+    }
+
+    /** Sensor time of the last fix HopMap used, so a borrowed fix is never our own old one again. */
+    fun loadLastFixSensorMs(context: Context): Long = getLongPref(context, "last_fix_sensor_ms", 0L)
+
+    fun saveLastFixSensorMs(context: Context, ms: Long) = putLongPref(context, "last_fix_sensor_ms", ms)
+
     /** A1-12: encrypted position payloads are padded to a multiple of this many bytes (0 = off). */
     fun loadPadBucketPosition(context: Context): Int = getLongPref(context, "pad_bucket_position", 1024L).toInt()
 

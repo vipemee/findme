@@ -145,6 +145,21 @@ object LocationProvider {
         val requireSpeed = MovementState.fromLabel(SecureStore.loadMovementClass(context)) != MovementState.STOPPED
 
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        // A2-4: a fix another app (navigation, sports…) obtained moments ago is free: reuse it
+        // instead of powering the GPS. Only if it is recent, accurate, NEWER than the last fix
+        // we used (never our own previous fix again), and carries a speed when one is needed.
+        borrowableFix(
+            candidates = lastKnownAll(lm),
+            nowMs = System.currentTimeMillis(),
+            maxAgeMs = SecureStore.loadPassiveMaxAgeMs(context),
+            maxAccuracyM = SecureStore.loadPassiveMaxAccuracyM(context),
+            requireSpeed = requireSpeed,
+            lastUsedSensorMs = SecureStore.loadLastFixSensorMs(context),
+        )?.let {
+            LogFile.log(TAG, "position: borrowed a fix from another app (provider=${it.provider}, age ${(System.currentTimeMillis() - it.time) / 1000} s, accuracy=${it.accuracy} m), GPS not started")
+            SecureStore.saveLastFixSensorMs(context, it.time)
+            return it
+        }
         val t0 = System.currentTimeMillis()
         val box = arrayOfNulls<Location>(1)
         val firstFixAt = longArrayOf(0L)
@@ -185,6 +200,7 @@ object LocationProvider {
         }
         box[0]?.let {
             LogFile.log(TAG, "position: fresh fix in ${System.currentTimeMillis() - t0} ms, provider=${it.provider}, accuracy=${if (it.hasAccuracy()) it.accuracy else -1f} m (providers=${providers.joinToString()})")
+            SecureStore.saveLastFixSensorMs(context, it.time)
             return it
         }
         bestLastKnown(lm)?.let {
@@ -206,19 +222,29 @@ object LocationProvider {
     }
 
     /** Newest last-known fix of any platform provider; PASSIVE includes fixes other apps obtained (free). */
-    private fun bestLastKnown(lm: LocationManager): Location? {
-        var best: Location? = null
+    private fun bestLastKnown(lm: LocationManager): Location? = lastKnownAll(lm).maxByOrNull { it.time }
+
+    /** Last-known fix of every platform provider (PASSIVE = whatever fix any app got last). */
+    private fun lastKnownAll(lm: LocationManager): List<Location> {
         val providers = mutableListOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.PASSIVE_PROVIDER)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) providers.add(LocationManager.FUSED_PROVIDER)
-        for (p in providers) {
-            try {
-                val l = lm.getLastKnownLocation(p) ?: continue
-                if (best == null || l.time > best.time) best = l
-            } catch (e: Exception) {
-                // provider unavailable
-            }
-        }
-        return best
+        return providers.mapNotNull { p -> try { lm.getLastKnownLocation(p) } catch (e: Exception) { null } }
+    }
+
+
+    private fun borrowableFix(
+        candidates: List<Location>,
+        nowMs: Long,
+        maxAgeMs: Long,
+        maxAccuracyM: Float,
+        requireSpeed: Boolean,
+        lastUsedSensorMs: Long,
+    ): Location? {
+        if (maxAgeMs <= 0) return null
+        return FixReuse.pickBorrowable(
+            candidates.map { FixReuse.Fix(it, it.time, if (it.hasAccuracy()) it.accuracy else null, it.hasSpeed()) },
+            nowMs, maxAgeMs, maxAccuracyM, requireSpeed, lastUsedSensorMs,
+        )
     }
 
     /**

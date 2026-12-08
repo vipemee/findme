@@ -572,6 +572,12 @@ class SettingsActivity : AppCompatActivity() {
                 }
             })
         })
+        numRow(R.string.set_passive_max_age, SecureStore.loadPassiveMaxAgeMs(this) / 1000.0) {
+            SecureStore.savePassiveMaxAgeMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_passive_max_accuracy, SecureStore.loadPassiveMaxAccuracyM(this).toDouble()) {
+            SecureStore.savePassiveMaxAccuracyM(this, it.toFloat())
+        }
         numRow(R.string.set_location_timeout, SecureStore.loadLocationTimeoutS(this).toDouble()) {
             SecureStore.saveLocationTimeoutS(this, it.toLong())
         }

@@ -165,6 +165,8 @@
     <string name="invite_dialog_details">Invited by: %1$s\nGroup: %2$s\nServer: %3$s\n\nJoining does not share your position yet: you will be asked.</string>
     <string name="invite_unknown">(not given)</string>
     <string name="login_page_host">Page from: %1$s</string>
+    <string name="set_passive_max_age">Reuse a fix another app got within (seconds) instead of starting the GPS</string>
+    <string name="set_passive_max_accuracy">... if that fix is at least this accurate (metres)</string>
     <string name="set_fixed_upload">Upload on a fixed schedule</string>
     <string name="set_fixed_upload_help">Your positions are encrypted, but Murena sees when the app uploads, and it uploads more often while you move. When this is on, the app uploads at fixed times whether you move or not, so the timing shows nothing. Others then see your position up to one interval late.</string>
     <string name="set_fixed_upload_interval">Fixed upload interval (minutes)</string>
