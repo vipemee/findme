@@ -59,6 +59,24 @@ class SettingsActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    /** A4-10: leaving the screen commits the field being edited (its focus listener saves it). */
+    override fun onPause() {
+        currentFocus?.clearFocus()
+        super.onPause()
+    }
+
+    private fun confirmResetAdvanced() {
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.set_advanced_reset)
+            .setMessage(R.string.set_advanced_reset_msg)
+            .setPositiveButton(R.string.set_advanced_reset) { _, _ ->
+                SecureStore.resetAdvancedSettings(this)
+                recreate() // fields show the defaults again
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LogFile.init(this)
@@ -507,27 +525,47 @@ class SettingsActivity : AppCompatActivity() {
      */
     private fun setupLocationSettings() {
         val container = binding.llLocationSettings
+        val adv = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            visibility = android.view.View.GONE
+        }
         fun numRow(labelRes: Int, current: Double, save: (Double) -> Unit) {
             val tv = android.widget.TextView(this).apply {
                 text = getString(labelRes)
                 textSize = 14f
                 setPadding(0, 12, 0, 2)
             }
+            val shown = String.format(java.util.Locale.US, "%.6g", current).let {
+                if (it.contains('.') && !it.contains('e')) it.trimEnd('0').trimEnd('.') else it
+            }
             val et = android.widget.EditText(this).apply {
                 inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-                setText(String.format(java.util.Locale.US, "%.6g", current))
+                setText(shown)
                 setSingleLine(true)
+                imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
             }
-            et.addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                override fun afterTextChanged(s: android.text.Editable?) {
-                    val v = s?.toString()?.trim()?.toDoubleOrNull() ?: return
-                    if (v > 0) save(v)
+            // A4-10: saved when the value is COMMITTED (focus leaves the field or "Done"), never
+            // on each keystroke (typing "15" used to save "1" first). Invalid input is refused.
+            var lastSaved = shown
+            fun commit() {
+                val txt = et.text?.toString()?.trim().orEmpty()
+                if (txt == lastSaved) return
+                val v = txt.toDoubleOrNull()
+                if (v == null || v <= 0) {
+                    et.error = getString(R.string.set_invalid_number)
+                    return
                 }
-            })
-            container.addView(tv)
-            container.addView(et)
+                save(v)
+                lastSaved = txt
+                Toast.makeText(this, getString(R.string.set_saved, getString(labelRes)), Toast.LENGTH_SHORT).show()
+            }
+            et.setOnFocusChangeListener { _, hasFocus -> if (!hasFocus) commit() }
+            et.setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) commit()
+                false
+            }
+            adv.addView(tv)
+            adv.addView(et)
         }
         // A1-12: fixed upload schedule (privacy of movement timing vs. delay).
         container.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
@@ -546,6 +584,30 @@ class SettingsActivity : AppCompatActivity() {
             text = getString(R.string.set_fixed_upload_help)
             textSize = 12f
         })
+        container.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = getString(R.string.set_vehicle_continuous)
+            textSize = 14f
+            isChecked = SecureStore.loadVehicleContinuousGps(this@SettingsActivity)
+            setOnCheckedChangeListener { _, on -> SecureStore.saveVehicleContinuousGps(this@SettingsActivity, on) }
+        })
+        // A4-10: the engineering values live in a collapsed "Advanced" block, with a reset.
+        container.addView(com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle,
+        ).apply {
+            text = getString(R.string.set_advanced_show)
+            setOnClickListener {
+                val show = adv.visibility != android.view.View.VISIBLE
+                adv.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+                text = getString(if (show) R.string.set_advanced_hide else R.string.set_advanced_show)
+            }
+        })
+        container.addView(adv)
+        adv.addView(com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.borderlessButtonStyle,
+        ).apply {
+            text = getString(R.string.set_advanced_reset)
+            setOnClickListener { confirmResetAdvanced() }
+        })
         numRow(R.string.set_fixed_upload_interval, SecureStore.loadFixedUploadIntervalMs(this) / 60_000.0) {
             SecureStore.saveFixedUploadIntervalMs(this, (it * 60_000).toLong())
         }
@@ -555,28 +617,19 @@ class SettingsActivity : AppCompatActivity() {
         numRow(R.string.set_pad_trace, SecureStore.loadPadBucketTrace(this).toDouble()) {
             SecureStore.savePadBucketTrace(this, it.toInt())
         }
-        container.addView(android.widget.TextView(this).apply {
+        adv.addView(android.widget.TextView(this).apply {
             text = getString(R.string.set_login_hosts)
             textSize = 14f
             setPadding(0, 12, 0, 2)
         })
-        container.addView(android.widget.EditText(this).apply {
+        adv.addView(android.widget.EditText(this).apply {
             setText(SecureStore.loadLoginExtraHosts(this@SettingsActivity).joinToString(", "))
             setSingleLine(true)
             hint = "sso.example.org, .example.net"
-            addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                override fun afterTextChanged(s: android.text.Editable?) {
-                    SecureStore.saveLoginExtraHosts(this@SettingsActivity, s?.toString() ?: "")
-                }
-            })
-        })
-        container.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
-            text = getString(R.string.set_vehicle_continuous)
-            textSize = 14f
-            isChecked = SecureStore.loadVehicleContinuousGps(this@SettingsActivity)
-            setOnCheckedChangeListener { _, on -> SecureStore.saveVehicleContinuousGps(this@SettingsActivity, on) }
+            // Saved when committed (focus leaves the field), not on each keystroke (A4-10).
+            setOnFocusChangeListener { v, hasFocus ->
+                if (!hasFocus) SecureStore.saveLoginExtraHosts(this@SettingsActivity, (v as android.widget.EditText).text?.toString() ?: "")
+            }
         })
         numRow(R.string.set_vehicle_gps_interval, SecureStore.loadVehicleGpsIntervalMs(this) / 1000.0) {
             SecureStore.saveVehicleGpsIntervalMs(this, (it * 1000).toLong())

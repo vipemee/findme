@@ -734,6 +734,25 @@ object SecureStore {
     /** hopmap.log size cap before rotation to hopmap.log.old. */
     fun loadLogMaxBytes(context: Context): Long = getLongPref(context, KEY_LOG_MAX_BYTES, 2_097_152L)
 
+    /** A4-10: "Reset" of the Advanced settings block: back to the built-in defaults. */
+    fun resetAdvancedSettings(context: Context) {
+        try {
+            val e = prefs(context).edit()
+            for (k in listOf(
+                KEY_DAV_HTTP_TIMEOUT_MS, "fixed_upload_interval_ms", KEY_FUSED_INTERVAL_MS, KEY_GOOD_ACCURACY_M,
+                KEY_LOCATION_MAX_WAIT_MS, KEY_LOCATION_TIMEOUT_S, KEY_LOGIN_EXTRA_HOSTS, KEY_LOGIN_POLL_INTERVAL_MS,
+                KEY_LOGIN_POLL_MAX_ATTEMPTS, KEY_MAP_POLL_MS, KEY_MAX_ACCURACY_M, KEY_MAX_SPEED_MPS,
+                KEY_DOWNGRADE_AFTER_MS, KEY_UPGRADE_CONFIRM_MS, KEY_MURENA_HTTP_TIMEOUT_MS, "pad_bucket_position",
+                "pad_bucket_trace", "passive_max_accuracy_m", "passive_max_age_ms", KEY_SPEED_MAX_AGE_MS,
+                KEY_STILL_AFTER_MS, KEY_STILL_THRESHOLD_MPS2, KEY_TRACE_MIN_WIDTH_M, "vehicle_gps_interval_ms",
+                "vehicle_gps_min_distance_m", KEY_VEHICLE_SPEED_MPS, KEY_WALKING_SPEED_MPS, "next_upload_slot_ts",
+            )) e.remove(k)
+            e.commit()
+        } catch (ex: Exception) {
+            Log.e(TAG, "Failed to reset the advanced settings", ex)
+        }
+    }
+
     /** A2-3: keep the GNSS on continuously while in a vehicle. */
     fun loadVehicleContinuousGps(context: Context): Boolean =
         try { prefs(context).getBoolean("vehicle_continuous_gps", true) } catch (e: Exception) { true }
