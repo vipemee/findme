@@ -156,7 +156,7 @@
     <string name="account_title">Murena account</string>
     <string name="account_tagline">Sign in to enable your private trace (HopMap/solo/) and group administration.</string>
     <string name="account_benefits_title">What a Murena account brings:</string>
-    <string name="account_benefits">• Find a lost phone: view your latest position from the PC webapp (keystore.sealed, unlocked with your Murena password)\n• Consult your trace on any device: the encrypted history is backed up to your Murena Workspace and readable anywhere with your password\n• Share with others: create a group and share your latest position in near real time with its members (MLS end-to-end encryption)</string>
+    <string name="account_benefits">• Backup: your trace is copied, encrypted, to your own Murena storage, so it survives a lost or reset phone\n• Desktop app: pair the HopMap desktop app once (Settings › Pair a desktop app…, by QR code) to see your latest position and your trace on your computer, for example to find a lost phone\n• Share with others: create a group and share your latest position in near real time with its members (MLS end-to-end encryption)</string>
     <string name="log_in_murena">Log in to Murena</string>
     <string name="admin_of_group">Administration of the group «%1$s»</string>
 
@@ -256,11 +256,11 @@
     <string name="tour_next">Next</string>
     <string name="tour_done">Done</string>
     <string name="tour_skip">Skip tour</string>
-    <string name="tour_step_1">1. Sign in with your Murena account (person icon, top left). It backs up your encrypted trace and is required to create or join a group.</string>
-    <string name="tour_step_2">2. Create a group or join one with an invite link — menu “Group” (top right). As admin, add members by their Murena e-mail; they accept the invitation with their own account.</string>
-    <string name="tour_step_3">3. Press the round share button to start sharing your position. It is published encrypted (MLS): only group members can read it.</string>
+    <string name="tour_step_1">1. Sign in with your Murena account (person icon, top right). It backs up your encrypted trace and is required to create or join a group.</string>
+    <string name="tour_step_2">2. Create a group or join one with an invite link — group icon (top right, next to the person icon). As admin, add members by their Murena login or e-mail; each one gets a personal invitation link and accepts it with their own account.</string>
+    <string name="tour_step_3">3. Press the round button at the bottom right to start recording your position. If you are in a group and agreed to share with it, your latest position is sent encrypted (MLS): only the group members can read it.</string>
     <string name="tour_step_4">4. Group members’ latest positions appear as dots on this map. Tap a dot for datetime, accuracy, motion type and “last seen” age.</string>
-    <string name="tour_step_5">5. Your full trace stays private: it is recorded encrypted in your own Murena space (and a local encrypted cache) — the group only ever sees your latest position. “My trace” (right button) shows your history.</string>
+    <string name="tour_step_5">5. Your full trace stays private: it is recorded encrypted in your own Murena space (and a local encrypted cache) — the group only ever sees your latest position. “My trace” (bottom left button) shows your history.</string>
     <string name="status_loc">Location available</string>
     <string name="status_loc_off">Location unavailable (permission or GPS off) — tap to check</string>
     <string name="status_account">Murena account connected</string>
