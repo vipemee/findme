@@ -17,6 +17,36 @@
 <h1>FindMe — What's new</h1>
 <p>Per-release novelties, by category. Newest first.</p>
 
+<h2>0.1.0-beta27 <span class="version">(vs 0.1.0-beta26)</span></h2>
+
+<div class="fix">
+<h3>Fixes</h3>
+<ul>
+  <li><b>Friendly error messages and visible pending-join errors</b>, plus a map empty state.</li>
+  <li><b>One MLS engine and saved state per group.</b></li>
+  <li><b>Map polling reuses unchanged member positions</b> (ETag); the heartbeat keeps the last real fix time apart.</li>
+</ul>
+</div>
+
+<div class="improvement">
+<h3>Improvements</h3>
+<ul>
+  <li><b>Location:</b> reuse recent fixes from other apps instead of starting the GPS; continuous GNSS while in a vehicle; trip starts confirmed at the candidate's pace; optional fixed upload schedule.</li>
+  <li><b>Settings:</b> advanced block, save on commit, validation and reset. Tour and account-benefits texts corrected.</li>
+  <li><b>Nextcloud:</b> warning that deleted copies stay in Trash and Versions.</li>
+</ul>
+</div>
+
+<div class="feature">
+<h3>New features</h3>
+<ul>
+  <li><b>Security:</b> safety numbers, key-change warning and strict MLS policy; authenticated join requests and explicit per-group sharing; group positions bound to the MLS sender; per-group member pseudonyms, salted login hashes, size padding; sign-in host allow-list and log redaction; encrypted SQLite store for trace, events and offline queue.</li>
+  <li><b>Pairing v2</b> on the phone.</li>
+  <li><b>Exclude members from a named list</b>, with confirmation.</li>
+  <li><b>Renamed to HopMap</b> (new application id <code>io.github.vipemee.hopmap</code>: installs next to FindMe, no data migration).</li>
+</ul>
+</div>
+
 <h2>0.1.0-beta26 <span class="version">(vs 0.1.0-beta25)</span></h2>
 
 <div class="fix">
