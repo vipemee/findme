@@ -261,6 +261,12 @@ class LocationForegroundService : Service() {
                 // Shared group folder FIRST: the latest position is pushed there at every
                 // cycle (i.e. at the user-defined frequency) so group members see it in
                 // near real time. Only the latest position goes to the shared folder.
+                if (io.github.vipemee.hopmap.sync.UploadPacer.enabled(this)) {
+                    // A1-12 fixed schedule: no network in the movement-paced cycle; the point
+                    // waits for the next upload slot (run by the sync alarm).
+                    io.github.vipemee.hopmap.sync.UploadPacer.defer(this, geojson)
+                    LogFile.log(TAG, "cycle OK (recorded; uploaded at the next fixed slot)")
+                } else {
                 if (session != null) {
                     if (sync == null || session.groupId != currentGroupId) {
                         currentGroupId = session.groupId
@@ -293,6 +299,7 @@ class LocationForegroundService : Service() {
                 } else {
                     LogFile.log(TAG, "cycle OK (solo, trace in the private folder)")
                 }
+                } // end of the movement-paced uploads
             } catch (e: Exception) {
                 // Network unavailable: the position goes to the local queue, re-sent later.
                 LogFile.log(TAG, "cycle error (position queued): ${e.message}")

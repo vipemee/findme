@@ -1,7 +1,7 @@
 # Desktop ↔ phone pairing, protocol v2
 
 Status: **implemented on the phone** (HopMap 0.1.0-beta26-dev11, `pairing/Pairing.kt`, tests in
-`PairingTest`); viewer side pending. Replaces pairing v1 (`phone-pub.json` + 6-digit code).
+`PairingTest`); **implemented in the viewer** (hopmap-viewer 47aa047, `src/pairing.mjs`). Replaces pairing v1 (`phone-pub.json` + 6-digit code).
 Fixes work-plan items A1-1 (server MITM), A1-2 (silent deep link) and W0-1/W0-2 (viewer stuck).
 Both sides must implement it: the Android app (this repo) and the viewer (`vipemee/hopmap-viewer`).
 
@@ -155,13 +155,13 @@ the trace content.
 
 ## 12. Viewer checklist
 
-- [ ] Generate `vk`, `s`, `id`, `exp`; render the QR from §5; never log it.
-- [ ] Poll `pairing/<id>.resp.json` (tolerate 404/423/502) until `exp`.
-- [ ] Derive keys (§6), check `aad`, decrypt `P`, show the SAS (§8) with the text
+- [x] Generate `vk`, `s`, `id`, `exp`; render the QR from §5; never log it.
+- [x] Poll `pairing/<id>.resp.json` (tolerate 404/423/502) until `exp`.
+- [x] Derive keys (§6), check `aad`, decrypt `P`, show the SAS (§8) with the text
       "Check that your phone shows the same code".
-- [ ] Poll `keystore.sealed.viewer`, open it with `P`, store `P` with `safeStorage`.
-- [ ] Delete the response file. Remove all `phone-pub.json` and 6-digit-code code paths.
-- [ ] Unit test with the shared test vectors (§13).
+- [x] Poll `keystore.sealed.viewer`, open it with `P`, store `P` with `safeStorage`.
+- [x] Delete the response file. Remove all `phone-pub.json` and 6-digit-code code paths.
+- [x] Unit test with the shared test vectors (§13). (viewer 47aa047: `test/pairing-v2.test.mjs`, all values match; plus `test/e2e-pairing.cjs`)
 
 ## 13. Test vectors
 

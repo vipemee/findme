@@ -503,6 +503,41 @@ object SecureStore {
     fun oldestPendingPosition(context: Context): Pair<Long, String>? =
         try { store(context).oldestPending() } catch (e: Exception) { null }
 
+    fun pendingPositionBatch(context: Context, limit: Int): List<Pair<Long, String>> =
+        try { store(context).pendingBatch(limit) } catch (e: Exception) { emptyList() }
+
+    /** A1-12: upload on a fixed, movement-independent schedule (off by default). */
+    fun loadFixedUploadEnabled(context: Context): Boolean = prefs(context).getBoolean("fixed_upload_enabled", false)
+
+    fun saveFixedUploadEnabled(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("fixed_upload_enabled", on).commit()
+    }
+
+    /** A1-12: the fixed upload slot length (ms), when [loadFixedUploadEnabled]. */
+    fun loadFixedUploadIntervalMs(context: Context): Long = getLongPref(context, "fixed_upload_interval_ms", 180_000L)
+
+    fun saveFixedUploadIntervalMs(context: Context, ms: Long) {
+        putLongPref(context, "fixed_upload_interval_ms", ms)
+        putLongPref(context, "next_upload_slot_ts", 0L) // re-align on the new slot length
+    }
+
+    fun savePadBucketPosition(context: Context, bytes: Int) = putLongPref(context, "pad_bucket_position", bytes.toLong())
+
+    fun savePadBucketTrace(context: Context, bytes: Int) = putLongPref(context, "pad_bucket_trace", bytes.toLong())
+
+    fun saveLoginExtraHosts(context: Context, csv: String) {
+        try { prefs(context).edit().putString(KEY_LOGIN_EXTRA_HOSTS, csv.trim()).apply() } catch (e: Exception) { Log.e(TAG, "Failed to store login hosts", e) }
+    }
+
+    /** A1-12: most queued points sent in one fixed slot (the rest wait for the next slot). */
+    fun loadFixedUploadBatchMax(context: Context): Int = getLongPref(context, "fixed_upload_batch_max", 500L).toInt()
+
+    fun loadNextUploadSlotTs(context: Context): Long = getLongPref(context, "next_upload_slot_ts", 0L)
+
+    fun saveNextUploadSlotTs(context: Context, ts: Long) {
+        prefs(context).edit().putLong("next_upload_slot_ts", ts).apply()
+    }
+
     fun removePendingPosition(context: Context, id: Long) {
         try { store(context).removePending(id) }
         catch (e: Exception) { Log.e(TAG, "Failed to dequeue a position", e) }

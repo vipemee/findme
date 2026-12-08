@@ -81,6 +81,8 @@ object Heartbeat {
      */
     fun isDue(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
         val state = io.github.vipemee.hopmap.location.MovementState.fromLabel(SecureStore.loadMovementClass(context))
+        // A1-12: with the fixed upload schedule, every slot already re-uploads the position.
+        if (UploadPacer.enabled(context)) return false
         return state == io.github.vipemee.hopmap.location.MovementState.STOPPED &&
             nowMs >= SecureStore.loadNextHbDueTs(context) &&
             nowMs < SecureStore.loadNextFixDueTs(context) &&

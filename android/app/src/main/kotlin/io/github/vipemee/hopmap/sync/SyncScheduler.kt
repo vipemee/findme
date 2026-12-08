@@ -47,6 +47,12 @@ class SyncReceiver : BroadcastReceiver() {
                 // Safety net scheduled FIRST, before ANY other disk/Keystore I/O: if the process
                 // is killed mid-cycle (ANR "close"), the consumed alarm is already replaced.
                 SyncScheduler.enqueue(appContext)
+                // A1-12 fixed upload schedule: the slot carries ALL network traffic, whether or
+                // not the foreground service runs (its loop only records in that mode).
+                if (UploadPacer.isDue(appContext)) {
+                    UploadPacer.runSlot(appContext)
+                    SyncScheduler.enqueue(appContext) // next slot
+                }
                 // The foreground service runs its own loop in this process: the alarm is only its
                 // safety net (re-armed every service cycle). Running a second, concurrent cycle
                 // here would duplicate GPS + network work.
@@ -68,9 +74,21 @@ class SyncReceiver : BroadcastReceiver() {
                     // fix interval (separate user setting).
                     Heartbeat.publish(appContext)
                     SecureStore.saveNextHbDueTs(appContext, now + io.github.vipemee.hopmap.location.AdaptiveInterval.heartbeatNext(appContext))
+                } else if (UploadPacer.enabled(appContext) && now < SecureStore.loadNextFixDueTs(appContext)) {
+                    // A1-12: this wake-up was for an upload slot only (done above): no GPS fix.
+                    LogFile.log(TAG, "alarm: upload slot only, next fix not due yet")
+                } else if (UploadPacer.enabled(appContext)) {
+                    // A1-12: record only; the point waits for the next upload slot.
+                    SecureStore.saveLastCycleTs(appContext, now)
+                    publishCurrentIfSharing(appContext, null, null, defer = true)
+                    val state = io.github.vipemee.hopmap.location.MovementState.fromLabel(SecureStore.loadMovementClass(appContext))
+                    SecureStore.saveNextFixDueTs(
+                        appContext,
+                        now + io.github.vipemee.hopmap.location.AdaptiveInterval.next(appContext, state, SecureStore.loadIntervalPresets(appContext)),
+                    )
                 } else {
                     runDaemonCycle(appContext)
-                    val state = io.github.vipemee.hopmap.location.MovementState.fromLabel(SecureStore.loadMovementClass(appContext))
+                    val state =io.github.vipemee.hopmap.location.MovementState.fromLabel(SecureStore.loadMovementClass(appContext))
                     SecureStore.saveNextFixDueTs(
                         appContext,
                         now + io.github.vipemee.hopmap.location.AdaptiveInterval.next(appContext, state, SecureStore.loadIntervalPresets(appContext)),
@@ -135,7 +153,7 @@ class SyncReceiver : BroadcastReceiver() {
                             val joined = GroupRepository(dav, engine)
                                 .tryCompletePendingJoin(
                                     invite,
-                                    SecureStore.getOrCreateMemberId(appContext),
+                                    SecureStore.groupMemberId(appContext, invite.groupId), // A1-12: same per-group id as the KeyPackage
                                     accountCreds.loginName,
                                     account,
                                     accountCreds.server,
@@ -227,6 +245,7 @@ class SyncReceiver : BroadcastReceiver() {
         context: android.content.Context,
         solo: SoloSync?,
         group: GroupSync?,
+        defer: Boolean = false,
     ) {
         if (!SecureStore.loadSharingActive(context)) return
         try {
@@ -301,6 +320,11 @@ class SyncReceiver : BroadcastReceiver() {
             SecureStore.saveOwnLastPosition(context, current)
             if (current != previous) {
                 SecureStore.saveOwnTracePoint(context, current, retention)
+            }
+            if (defer) {
+                UploadPacer.defer(context, geojson)
+                LogFile.log(TAG, "daemon: position recorded (uploaded at the next fixed slot)")
+                return
             }
             try {
                 solo?.publishPosition(context, geojson, currentGeojson = current)
@@ -393,12 +417,15 @@ object SyncScheduler {
         if (SecureStore.loadNextFixDueTs(context) <= now) {
             SecureStore.saveNextFixDueTs(context, now + interval)
         }
-        val hbActive = state == io.github.vipemee.hopmap.location.MovementState.STOPPED
+        val paced = UploadPacer.enabled(context)
+        val hbActive = state == io.github.vipemee.hopmap.location.MovementState.STOPPED && !paced
         if (hbActive && SecureStore.loadNextHbDueTs(context) <= now) {
             SecureStore.saveNextHbDueTs(context, now + io.github.vipemee.hopmap.location.AdaptiveInterval.heartbeatNext(context))
         }
         val hbDue = if (hbActive) SecureStore.loadNextHbDueTs(context) else Long.MAX_VALUE
-        val firstTrigger = minOf(SecureStore.loadNextFixDueTs(context), hbDue).coerceAtLeast(now + 1000L)
+        // A1-12: also wake for the next fixed upload slot.
+        val slotDue = if (paced) UploadPacer.nextSlot(context, now) else Long.MAX_VALUE
+        val firstTrigger = minOf(SecureStore.loadNextFixDueTs(context), hbDue, slotDue).coerceAtLeast(now + 1000L)
         // setAlarmClock: fires even in Doze (unlike setAndAllowWhileIdle, which deep-Doze can
         // defer by tens of minutes — that caused long recording gaps). One-shot: rescheduled
         // by the receiver and by every foreground-service cycle.

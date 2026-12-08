@@ -207,6 +207,39 @@ class SoloSync private constructor(
     }
 
     /**
+     * A1-12 fixed-schedule slot: the queued points go to their day files in ONE append per day,
+     * and pos.bin is ALWAYS rewritten (even unchanged), so every slot looks the same to the
+     * server whether the user moved or not.
+     */
+    @Throws(Exception::class)
+    fun publishSlot(context: Context, pending: List<String>, current: String?) {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+        val bucket = SecureStore.loadPadBucketPosition(context)
+        PublishSerializer.lock.lock()
+        try {
+            val byDay = sortedMapOf<String, MutableList<String>>()
+            for (g in pending) {
+                val tsMs = io.github.vipemee.hopmap.location.PositionPolicy.timestampMs(g)
+                val day = if (tsMs > 0) sdf.format(Date(tsMs)) else dayStamp()
+                val blob = engine.encryptApplicationMessage(io.github.vipemee.hopmap.util.Padding.padJson(g, bucket).toByteArray(Charsets.UTF_8))
+                byDay.getOrPut(day) { mutableListOf() }.add(Base64.encodeToString(blob, Base64.NO_WRAP))
+            }
+            for ((day, blobs) in byDay) {
+                appendHistPoints(dav, "$root/hist/$day.bin", creds, blobs, TAG, SecureStore.loadHistAppendMaxAttempts(context))
+            }
+            if (current != null) {
+                val blob = engine.encryptApplicationMessage(io.github.vipemee.hopmap.util.Padding.padJson(current, bucket).toByteArray(Charsets.UTF_8))
+                dav.put("$root/pos.bin", blob, creds)
+                val tsMs = io.github.vipemee.hopmap.location.PositionPolicy.timestampMs(current)
+                if (tsMs > SecureStore.loadLastPublishedTs(context)) SecureStore.saveLastPublishedTs(context, tsMs)
+            }
+            LogFile.log(TAG, "solo slot published (${pending.size} queued point(s))")
+        } finally {
+            PublishSerializer.lock.unlock()
+        }
+    }
+
+    /**
      * Heartbeat publish (stopped motion): re-PUTs pos.bin with a fresh replaced_timestamp
      * but the kept coordinates — no GPS fix, no new trace point. Same out-of-order guard
      * as [publishPosition].

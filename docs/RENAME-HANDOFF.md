@@ -16,8 +16,8 @@ next to the old one; it does not read the old app's data and there is no server-
 | Repos | `vipemee/findme`, `vipemee/findme-viewer` | `vipemee/hopmap`, `vipemee/hopmap-viewer` (GitHub redirects the old URLs) |
 
 Viewer checklist:
-- [ ] Read/write under `HopMap/` instead of `FindMe/` (solo folder discovery, pairing folder, group folders).
-- [ ] Accept `kind: "hopmap-trace"` (and still `findme-trace` for files written by the old app).
-- [ ] Implement pairing v2 (`PAIRING-V2.md`) with the `HopMap-pair-v2` labels; remove `phone-pub.json` and the 6-digit code.
-- [ ] Rename the Electron `appId`, window title, README and release assets.
-- [ ] Re-pair after the phone switches to the new app: the old `keystore.sealed.viewer` was sealed by the old app.
+- [x] Read/write under `HopMap/` instead of `FindMe/` (solo folder discovery, pairing folder, group folders).
+- [x] Accept `kind: "hopmap-trace"` (and still `findme-trace` for files written by the old app).
+- [x] Implement pairing v2 (`PAIRING-V2.md`) with the `HopMap-pair-v2` labels; remove `phone-pub.json` and the 6-digit code.
+- [x] Rename the Electron `appId`, window title, README and release assets. (viewer 47aa047; the GitHub repo rename to `vipemee/hopmap-viewer` is still to do by the user)
+- [ ] Re-pair after the phone switches to the new app: the old `keystore.sealed.viewer` was sealed by the old app. (user action, after installing the new viewer build)

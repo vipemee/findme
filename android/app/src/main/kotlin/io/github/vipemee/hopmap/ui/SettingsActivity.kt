@@ -529,6 +529,49 @@ class SettingsActivity : AppCompatActivity() {
             container.addView(tv)
             container.addView(et)
         }
+        // A1-12: fixed upload schedule (privacy of movement timing vs. delay).
+        container.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = getString(R.string.set_fixed_upload)
+            textSize = 14f
+            isChecked = SecureStore.loadFixedUploadEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, on ->
+                uiScope.launch(Dispatchers.IO) {
+                    SecureStore.saveFixedUploadEnabled(this@SettingsActivity, on)
+                    SecureStore.logEvent(this@SettingsActivity, if (on) "fixed_upload_on" else "fixed_upload_off", "")
+                    io.github.vipemee.hopmap.sync.SyncScheduler.enqueue(this@SettingsActivity)
+                }
+            }
+        })
+        container.addView(android.widget.TextView(this).apply {
+            text = getString(R.string.set_fixed_upload_help)
+            textSize = 12f
+        })
+        numRow(R.string.set_fixed_upload_interval, SecureStore.loadFixedUploadIntervalMs(this) / 60_000.0) {
+            SecureStore.saveFixedUploadIntervalMs(this, (it * 60_000).toLong())
+        }
+        numRow(R.string.set_pad_position, SecureStore.loadPadBucketPosition(this).toDouble()) {
+            SecureStore.savePadBucketPosition(this, it.toInt())
+        }
+        numRow(R.string.set_pad_trace, SecureStore.loadPadBucketTrace(this).toDouble()) {
+            SecureStore.savePadBucketTrace(this, it.toInt())
+        }
+        container.addView(android.widget.TextView(this).apply {
+            text = getString(R.string.set_login_hosts)
+            textSize = 14f
+            setPadding(0, 12, 0, 2)
+        })
+        container.addView(android.widget.EditText(this).apply {
+            setText(SecureStore.loadLoginExtraHosts(this@SettingsActivity).joinToString(", "))
+            setSingleLine(true)
+            hint = "sso.example.org, .example.net"
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    SecureStore.saveLoginExtraHosts(this@SettingsActivity, s?.toString() ?: "")
+                }
+            })
+        })
         numRow(R.string.set_location_timeout, SecureStore.loadLocationTimeoutS(this).toDouble()) {
             SecureStore.saveLocationTimeoutS(this, it.toLong())
         }

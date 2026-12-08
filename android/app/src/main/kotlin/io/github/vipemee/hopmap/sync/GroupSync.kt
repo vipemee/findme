@@ -118,6 +118,27 @@ class GroupSync(
         }
     }
 
+    /**
+     * A1-12 fixed-schedule slot: ALWAYS rewrites pos/<me>.bin with the current position (even
+     * unchanged), so the write pattern does not depend on movement.
+     */
+    @Throws(Exception::class)
+    fun publishSlot(context: Context, current: String) {
+        if (!SecureStore.isGroupSharingEnabled(context, session.groupId)) return
+        PublishSerializer.lock.lock()
+        try {
+            val stamped = stampLoginHash(current)
+            val blob = engine.encryptApplicationMessage(
+                io.github.vipemee.hopmap.util.Padding.padJson(stamped, SecureStore.loadPadBucketPosition(context)).toByteArray(Charsets.UTF_8),
+            )
+            dav.put("${session.webdavBase}/pos/${session.memberId}.bin", blob, creds)
+            val tsMs = io.github.vipemee.hopmap.location.PositionPolicy.timestampMs(stamped)
+            if (tsMs > SecureStore.loadLastPublishedTs(context)) SecureStore.saveLastPublishedTs(context, tsMs)
+        } finally {
+            PublishSerializer.lock.unlock()
+        }
+    }
+
     /** Adds the publisher's sha256(login) as a private property, so one user's several devices dedupe to one dot. */
     private fun stampLoginHash(geojson: String): String {
         val login = (creds as? DavCredentials.Account)?.login ?: return geojson

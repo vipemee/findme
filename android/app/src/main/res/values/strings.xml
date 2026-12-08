@@ -165,6 +165,12 @@
     <string name="invite_dialog_details">Invited by: %1$s\nGroup: %2$s\nServer: %3$s\n\nJoining does not share your position yet: you will be asked.</string>
     <string name="invite_unknown">(not given)</string>
     <string name="login_page_host">Page from: %1$s</string>
+    <string name="set_fixed_upload">Upload on a fixed schedule</string>
+    <string name="set_fixed_upload_help">Your positions are encrypted, but Murena sees when the app uploads, and it uploads more often while you move. When this is on, the app uploads at fixed times whether you move or not, so the timing shows nothing. Others then see your position up to one interval late.</string>
+    <string name="set_fixed_upload_interval">Fixed upload interval (minutes)</string>
+    <string name="set_pad_position">Pad each encrypted position to a multiple of (bytes)</string>
+    <string name="set_pad_trace">Pad the desktop-app trace file to a multiple of (bytes)</string>
+    <string name="set_login_hosts">Extra sign-in hosts allowed (comma separated; \".example.org\" allows its sub-domains)</string>
     <string name="verify_members_link">Verify members…</string>
     <string name="verify_key_changed_banner">Warning: the security key of %1$d member(s) changed. Verify the group again.</string>
     <string name="verify_title">Verify \"%1$s\"</string>

@@ -272,6 +272,19 @@ class TraceStore private constructor(context: Context) :
         return out
     }
 
+    /** Oldest-first (row id, geojson) of up to [limit] queued positions — for one batched upload. */
+    fun pendingBatch(limit: Int): List<Pair<Long, String>> {
+        val out = mutableListOf<Pair<Long, String>>()
+        readableDatabase.query("pending", arrayOf("id", "data"), null, null, null, null, "id", limit.toString()).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                val json = decrypt(c.getBlob(1))
+                if (json == null) removePending(id) else out += id to json
+            }
+        }
+        return out
+    }
+
     fun clearPending() {
         writableDatabase.delete("pending", null, null)
     }
