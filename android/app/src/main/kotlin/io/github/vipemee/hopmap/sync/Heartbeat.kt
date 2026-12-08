@@ -45,6 +45,9 @@ object Heartbeat {
         val stamped = try {
             val o = JSONObject(current)
             val p = o.optJSONObject("properties") ?: JSONObject().also { o.put("properties", it) }
+            // A2-6: keep the real measurement time apart, so receivers can tell "phone alive"
+            // from "position fresh" (a phone without a fix must not look fresh).
+            p.put(PositionPolicy.PROP_LAST_FIX_TS, PositionPolicy.displayTimestamp(p))
             p.put(PositionPolicy.PROP_REPLACED_TIMESTAMP, isoNowUtcMillis())
             o.toString()
         } catch (e: Exception) {

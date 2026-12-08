@@ -1297,6 +1297,9 @@ class MapActivity : AppCompatActivity() {
                     // (offline, no GPS) is distinguishable from a live one.
                     lastSeenLabel(io.github.vipemee.hopmap.location.PositionPolicy.timestampMs(f.toString()))
                         ?.let { snippet.append(" · ").append(it) }
+                    // A2-6: a heartbeat says "phone alive" — show when the position was really measured.
+                    p.optString(io.github.vipemee.hopmap.location.PositionPolicy.PROP_LAST_FIX_TS, "").takeIf { it.isNotEmpty() }
+                        ?.let { snippet.append(" · ").append(getString(R.string.map_last_fix, formatLocalTs(it))) }
                 }
                 markers.add(m.addMarker(MarkerOptions().position(ll).title(title).snippet(snippet.toString())))
 

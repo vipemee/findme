@@ -21,6 +21,9 @@ object PositionPolicy {
      */
     const val PROP_REPLACED_TIMESTAMP = "replaced_timestamp"
 
+    /** A2-6: on a heartbeat, the time of the last REAL fix (the datetime shown is "last seen"). */
+    const val PROP_LAST_FIX_TS = "last_fix_ts"
+
     /**
      * The GeoJSON to DISPLAY as the current position: the fresh fix, unless the policy keeps
      * the previous point — in which case the previous point is reused but stamped with the
