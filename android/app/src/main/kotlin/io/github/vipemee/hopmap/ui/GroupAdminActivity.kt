@@ -178,18 +178,18 @@ class GroupAdminActivity : AppCompatActivity() {
         input: String,
     ) {
         run {
-            SecureStore.addExpectedMemberEmail(this@GroupAdminActivity, uid) // hash of the uid
+            SecureStore.addExpectedMemberEmail(this@GroupAdminActivity, session.groupId, uid) // hash of the uid
             // A1-4: one secret per invitee, only in this invitee's e-mail.
             val joinSecret = io.github.vipemee.hopmap.mls.JoinAuth.newSecret()
-            SecureStore.saveInviteSecret(this@GroupAdminActivity, GroupRepository.emailHash(uid), joinSecret)
+            SecureStore.saveInviteSecret(this@GroupAdminActivity, GroupRepository.memberHash(session.groupId, uid), joinSecret)
             withContext(Dispatchers.Main) {
                 binding.etMemberEmail.text?.clear()
                 refreshExpectedEmails()
             }
             try {
                 val share = repo.addMemberByEmail(session, creds.server, account, uid)
-                if (share.id > 0) SecureStore.saveExpectedMemberShare(this@GroupAdminActivity, uid, share.id)
-                LogFile.log(TAG, "group folder shared to ${GroupRepository.emailHash(uid).take(8)}…")
+                if (share.id > 0) SecureStore.saveExpectedMemberShare(this@GroupAdminActivity, session.groupId, uid, share.id)
+                LogFile.log(TAG, "group folder shared to an invitee")
             } catch (e: Exception) {
                 LogFile.log(TAG, "addMemberByEmail error: ${e.message}")
                 withContext(Dispatchers.Main) {

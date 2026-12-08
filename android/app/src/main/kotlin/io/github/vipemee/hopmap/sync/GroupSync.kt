@@ -85,8 +85,8 @@ class GroupSync(
             SecureStore.saveOwnLastPosition(context, stampedCurrent)
             // The RAW point was already written once by the caller when it was measured
             // (A0-2: one write per point; queued points were written when captured).
-            val blob = engine.encryptApplicationMessage(stampedCurrent.toByteArray(Charsets.UTF_8))
-            val histBlob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
+            val blob = engine.encryptApplicationMessage(io.github.vipemee.hopmap.util.Padding.padJson(stampedCurrent, SecureStore.loadPadBucketPosition(context)).toByteArray(Charsets.UTF_8))
+            val histBlob = engine.encryptApplicationMessage(io.github.vipemee.hopmap.util.Padding.padJson(geojson, SecureStore.loadPadBucketPosition(context)).toByteArray(Charsets.UTF_8))
 
             // Current position: one file per member, rewritten at each send — but never
             // out of order: skip the PUT when the point is not newer than the last published one.
@@ -124,7 +124,7 @@ class GroupSync(
         return try {
             val o = JSONObject(geojson)
             val p = o.optJSONObject("properties") ?: JSONObject().also { o.put("properties", it) }
-            p.put("_login_hash", io.github.vipemee.hopmap.mls.GroupRepository.emailHash(login))
+            p.put("_login_hash", io.github.vipemee.hopmap.mls.GroupRepository.memberHash(session.groupId, login))
             o.toString()
         } catch (e: Exception) {
             geojson
@@ -146,7 +146,7 @@ class GroupSync(
                 LogFile.log(TAG, "heartbeat: not newer than the last published position, skipped")
                 return
             }
-            val blob = engine.encryptApplicationMessage(stampedCurrentGeojson.toByteArray(Charsets.UTF_8))
+            val blob = engine.encryptApplicationMessage(io.github.vipemee.hopmap.util.Padding.padJson(stampedCurrentGeojson, SecureStore.loadPadBucketPosition(context)).toByteArray(Charsets.UTF_8))
             dav.put("${session.webdavBase}/pos/${session.memberId}.bin", blob, creds)
             if (tsMs > 0) SecureStore.saveLastPublishedTs(context, tsMs)
         } finally {
@@ -205,7 +205,7 @@ class GroupSync(
                     LogFile.log(TAG, "position REFUSED (${fileMember.take(8)}…): written by another member")
                     continue
                 }
-                val point = JSONObject(String(dec.content, Charsets.UTF_8))
+                val point = JSONObject(String(dec.content, Charsets.UTF_8)).apply { remove(io.github.vipemee.hopmap.util.Padding.FIELD) }
                 // Verified author, overriding anything the sender put there itself.
                 point.optJSONObject("properties")?.put("_sender", dec.senderId)
                 points.put(point)

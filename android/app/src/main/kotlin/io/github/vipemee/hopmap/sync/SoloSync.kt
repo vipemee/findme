@@ -180,8 +180,8 @@ class SoloSync private constructor(
         SecureStore.saveOwnLastPosition(context, currentGeojson)
         // The RAW point was already written once by the caller when it was measured
         // (A0-2: one write per point; queued points were written when captured).
-        val currentBlob = engine.encryptApplicationMessage(currentGeojson.toByteArray(Charsets.UTF_8))
-        val histBlob = engine.encryptApplicationMessage(geojson.toByteArray(Charsets.UTF_8))
+        val currentBlob = engine.encryptApplicationMessage(io.github.vipemee.hopmap.util.Padding.padJson(currentGeojson, SecureStore.loadPadBucketPosition(context)).toByteArray(Charsets.UTF_8))
+        val histBlob = engine.encryptApplicationMessage(io.github.vipemee.hopmap.util.Padding.padJson(geojson, SecureStore.loadPadBucketPosition(context)).toByteArray(Charsets.UTF_8))
 
         // Never publish out of order: skip the PUT when the point is not newer than the last published one.
         val tsMs = io.github.vipemee.hopmap.location.PositionPolicy.timestampMs(currentGeojson)
@@ -220,7 +220,7 @@ class SoloSync private constructor(
                 LogFile.log(TAG, "heartbeat: not newer than the last published position, skipped")
                 return
             }
-            val blob = engine.encryptApplicationMessage(stampedCurrentGeojson.toByteArray(Charsets.UTF_8))
+            val blob = engine.encryptApplicationMessage(io.github.vipemee.hopmap.util.Padding.padJson(stampedCurrentGeojson, SecureStore.loadPadBucketPosition(context)).toByteArray(Charsets.UTF_8))
             dav.put("$root/pos.bin", blob, creds)
             if (tsMs > 0) SecureStore.saveLastPublishedTs(context, tsMs)
         } finally {
@@ -267,7 +267,7 @@ class SoloSync private constructor(
     fun readCurrentPosition(context: Context): JSONObject? {
         return try {
             val blob = dav.get("$root/pos.bin", creds)
-            JSONObject(String(engine.decryptApplicationMessage(blob), Charsets.UTF_8))
+            JSONObject(String(engine.decryptApplicationMessage(blob), Charsets.UTF_8)).apply { remove(io.github.vipemee.hopmap.util.Padding.FIELD) }
         } catch (e: Exception) {
             SecureStore.loadOwnLastPosition(context)?.let { JSONObject(it) }
         }
@@ -327,7 +327,7 @@ class SoloSync private constructor(
                 for (i in 0 until points.length()) {
                     try {
                         val blob = Base64.decode(points.getString(i), Base64.NO_WRAP)
-                        add(JSONObject(String(engine.decryptApplicationMessage(blob), Charsets.UTF_8)))
+                        add(JSONObject(String(engine.decryptApplicationMessage(blob), Charsets.UTF_8)).apply { remove(io.github.vipemee.hopmap.util.Padding.FIELD) })
                     } catch (ex: Exception) {
                         // Point published by us after a state restore: already in the
                         // local cache, skipped here.
@@ -398,7 +398,7 @@ class SoloSync private constructor(
             .put("exportedAt", GroupRepository.isoNow())
             .put("filtered", filtered)
             .put("raw", raw)
-        val sealed = io.github.vipemee.hopmap.mls.SealedKey.seal(envelope.toString().toByteArray(Charsets.UTF_8), passphrase)
+        val sealed = io.github.vipemee.hopmap.mls.SealedKey.seal(io.github.vipemee.hopmap.util.Padding.padJson(envelope.toString(), SecureStore.loadPadBucketTrace(context)).toByteArray(Charsets.UTF_8), passphrase)
         dav.put("$root/$fileName", sealed, creds)
         LogFile.log(TAG, "$fileName published (${sealed.size} bytes, filtered=${filtered.length()}, raw=${raw.length()})")
     }

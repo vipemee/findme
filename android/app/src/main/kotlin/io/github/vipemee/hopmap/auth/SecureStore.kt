@@ -282,6 +282,28 @@ object SecureStore {
         }
     }
 
+    private const val KEY_MEMBER_ID_SALT = "member_id_salt"
+
+    /**
+     * A1-12: this device's memberId in [groupId] — a pseudonym, different in every group and
+     * from the solo device id, so the server (or a member of two groups) cannot link them.
+     * Derived from a local random salt that never leaves the phone, so the same group always
+     * gives the same id (a pending join completes with the id its KeyPackage was made with).
+     */
+    fun groupMemberId(context: Context, groupId: String): String {
+        val p = prefs(context)
+        val salt = p.getString(KEY_MEMBER_ID_SALT, null) ?: run {
+            val b = ByteArray(32).also { SecureRandom().nextBytes(it) }
+            val s = android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP)
+            p.edit().putString(KEY_MEMBER_ID_SALT, s).commit()
+            s
+        }
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(javax.crypto.spec.SecretKeySpec(android.util.Base64.decode(salt, android.util.Base64.NO_WRAP), "HmacSHA256"))
+        return mac.doFinal("HopMap-member-id-v1|${groupId.lowercase()}".toByteArray(Charsets.US_ASCII))
+            .copyOf(16).joinToString("") { "%02x".format(it) }
+    }
+
     fun saveSyncEtags(context: Context, etags: Map<String, String>) {
         try {
             prefs(context).edit()
@@ -644,6 +666,12 @@ object SecureStore {
     /** hopmap.log size cap before rotation to hopmap.log.old. */
     fun loadLogMaxBytes(context: Context): Long = getLongPref(context, KEY_LOG_MAX_BYTES, 2_097_152L)
 
+    /** A1-12: encrypted position payloads are padded to a multiple of this many bytes (0 = off). */
+    fun loadPadBucketPosition(context: Context): Int = getLongPref(context, "pad_bucket_position", 1024L).toInt()
+
+    /** A1-12: the sealed daily trace file is padded to a multiple of this many bytes (0 = off). */
+    fun loadPadBucketTrace(context: Context): Int = getLongPref(context, "pad_bucket_trace", 16_384L).toInt()
+
     /** Gap detection: a recording gap is logged when last point age > factor × expected interval. */
     fun loadGapDetectFactor(context: Context): Float = getFloatPref(context, KEY_GAP_DETECT_FACTOR, 2.0f)
 
@@ -955,8 +983,8 @@ object SecureStore {
     private const val KEY_GROUP_SHARE_CONSENT = "group_share_consent"
     private const val KEY_GROUP_SHARE_CONSENT_MIGRATED = "group_share_consent_migrated"
 
-    fun addExpectedMemberEmail(context: Context, email: String) {
-        val h = io.github.vipemee.hopmap.mls.GroupRepository.emailHash(email)
+    fun addExpectedMemberEmail(context: Context, groupId: String, email: String) {
+        val h = io.github.vipemee.hopmap.mls.GroupRepository.memberHash(groupId, email)
         val set = loadExpectedMemberEmails(context).toMutableSet()
         set.add(h)
         try {
@@ -975,8 +1003,8 @@ object SecureStore {
         }
     }
 
-    fun removeExpectedMemberEmail(context: Context, email: String) {
-        val h = io.github.vipemee.hopmap.mls.GroupRepository.emailHash(email)
+    fun removeExpectedMemberEmail(context: Context, groupId: String, email: String) {
+        val h = io.github.vipemee.hopmap.mls.GroupRepository.memberHash(groupId, email)
         val set = loadExpectedMemberEmails(context).toMutableSet()
         set.remove(h)
         try {
@@ -1013,8 +1041,8 @@ object SecureStore {
         }
     }
 
-    fun saveExpectedMemberShare(context: Context, email: String, shareId: Long) {
-        val h = io.github.vipemee.hopmap.mls.GroupRepository.emailHash(email)
+    fun saveExpectedMemberShare(context: Context, groupId: String, email: String, shareId: Long) {
+        val h = io.github.vipemee.hopmap.mls.GroupRepository.memberHash(groupId, email)
         try {
             val map = loadExpectedMemberShares(context).toMutableMap()
             map[h] = shareId

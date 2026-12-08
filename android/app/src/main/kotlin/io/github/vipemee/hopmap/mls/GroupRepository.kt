@@ -59,11 +59,19 @@ class GroupRepository(
             return config
         }
 
-        /** sha256 hex of the lowercased email — KeyPackage filename / correlation key. */
-        fun emailHash(email: String): String {
+        /**
+         * A1-12: hash of an account login SALTED with the group id. Names KeyPackage files and
+         * keys the admin's expected-member records, and stamps `_login_hash` on positions. A
+         * bare sha256(login) is the same in every group and can be brute-forced from a list of
+         * logins; this one only links an account within one group.
+         */
+        fun memberHash(groupId: String, login: String): String {
             val md = java.security.MessageDigest.getInstance("SHA-256")
-            return md.digest(email.trim().lowercase().toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
+            md.update("HopMap-member-v1".toByteArray(Charsets.US_ASCII))
+            md.update(0)
+            md.update(groupId.lowercase().toByteArray(Charsets.US_ASCII))
+            md.update(0)
+            return md.digest(login.trim().lowercase().toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         }
 
         /** permissions=15: read 1 + update 2 + create 4 + delete 8 (editable user share). */
@@ -218,7 +226,7 @@ class GroupRepository(
             shareWith = login,
             permissions = SHARE_PERMISSIONS,
         )
-        LogFile.log(TAG, "group folder shared to ${emailHash(login).take(8)}… (user share, id=${share.id})")
+        LogFile.log(TAG, "group folder shared (user share, id=${share.id})")
         return share
     }
 
@@ -286,7 +294,7 @@ class GroupRepository(
         val secret = invite.joinSecret
             ?: throw IOException("This invitation link is incomplete or from an older version: ask the group admin for a new one.")
         val keyPackage = engine.prepareJoin(memberId)
-        val emailKey = emailHash(accountEmail)
+        val emailKey = memberHash(invite.groupId, accountEmail)
         // A1-4: authenticated with the secret only this invitee received, so no other member
         // can publish a request in our name.
         dav.put("$root/keypackages/$emailKey.bin", JoinAuth.seal(secret, invite.groupId, emailKey, keyPackage), creds)
@@ -368,7 +376,7 @@ class GroupRepository(
                 // link) so the admin doesn't process it again as a new request.
                 if (accountEmail != null) {
                     try {
-                        dav.delete("$root/keypackages/${emailHash(accountEmail)}.bin", creds)
+                        dav.delete("$root/keypackages/${memberHash(invite.groupId, accountEmail)}.bin", creds)
                     } catch (e: Exception) {
                         LogFile.log(TAG, "deletion of our KeyPackage ignored: ${e.message}")
                     }

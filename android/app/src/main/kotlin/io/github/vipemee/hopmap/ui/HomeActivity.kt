@@ -363,7 +363,7 @@ class HomeActivity : AppCompatActivity() {
             try {
                 val engine = MlsEngines.get()
                 (engine as? MlsKmpEngine)?.importPendingBundle(pending.bundle)
-                val memberId = SecureStore.getOrCreateMemberId(this@HomeActivity)
+                val memberId = SecureStore.groupMemberId(this@HomeActivity, invite.groupId) // A1-12
                 val creds = SecureStore.loadAccount(this@HomeActivity) ?: return@launch
                 val account = DavCredentials.Account(creds.loginName, creds.appPassword)
                 val base = dav.findAccountBase(creds.server, account)
@@ -468,7 +468,7 @@ class HomeActivity : AppCompatActivity() {
         uiScope.launch(Dispatchers.IO) {
             try {
                 val engine = MlsEngines.get()
-                val memberId = SecureStore.getOrCreateMemberId(this@HomeActivity)
+                val memberId = GroupRepository.newId() // A1-12: fresh pseudonym per group, not the device id
                 val server = MurenaClient.normalizeServerUrl(creds.server)
                 val base = dav.findAccountBase(server, DavCredentials.Account(creds.loginName, creds.appPassword))
                 val session = GroupRepository(dav, engine).createGroup(
@@ -508,11 +508,11 @@ class HomeActivity : AppCompatActivity() {
                         if (uid == null) {
                             LogFile.log(TAG, "no exact Murena account match for an invited member — skipped")
                         } else {
-                            SecureStore.addExpectedMemberEmail(this@HomeActivity, uid)
+                            SecureStore.addExpectedMemberEmail(this@HomeActivity, session.groupId, uid)
                             val joinSecret = io.github.vipemee.hopmap.mls.JoinAuth.newSecret()
-                            SecureStore.saveInviteSecret(this@HomeActivity, GroupRepository.emailHash(uid), joinSecret)
+                            SecureStore.saveInviteSecret(this@HomeActivity, GroupRepository.memberHash(session.groupId, uid), joinSecret)
                             val share = repo.addMemberByEmail(session, creds.server, account, uid)
-                            if (share.id > 0) SecureStore.saveExpectedMemberShare(this@HomeActivity, uid, share.id)
+                            if (share.id > 0) SecureStore.saveExpectedMemberShare(this@HomeActivity, session.groupId, uid, share.id)
                             invites += input to InviteLink.build(
                                 session.groupId, session.server,
                                 joinSecret = joinSecret, inviter = creds.loginName, groupName = name,
@@ -589,7 +589,7 @@ class HomeActivity : AppCompatActivity() {
             var engine: MlsEngine? = null
             try {
                 engine = MlsEngines.get()
-                val memberId = SecureStore.getOrCreateMemberId(this@HomeActivity)
+                val memberId = SecureStore.groupMemberId(this@HomeActivity, invite.groupId) // A1-12
                 val account = DavCredentials.Account(creds.loginName, creds.appPassword)
                 val base = dav.findAccountBase(creds.server, account)
                 val session = GroupRepository(dav, engine).joinGroup(invite, memberId, creds.loginName, account, creds.server, base)
