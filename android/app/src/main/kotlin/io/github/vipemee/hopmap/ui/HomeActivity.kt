@@ -293,6 +293,7 @@ class HomeActivity : AppCompatActivity() {
             .setMessage(message)
             .setPositiveButton(R.string.accept) { _, _ -> joinGroup(link) }
             .setNegativeButton(R.string.refuse) { _, _ ->
+                invite?.let { dismissedInvites += it.groupId.lowercase() }
                 Toast.makeText(this, R.string.invite_refused, Toast.LENGTH_SHORT).show()
             }
             .show()
@@ -340,6 +341,7 @@ class HomeActivity : AppCompatActivity() {
         // A join request may have been approved by the admin while the app was
         // closed: scan mls/ on every resume of the home screen.
         checkPendingJoin()
+        checkInvitations()
         renderGroups()
         // Leave group: members only (the admin manages/deletes the group from its own page).
         binding.btnLeaveGroup.visibility =
@@ -348,6 +350,36 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private var pendingJoinCheckRunning = false
+
+    private var inviteCheckRunning = false
+    private val dismissedInvites = mutableSetOf<String>() // groups refused during this app run
+
+    /**
+     * In-app invitations: looks on the server for invitations addressed to this account (a
+     * folder share carrying an invitation note, or an invite file left by this account's other
+     * device) and opens the accept/refuse dialog by itself — no e-mail link to click.
+     */
+    private fun checkInvitations() {
+        if (inviteCheckRunning || SecureStore.loadPendingJoin(this) != null) return
+        val creds = SecureStore.loadAccount(this) ?: return
+        inviteCheckRunning = true
+        uiScope.launch(Dispatchers.IO) {
+            try {
+                val account = DavCredentials.Account(creds.loginName, creds.appPassword)
+                val base = dav.findAccountBase(creds.server, account)
+                val known = (SecureStore.loadGroupSessions(this@HomeActivity).map { it.groupId } +
+                    listOfNotNull(SecureStore.loadGroupSession(this@HomeActivity)?.groupId))
+                    .map { it.lowercase() }.toSet() + dismissedInvites
+                val link = GroupRepository(dav, MlsEngines.get())
+                    .findPendingInvites(creds.server, account, base, known).firstOrNull()
+                if (link != null) withContext(Dispatchers.Main) { showInviteDialog(link) }
+            } catch (e: Exception) {
+                LogFile.log(TAG, "checkInvitations: ${e.message}")
+            } finally {
+                inviteCheckRunning = false
+            }
+        }
+    }
 
     /**
      * If a join is pending (KeyPackage published, Welcome not yet received) and no
@@ -460,13 +492,81 @@ class HomeActivity : AppCompatActivity() {
             Toast.makeText(this, "Give the group a name", Toast.LENGTH_SHORT).show()
             return
         }
-        val retentionDays = SecureStore.loadUserRetentionDays(this)
         // Optional members entered at creation (Murena logins or e-mails, comma separated):
         // each is resolved to an account uid, shared the folder, and invited by e-mail after creation.
         val memberEmails = binding.etMemberEmails.text.toString()
             .split(',', ';', '\n')
             .map { it.trim() }
             .filter { it.isNotEmpty() }
+        if (memberEmails.isEmpty()) {
+            performCreateGroup(creds, name, memberEmails, emptyMap())
+            return
+        }
+        // Look every member up BEFORE creating anything, so a typo or an unknown account is
+        // reported instead of being silently skipped.
+        binding.btnCreateGroup.isEnabled = false
+        binding.tvStatus.text = getString(R.string.lookup_in_progress)
+        uiScope.launch(Dispatchers.IO) {
+            val account = DavCredentials.Account(creds.loginName, creds.appPassword)
+            val repo = GroupRepository(dav, MlsEngines.get())
+            val resolved = LinkedHashMap<String, WebDavClient.AccountSuggestion>()
+            val unresolved = mutableListOf<String>()
+            try {
+                for (input in memberEmails) {
+                    if (GroupRepository.isOwnAccount(input, creds.loginName)) {
+                        // This account's other device: no lookup, no share needed.
+                        resolved[input] = WebDavClient.AccountSuggestion(
+                            uid = creds.loginName, label = getString(R.string.own_account_label), unique = input,
+                        )
+                        continue
+                    }
+                    val lookup = repo.lookupAccounts(creds.server, account, input, retryOnLocalPart = true)
+                    val match = lookup.exact ?: lookup.candidates.singleOrNull()
+                    if (match != null) resolved[input] = match else unresolved += input
+                }
+            } catch (e: Exception) {
+                LogFile.log(TAG, "member lookup error: ${e.message}")
+                withContext(Dispatchers.Main) {
+                    binding.btnCreateGroup.isEnabled = true
+                    binding.tvStatus.text = ""
+                    Toast.makeText(this@HomeActivity, getString(R.string.lookup_failed, friendlyError(e)), Toast.LENGTH_LONG).show()
+                }
+                return@launch
+            }
+            withContext(Dispatchers.Main) {
+                binding.btnCreateGroup.isEnabled = true
+                binding.tvStatus.text = ""
+                // A1-6: the admin sees WHO will receive the folder before anything is created.
+                val msg = buildString {
+                    if (resolved.isNotEmpty()) {
+                        append(getString(R.string.create_members_found))
+                        resolved.values.forEach { m ->
+                            append("\n• ").append(listOf(m.label, m.unique, m.uid).filter { it.isNotBlank() }.distinct().joinToString(" · "))
+                        }
+                    }
+                    if (unresolved.isNotEmpty()) {
+                        if (isNotEmpty()) append("\n\n")
+                        append(getString(R.string.create_members_missing))
+                        unresolved.forEach { append("\n• ").append(it) }
+                    }
+                }
+                androidx.appcompat.app.AlertDialog.Builder(this@HomeActivity)
+                    .setTitle(R.string.create_members_title)
+                    .setMessage(msg)
+                    .setPositiveButton(R.string.create_members_ok) { _, _ -> performCreateGroup(creds, name, resolved.keys.toList(), resolved) }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+        }
+    }
+
+    private fun performCreateGroup(
+        creds: MurenaClient.AppCredentials,
+        name: String,
+        memberEmails: List<String>,
+        resolved: Map<String, WebDavClient.AccountSuggestion>,
+    ) {
+        val retentionDays = SecureStore.loadUserRetentionDays(this)
         binding.btnCreateGroup.isEnabled = false
         SecureStore.savePendingGroupCreation(this, name)
         renderGroups()
@@ -508,25 +608,30 @@ class HomeActivity : AppCompatActivity() {
                 val account = DavCredentials.Account(creds.loginName, creds.appPassword)
                 val repo = GroupRepository(dav, engine)
                 // One e-mail per invitee: each link carries that invitee's own join secret (A1-4).
-                val invites = mutableListOf<Pair<String, String>>()
+                var invited = 0
+                var inviteFailures = 0
                 for (input in memberEmails) {
                     try {
-                        val uid = repo.resolveAccountUid(creds.server, account, input)
+                        val uid = resolved[input]?.uid
                         if (uid == null) {
-                            LogFile.log(TAG, "no exact Murena account match for an invited member — skipped")
+                            LogFile.log(TAG, "no Murena account match for an invited member — skipped")
                         } else {
                             SecureStore.addExpectedMemberEmail(this@HomeActivity, session.groupId, uid)
                             val joinSecret = io.github.vipemee.hopmap.mls.JoinAuth.newSecret()
                             SecureStore.saveInviteSecret(this@HomeActivity, GroupRepository.memberHash(session.groupId, uid), joinSecret)
-                            val share = repo.addMemberByEmail(session, creds.server, account, uid)
-                            if (share.id > 0) SecureStore.saveExpectedMemberShare(this@HomeActivity, session.groupId, uid, share.id)
-                            invites += input to InviteLink.build(
-                                session.groupId, session.server,
-                                joinSecret = joinSecret, inviter = creds.loginName, groupName = name,
-                            )
+                            // In-app invitation (share note, or invite file for this account's other device).
+                            val serverLink = GroupRepository.serverSideInvite(session.groupId, joinSecret, creds.loginName)
+                            if (GroupRepository.isOwnAccount(uid, creds.loginName)) {
+                                repo.publishOwnDeviceInvite(session, account, serverLink)
+                            } else {
+                                val share = repo.addMemberByEmail(session, creds.server, account, uid, note = serverLink)
+                                if (share.id > 0) SecureStore.saveExpectedMemberShare(this@HomeActivity, session.groupId, uid, share.id)
+                            }
+                            invited++
                         }
                     } catch (e: Exception) {
-                        LogFile.log(TAG, "share to member failed: ${e.message}")
+                        LogFile.log(TAG, "invitation failed: ${e.message}")
+                        inviteFailures++
                     }
                 }
                 LogFile.log(TAG, "group ${session.groupId.take(8)} created, session persisted (${memberEmails.size} member(s) invited)")
@@ -534,15 +639,9 @@ class HomeActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) {
                     renderGroups()
                     Toast.makeText(this@HomeActivity, getString(R.string.group_created_ok, name), Toast.LENGTH_SHORT).show()
-                    if (invites.isNotEmpty()) {
-                        // Wait for the mail app to close (after the last e-mail) before leaving this screen.
-                        openMapAfterMail = true
-                        pendingInviteMails.clear()
-                        invites.forEach { (to, link) -> pendingInviteMails.addLast(Triple(to, name, link)) }
-                        sendNextInviteEmail()
-                    } else {
-                        openMap()
-                    }
+                    if (invited > 0) Toast.makeText(this@HomeActivity, getString(R.string.invites_delivered, invited), Toast.LENGTH_LONG).show()
+                    if (inviteFailures > 0) Toast.makeText(this@HomeActivity, getString(R.string.invites_failed, inviteFailures), Toast.LENGTH_LONG).show()
+                    openMap()
                 }
             } catch (e: MlsEngineUnavailableException) {
                 LogFile.log(TAG, "createGroup: MLS engine unavailable")
@@ -604,6 +703,7 @@ class HomeActivity : AppCompatActivity() {
                 SecureStore.saveGroupSession(this@HomeActivity, session)
                     SecureStore.addGroupSession(this@HomeActivity, session)
                 LogFile.log(TAG, "group ${session.groupId.take(8)} joined (member), session persisted")
+                GroupRepository(dav, engine).deleteOwnDeviceInvite(base, session.groupId, account) // invitation used
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@HomeActivity, "Group « ${session.groupName} » joined", Toast.LENGTH_SHORT).show()
                     askGroupSharingThenOpenMap(session)

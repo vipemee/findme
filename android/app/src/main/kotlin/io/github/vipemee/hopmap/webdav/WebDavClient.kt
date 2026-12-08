@@ -132,6 +132,7 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
         val path: String,        // source path on the owner's side, e.g. /HopMap/<groupId>
         val fileTarget: String,  // mount point in OUR files tree, e.g. /<groupId>
         val permissions: Int,
+        val note: String = "", // share note: carries the invitation for this recipient (HopMap)
     )
 
     /** A share created BY this account (OCS GET .../shares?path=...). */
@@ -484,6 +485,7 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
         path: String,
         shareWith: String,
         permissions: Int = 15,
+        note: String? = null,
     ): OcsShare {
         guardOcsPath(path)
         val url = "$serverUrl/ocs/v2.php/apps/files_sharing/api/v1/shares"
@@ -492,6 +494,7 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
             .add("shareType", "0")
             .add("shareWith", shareWith.trim().lowercase())
             .add("permissions", permissions.toString())
+        if (!note.isNullOrEmpty()) form.add("note", note)
         val req = Request.Builder()
             .url(url)
             .post(form.build())
@@ -566,6 +569,7 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
                         path = s.optString("path"),
                         fileTarget = s.optString("file_target"),
                         permissions = s.optInt("permissions"),
+                        note = s.optString("note"),
                     )
                 )
             }

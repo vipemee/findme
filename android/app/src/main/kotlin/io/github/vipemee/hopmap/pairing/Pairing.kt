@@ -229,7 +229,7 @@ object Pairing {
     )
 
     private fun pairingRoot(dav: WebDavClient, creds: DavCredentials.Account, server: String): String =
-        "${dav.findAccountBase(server, creds)}/HopMap/$PAIRING_FOLDER"
+        "${dav.findAccountBase(server, creds).trimEnd('/')}/HopMap/$PAIRING_FOLDER"
 
     /**
      * Step 1 (after the in-app scan and the user's confirmation): checks the QR, writes

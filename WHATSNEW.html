@@ -17,6 +17,34 @@
 <h1>FindMe — What's new</h1>
 <p>Per-release novelties, by category. Newest first.</p>
 
+<h2>0.1.0-beta28 <span class="version">(vs 0.1.0-beta27)</span></h2>
+
+<div class="fix">
+<h3>Fixes</h3>
+<ul>
+  <li><b>Inviting a member no longer depends on a clickable e-mail link.</b> The invitation reaches the invitee through the server and HopMap shows the accept/refuse dialog by itself when it opens.</li>
+  <li><b>Group creation no longer silently skips members it cannot find:</b> every address is looked up first and you confirm who will receive the group before anything is created.</li>
+  <li>Account lookup also retries on the part before the "@" when the server does not index e-mail addresses.</li>
+</ul>
+</div>
+
+<div class="improvement">
+<h3>Improvements</h3>
+<ul>
+  <li><b>Clear lookup errors</b> (no connection / sign-in expired / no match) instead of a single "no account" message, and a progress message during the lookup.</li>
+  <li><b>Picker when several accounts match</b> the typed address.</li>
+  <li><b>Member status in the admin page:</b> joined / folder shared, waiting / share failed, with the name you typed instead of a hash.</li>
+  <li>The invitation e-mail is now optional ("Notify by e-mail"); the group name is not stored on the server.</li>
+</ul>
+</div>
+
+<div class="feature">
+<h3>New features</h3>
+<ul>
+  <li><b>Second phone on the same Murena account:</b> invite your own address to join a group from your other device (no share needed).</li>
+</ul>
+</div>
+
 <h2>0.1.0-beta27 <span class="version">(vs 0.1.0-beta26)</span></h2>
 
 <div class="fix">

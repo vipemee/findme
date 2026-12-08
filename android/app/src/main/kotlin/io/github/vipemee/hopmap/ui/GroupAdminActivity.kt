@@ -19,6 +19,7 @@ import io.github.vipemee.hopmap.mls.InviteLink
 import io.github.vipemee.hopmap.mls.MlsEngineUnavailableException
 import io.github.vipemee.hopmap.mls.MlsEngines
 import io.github.vipemee.hopmap.util.LogFile
+import io.github.vipemee.hopmap.util.friendlyError
 import io.github.vipemee.hopmap.webdav.DavCredentials
 import io.github.vipemee.hopmap.webdav.WebDavClient
 
@@ -48,6 +49,7 @@ class GroupAdminActivity : AppCompatActivity() {
         binding.btnAddMember.isEnabled = true
         binding.btnDeleteGroup.isEnabled = true
         binding.tvStatus.text = ""
+        refreshExpectedEmails() // the share is done by now: update each invitee's status
         session()?.let { refreshJoinRequestsButton(it) } // restores the scan button state
     }
 
@@ -162,34 +164,101 @@ class GroupAdminActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.admin_only, Toast.LENGTH_SHORT).show()
             return
         }
+        if (GroupRepository.isOwnAccount(input, creds.loginName)) {
+            // Second device of the SAME Murena account: nothing to look up or share (the folder
+            // is already in this account); the other phone joins with its own MLS key.
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(R.string.own_account_title)
+                .setMessage(R.string.own_account_msg)
+                .setPositiveButton(R.string.own_account_ok) { _, _ ->
+                    val repo = GroupRepository(dav, MlsEngines.get())
+                    val account = DavCredentials.Account(creds.loginName, creds.appPassword)
+                    uiScope.launch(Dispatchers.IO) {
+                        shareWithMember(session, creds, account, repo, creds.loginName, input, ownAccount = true)
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return
+        }
+        setLookupBusy(true)
         uiScope.launch(Dispatchers.IO) {
             val repo = GroupRepository(dav, MlsEngines.get())
             val account = DavCredentials.Account(creds.loginName, creds.appPassword)
-            val match = try {
-                repo.resolveAccount(creds.server, account, input, allowSingleSuggestion = true)
+            val lookup = try {
+                repo.lookupAccounts(creds.server, account, input, retryOnLocalPart = true)
             } catch (e: Exception) {
-                LogFile.log(TAG, "resolveAccount error: ${e.message}")
-                null
-            }
-            if (match == null) {
+                LogFile.log(TAG, "lookupAccounts error: ${e.message}")
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@GroupAdminActivity, getString(R.string.share_no_account, input), Toast.LENGTH_LONG).show()
+                    setLookupBusy(false)
+                    // Unreachable / session expired / server error: NOT "no such account".
+                    Toast.makeText(
+                        this@GroupAdminActivity,
+                        getString(R.string.lookup_failed, friendlyError(e)),
+                        Toast.LENGTH_LONG,
+                    ).show()
                 }
                 return@launch
             }
-            // A1-6: the admin confirms WHO receives the group folder before anything is shared.
             withContext(Dispatchers.Main) {
-                val who = listOf(match.label, match.unique, match.uid).filter { it.isNotBlank() }.distinct().joinToString(" · ")
-                androidx.appcompat.app.AlertDialog.Builder(this@GroupAdminActivity)
-                    .setTitle(R.string.share_confirm_title)
-                    .setMessage(getString(R.string.share_confirm_msg, who))
-                    .setPositiveButton(R.string.share_confirm_ok) { _, _ ->
-                        uiScope.launch(Dispatchers.IO) { shareWithMember(session, creds, account, repo, match.uid, input) }
-                    }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
+                setLookupBusy(false)
+                val single = lookup.exact ?: lookup.candidates.singleOrNull()
+                when {
+                    single != null -> confirmShare(session, creds, account, repo, single, input)
+                    lookup.candidates.isEmpty() -> Toast.makeText(
+                        this@GroupAdminActivity, getString(R.string.share_no_account, input), Toast.LENGTH_LONG,
+                    ).show()
+                    else -> pickAccount(session, creds, account, repo, lookup.candidates, input)
+                }
             }
         }
+    }
+
+    /** Disables the add button and shows progress while the account lookup runs. */
+    private fun setLookupBusy(busy: Boolean) {
+        binding.btnAddMember.isEnabled = !busy
+        binding.tvStatus.text = if (busy) getString(R.string.lookup_in_progress) else ""
+    }
+
+    /** Several accounts match: the admin picks the right one (then still confirms it). */
+    private fun pickAccount(
+        session: io.github.vipemee.hopmap.mls.GroupSession,
+        creds: io.github.vipemee.hopmap.auth.MurenaClient.AppCredentials,
+        account: DavCredentials.Account,
+        repo: GroupRepository,
+        candidates: List<WebDavClient.AccountSuggestion>,
+        input: String,
+    ) {
+        val items = candidates.map { describe(it) }.toTypedArray()
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(getString(R.string.share_pick_title, input))
+            .setItems(items) { _, which -> confirmShare(session, creds, account, repo, candidates[which], input) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun describe(m: WebDavClient.AccountSuggestion): String =
+        listOf(m.label, m.unique, m.uid).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+
+    /** A1-6: the admin confirms WHO receives the group folder before anything is shared. */
+    private fun confirmShare(
+        session: io.github.vipemee.hopmap.mls.GroupSession,
+        creds: io.github.vipemee.hopmap.auth.MurenaClient.AppCredentials,
+        account: DavCredentials.Account,
+        repo: GroupRepository,
+        match: WebDavClient.AccountSuggestion,
+        input: String,
+    ) {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.share_confirm_title)
+            .setMessage(getString(R.string.share_confirm_msg, describe(match)))
+            .setPositiveButton(R.string.share_confirm_ok) { _, _ ->
+                uiScope.launch(Dispatchers.IO) {
+                    shareWithMember(session, creds, account, repo, match.uid, match.unique.takeIf { '@' in it } ?: input)
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private suspend fun shareWithMember(
@@ -199,6 +268,7 @@ class GroupAdminActivity : AppCompatActivity() {
         repo: GroupRepository,
         uid: String,
         input: String,
+        ownAccount: Boolean = false,
     ) {
         run {
             SecureStore.addExpectedMemberEmail(this@GroupAdminActivity, session.groupId, uid) // hash of the uid
@@ -209,27 +279,42 @@ class GroupAdminActivity : AppCompatActivity() {
                 binding.etMemberEmail.text?.clear()
                 refreshExpectedEmails()
             }
+            // The invitation travels through the server: the folder share's note (other account)
+            // or an invite file in this account's own tree (other device). Nothing to click.
+            val serverLink = GroupRepository.serverSideInvite(session.groupId, joinSecret, creds.loginName)
             try {
-                val share = repo.addMemberByEmail(session, creds.server, account, uid)
-                if (share.id > 0) SecureStore.saveExpectedMemberShare(this@GroupAdminActivity, session.groupId, uid, share.id)
-                LogFile.log(TAG, "group folder shared to an invitee")
-            } catch (e: Exception) {
-                LogFile.log(TAG, "addMemberByEmail error: ${e.message}")
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(this@GroupAdminActivity, "Share failed: ${e.message}", Toast.LENGTH_LONG).show()
+                if (ownAccount) {
+                    repo.publishOwnDeviceInvite(session, account, serverLink)
+                    LogFile.log(TAG, "invitation published for this account's other device")
+                } else {
+                    val share = repo.addMemberByEmail(session, creds.server, account, uid, note = serverLink)
+                    if (share.id > 0) SecureStore.saveExpectedMemberShare(this@GroupAdminActivity, session.groupId, uid, share.id)
+                    LogFile.log(TAG, "group folder shared to an invitee")
                 }
+            } catch (e: Exception) {
+                LogFile.log(TAG, "invitation error: ${e.message}")
+                withContext(Dispatchers.Main) {
+                    refreshExpectedEmails()
+                    Toast.makeText(this@GroupAdminActivity, getString(R.string.invite_failed, friendlyError(e)), Toast.LENGTH_LONG).show()
+                }
+                return
             }
             withContext(Dispatchers.Main) {
-                sendInviteEmail(
-                    arrayOf(input), // the entered text is the e-mail address used by the composer
-                    session.groupName.ifEmpty { session.groupId.take(8) },
-                    InviteLink.build(
-                        session.groupId, session.server,
-                        joinSecret = joinSecret,
-                        inviter = creds.loginName,
-                        groupName = session.groupName.ifEmpty { null },
-                    ),
+                refreshExpectedEmails()
+                val groupName = session.groupName.ifEmpty { session.groupId.take(8) }
+                val emailLink = InviteLink.build(
+                    session.groupId, session.server,
+                    joinSecret = joinSecret, inviter = creds.loginName,
+                    groupName = session.groupName.ifEmpty { null },
                 )
+                androidx.appcompat.app.AlertDialog.Builder(this@GroupAdminActivity)
+                    .setTitle(R.string.invite_sent_title)
+                    .setMessage(getString(R.string.invite_sent_msg, input))
+                    .setPositiveButton(R.string.invite_notify_email) { _, _ ->
+                        sendInviteEmail(arrayOf(input), groupName, emailLink)
+                    }
+                    .setNegativeButton(R.string.invite_done, null)
+                    .show()
             }
         }
     }
@@ -272,11 +357,28 @@ class GroupAdminActivity : AppCompatActivity() {
     /** Shows the expected member hashes (sha256 of the emails entered by the admin). */
     private fun refreshExpectedEmails() {
         val hashes = SecureStore.loadExpectedMemberEmails(this)
+        val labels = SecureStore.loadMemberLabels(this)
+        val joined = SecureStore.loadMemberIdsByEmailHash(this)
+        val shares = SecureStore.loadExpectedMemberShares(this)
+        // The own account (other device) needs no share: it is "waiting" as soon as invited.
+        val ownHash = SecureStore.loadAccount(this)?.let { c ->
+            session()?.let { GroupRepository.memberHash(it.groupId, c.loginName) }
+        }
         binding.tvExpectedEmails.text = if (hashes.isEmpty()) {
             getString(R.string.expected_emails_title) + " —"
         } else {
+            // One line per invitee: the name typed by the admin (local only) and where they stand.
             getString(R.string.expected_emails_title) + "\n" +
-                hashes.sorted().joinToString("\n") { it.take(16) + "…" }
+                hashes.sorted().joinToString("\n") { h ->
+                    val status = getString(
+                        when {
+                            h in joined -> R.string.invitee_joined
+                            h in shares || h == ownHash -> R.string.invitee_waiting
+                            else -> R.string.invitee_not_shared
+                        },
+                    )
+                    (labels[h] ?: (h.take(16) + "…")) + " — " + status
+                }
         }
     }
 
@@ -336,6 +438,7 @@ class GroupAdminActivity : AppCompatActivity() {
                     SecureStore.removeInviteSecret(this@GroupAdminActivity, hash)
                 }
                 withContext(Dispatchers.Main) {
+                    refreshExpectedEmails()
                     binding.tvStatus.text = getString(R.string.join_requests_done, result.count)
                     Toast.makeText(this@GroupAdminActivity, getString(R.string.join_requests_done, result.count), Toast.LENGTH_SHORT).show()
                     loadMembers(session)

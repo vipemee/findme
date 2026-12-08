@@ -60,6 +60,17 @@ class GroupRepository(
         }
 
         /**
+         * True when [input] designates the signed-in account itself (a second device of the same
+         * Murena account): equal to the login, or the login's local part when the login has no "@".
+         */
+        fun isOwnAccount(input: String, ownLogin: String): Boolean {
+            val i = input.trim().lowercase()
+            val l = ownLogin.trim().lowercase()
+            if (i.isEmpty() || l.isEmpty()) return false
+            return i == l || ('@' !in l && i.substringBefore('@') == l)
+        }
+
+        /**
          * A1-12: hash of an account login SALTED with the group id. Names KeyPackage files and
          * keys the admin's expected-member records, and stamps `_login_hash` on positions. A
          * bare sha256(login) is the same in every group and can be brute-forced from a list of
@@ -93,6 +104,10 @@ class GroupRepository(
         /** URL of the group root folder in the resolved WebDAV base (no double slash). */
         fun groupBase(webdavBase: String, groupId: String): String =
             webdavBase.trimEnd('/') + "/$ROOT_FOLDER/$groupId"
+
+        /** Invitation link stored server-side for one invitee (no group name: it stays encrypted). */
+        fun serverSideInvite(groupId: String, joinSecret: String, inviter: String): String =
+            InviteLink.build(groupId, server = null, joinSecret = joinSecret, inviter = inviter, groupName = null)
 
         /** URL of the HopMap/ root folder in the resolved WebDAV base. */
         fun rootBase(webdavBase: String): String =
@@ -191,18 +206,48 @@ class GroupRepository(
         query: String,
         allowSingleSuggestion: Boolean,
     ): WebDavClient.AccountSuggestion? {
+        val lookup = lookupAccounts(server, account, query, retryOnLocalPart = allowSingleSuggestion)
+        if (lookup.exact != null) return lookup.exact
+        if (allowSingleSuggestion && lookup.candidates.size == 1) return lookup.candidates[0]
+        return null
+    }
+
+    /**
+     * Result of an account lookup: [exact] is set when exactly one account matches the typed
+     * text on uid / e-mail / full label; otherwise [candidates] holds what the server suggested
+     * (possibly empty, possibly several — the admin then picks one).
+     */
+    data class AccountLookup(
+        val exact: WebDavClient.AccountSuggestion?,
+        val candidates: List<WebDavClient.AccountSuggestion>,
+    )
+
+    /** Network errors are NOT swallowed here: the caller tells "unreachable" from "no match". */
+    @Throws(Exception::class)
+    fun lookupAccounts(
+        server: String,
+        account: DavCredentials.Account,
+        query: String,
+        retryOnLocalPart: Boolean,
+    ): AccountLookup {
         val q = query.trim()
-        val matches = dav.autocompleteAccounts(server, account, q).distinctBy { it.uid }
+        var matches = dav.autocompleteAccounts(server, account, q).distinctBy { it.uid }
+        // The server's account search often does not index e-mail addresses: retry on the part
+        // before "@" (the login). The admin confirms the resulting identity.
+        if (matches.isEmpty() && '@' in q && retryOnLocalPart) {
+            val local = q.substringBefore('@')
+            if (local.length >= 2) {
+                matches = dav.autocompleteAccounts(server, account, local).distinctBy { it.uid }
+            }
+        }
         // No identities in the log (A1-10): only how many suggestions came back.
-        LogFile.log(TAG, "resolveAccount: ${matches.size} suggestion(s)")
+        LogFile.log(TAG, "lookupAccounts: ${matches.size} suggestion(s)")
         val exact = matches.filter {
             it.uid.equals(q, ignoreCase = true) ||
                 it.unique.trim().equals(q, ignoreCase = true) ||
                 it.label.trim().equals(q, ignoreCase = true)
         }
-        if (exact.size == 1) return exact[0]
-        if (exact.isEmpty() && allowSingleSuggestion && matches.size == 1) return matches[0]
-        return null
+        return AccountLookup(exact.singleOrNull(), matches)
     }
 
     /**
@@ -218,6 +263,7 @@ class GroupRepository(
         server: String,
         account: DavCredentials.Account,
         login: String,
+        note: String? = null,
     ): WebDavClient.OcsShare {
         val share = dav.createUserShare(
             serverUrl = server,
@@ -225,9 +271,80 @@ class GroupRepository(
             path = "/$ROOT_FOLDER/${session.groupId}",
             shareWith = login,
             permissions = SHARE_PERMISSIONS,
+            note = note,
         )
         LogFile.log(TAG, "group folder shared (user share, id=${share.id})")
         return share
+    }
+
+    // ── In-app invitations ────────────────────────────────────────────────────────────────
+    // The invitation reaches the invitee through the server, so no mail link has to be clicked:
+    //  • another account: the invitation link is the NOTE of the folder share (only the
+    //    recipient sees it);
+    //  • the admin's own account (second phone): an invite file in /HopMap/invites/ of the
+    //    account's own tree (never shared with anyone).
+    // The link carries the inviter and the per-invitee join secret, but NOT the group name
+    // (the name stays MLS-encrypted: the server must not learn it).
+
+    private fun invitesFolder(accountBase: String) = rootBase(accountBase) + "/invites"
+
+    /** Admin: publishes the invitation for the admin's OTHER device (same account). */
+    @Throws(Exception::class)
+    fun publishOwnDeviceInvite(session: GroupSession, account: DavCredentials.Account, link: String) {
+        // The admin session's webdavBase is the group folder: <accountBase>/HopMap/<groupId>.
+        val accountBase = session.webdavBase.trimEnd('/').removeSuffix("/$ROOT_FOLDER/${session.groupId}")
+        dav.mkcol(rootBase(accountBase), account)
+        dav.mkcol(invitesFolder(accountBase), account) // 405 = already exists
+        dav.put("${invitesFolder(accountBase)}/${session.groupId}.txt", link.toByteArray(Charsets.UTF_8), account)
+    }
+
+    /** Best effort: the invitation was used (or refused), remove the invite file if any. */
+    fun deleteOwnDeviceInvite(accountBase: String, groupId: String, account: DavCredentials.Account) {
+        try {
+            dav.delete("${invitesFolder(accountBase)}/$groupId.txt", account)
+        } catch (e: Exception) {
+            // not there: nothing to clean
+        }
+    }
+
+    /**
+     * Invitations waiting for THIS account: group folders shared to it with an invitation note,
+     * plus the invite files left by this account's other device. Groups in [knownGroupIds]
+     * (already joined, or join pending) are left out. Each link's inviter is the folder owner
+     * as reported by the server, not what the note claims.
+     */
+    @Throws(Exception::class)
+    fun findPendingInvites(
+        server: String,
+        account: DavCredentials.Account,
+        accountBase: String,
+        knownGroupIds: Set<String>,
+    ): List<String> {
+        val out = linkedMapOf<String, String>()
+        for (s in dav.listSharesWithMe(server, account)) {
+            val gid = s.path.replace("\\", "/").trimEnd('/').substringAfterLast('/').lowercase()
+            if (gid in knownGroupIds || !s.path.contains("/$ROOT_FOLDER/")) continue
+            val invite = InviteLink.parse(s.note.trim()) ?: continue
+            if (!invite.groupId.equals(gid, ignoreCase = true) || invite.joinSecret == null) continue
+            out[gid] = serverSideInvite(gid, invite.joinSecret, s.uidOwner)
+        }
+        val folder = invitesFolder(accountBase)
+        val files = try {
+            dav.list(folder, account).filter { it.href.endsWith(".txt") }
+        } catch (e: Exception) {
+            emptyList() // no invites folder yet
+        }
+        for (f in files) {
+            try {
+                val invite = InviteLink.parse(String(dav.get(f.href, account), Charsets.UTF_8).trim()) ?: continue
+                val gid = invite.groupId.lowercase()
+                if (gid in knownGroupIds || !f.href.endsWith("/$gid.txt") || invite.joinSecret == null) continue
+                out.putIfAbsent(gid, serverSideInvite(gid, invite.joinSecret, account.login))
+            } catch (e: Exception) {
+                LogFile.log(TAG, "invite file ignored: ${e.message}")
+            }
+        }
+        return out.values.toList()
     }
 
     /**
@@ -246,10 +363,20 @@ class GroupRepository(
         val expected = "/$ROOT_FOLDER/$groupId"
         val share = shares.firstOrNull { it.path.equals(expected, ignoreCase = true) }
             ?: shares.firstOrNull { it.path.replace("\\", "/").trimEnd('/').endsWith("/$groupId") }
-            ?: throw IOException(
+        if (share == null) {
+            // "My other device": the group was created by THIS account (second phone, same
+            // Murena account). The folder is then in our own tree, not among received shares.
+            val own = webdavBase.trimEnd('/') + expected
+            val code = try { dav.propfind(own, account, 0) } catch (e: Exception) { -1 }
+            if (code == 200 || code == 207) {
+                LogFile.log(TAG, "group folder found in this account's own tree (other device)")
+                return own
+            }
+            throw IOException(
                 "This group has not been shared with your Murena account yet — " +
                     "ask the admin to add your e-mail to the group."
             )
+        }
         val mount = if (share.fileTarget.startsWith('/')) share.fileTarget else "/${share.fileTarget}"
         return webdavBase.trimEnd('/') + mount
     }
