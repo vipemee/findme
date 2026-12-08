@@ -39,6 +39,13 @@ class GroupSync(
     companion object {
         private const val TAG = "GroupSync"
 
+        /**
+         * A2-6: verified positions by file URL, with the ETag they were read at. The map polls
+         * every member file (all = true); an unchanged file is served from here instead of being
+         * downloaded and decrypted again. Process memory only (never persisted).
+         */
+        private val positionCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+
         /** Builds the sync client for a session: Murena account (admin) or public link (member). */
         fun forSession(
             dav: WebDavClient,
@@ -215,6 +222,13 @@ class GroupSync(
             if (e.isCollection || !e.href.endsWith(".bin")) continue
             val known = if (all) null else etags[e.href]
             if (known != null && known == e.etag) continue // unchanged since the last sync
+            if (all && !e.etag.isNullOrEmpty()) {
+                val cached = positionCache[e.href]
+                if (cached != null && cached.first == e.etag) {
+                    points.put(JSONObject(cached.second))
+                    continue
+                }
+            }
             val fileMember = e.href.substringAfterLast('/').removeSuffix(".bin")
             try {
                 val blob = dav.get(e.href, creds)
@@ -231,6 +245,7 @@ class GroupSync(
                 point.optJSONObject("properties")?.put("_sender", dec.senderId)
                 points.put(point)
                 etags[e.href] = e.etag ?: ""
+                if (!e.etag.isNullOrEmpty()) positionCache[e.href] = e.etag to point.toString()
             } catch (ex: Exception) {
                 if (all && fileMember == session.memberId) {
                     // Our own position, unreadable after a restore: local cache.
