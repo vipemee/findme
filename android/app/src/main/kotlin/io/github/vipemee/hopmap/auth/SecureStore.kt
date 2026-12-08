@@ -386,6 +386,30 @@ object SecureStore {
         }
     }
 
+    private const val KEY_POSITION_CACHE = "position_cache"
+
+    /**
+     * Decrypted positions of the other members, href -> (etag, point JSON). MLS deletes a message key
+     * after ONE use, so a position file can be decrypted only once: this cache (encrypted prefs, kept
+     * across restarts) is what lets every later read (map, service, a concurrent sync) still show it.
+     */
+    fun savePositionCache(context: Context, entries: Map<String, Pair<String, String>>) {
+        try {
+            val o = org.json.JSONObject()
+            entries.forEach { (href, v) -> o.put(href, org.json.JSONObject().put("e", v.first).put("p", v.second)) }
+            prefs(context).edit().putString(KEY_POSITION_CACHE, o.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store the position cache", e)
+        }
+    }
+
+    fun loadPositionCache(context: Context): Map<String, Pair<String, String>> = try {
+        val o = org.json.JSONObject(prefs(context).getString(KEY_POSITION_CACHE, null) ?: "{}")
+        o.keys().asSequence().associateWith { k -> o.getJSONObject(k).let { it.getString("e") to it.getString("p") } }
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
     fun loadOwnLastPosition(context: Context): String? {
         return try {
             prefs(context).getString(KEY_OWN_LAST_POSITION, null)
@@ -700,8 +724,15 @@ object SecureStore {
     private const val KEY_PAIRING_MAX_TTL_SEC = "pairing_max_ttl_sec"
 
     /** Epoch ms of the newest position successfully published to pos/ (group or solo) — out-of-order guard. */
-    fun saveLastPublishedTs(context: Context, tsMs: Long) = putLongPref(context, KEY_LAST_PUBLISHED_TS, tsMs)
-    fun loadLastPublishedTs(context: Context): Long = getLongPref(context, KEY_LAST_PUBLISHED_TS, 0L)
+    /**
+     * [scope] separates the destinations: "" = solo; a group uses "<groupId>@<epoch>". One shared
+     * value let the solo publish (first in each cycle) make the group publish look "not newer"
+     * and skip it, and a new MLS epoch must force a re-publish (a joiner cannot read older epochs).
+     */
+    fun saveLastPublishedTs(context: Context, tsMs: Long, scope: String = "") =
+        putLongPref(context, if (scope.isEmpty()) KEY_LAST_PUBLISHED_TS else KEY_LAST_PUBLISHED_TS + "_" + scope, tsMs)
+    fun loadLastPublishedTs(context: Context, scope: String = ""): Long =
+        getLongPref(context, if (scope.isEmpty()) KEY_LAST_PUBLISHED_TS else KEY_LAST_PUBLISHED_TS + "_" + scope, 0L)
 
     /** Max attempts of a conflicted hist/ append before giving up (re-read + retry). */
     fun loadHistAppendMaxAttempts(context: Context): Int =

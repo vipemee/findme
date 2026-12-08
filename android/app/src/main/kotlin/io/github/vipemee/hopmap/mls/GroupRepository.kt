@@ -339,6 +339,12 @@ class GroupRepository(
                 val invite = InviteLink.parse(String(dav.get(f.href, account), Charsets.UTF_8).trim()) ?: continue
                 val gid = invite.groupId.lowercase()
                 if (gid in knownGroupIds || !f.href.endsWith("/$gid.txt") || invite.joinSecret == null) continue
+                val code = dav.propfind(groupBase(accountBase, gid), account, 0)
+                if (code == 404) {
+                    // The group was deleted: its invitation is dead. Clean it, never offer it.
+                    deleteOwnDeviceInvite(accountBase, gid, account)
+                    continue
+                }
                 out.putIfAbsent(gid, serverSideInvite(gid, invite.joinSecret, account.login))
             } catch (e: Exception) {
                 LogFile.log(TAG, "invite file ignored: ${e.message}")
@@ -400,6 +406,7 @@ class GroupRepository(
         account: DavCredentials.Account,
         server: String,
         webdavBase: String,
+        fallbackRetentionDays: Int, // user setting: used only if config.bin cannot be read
         pollAttempts: Int = 12,
         pollIntervalMs: Long = 5000,
     ): GroupSession {
@@ -452,8 +459,7 @@ class GroupRepository(
         }
 
         // 4. decrypted config.bin (current epoch) for name + retention
-        val configBlob = dav.get("$root/config.bin", creds)
-        val config = decryptConfig(engine, configBlob, knownCreator = null)
+        val config = readJoinConfig(root, creds, invite.groupId, fallbackRetentionDays)
 
         return GroupSession(
             server = server,
@@ -471,6 +477,22 @@ class GroupRepository(
     }
 
     /**
+     * Name + retention of the group, read from config.bin. config.bin only carries display
+     * metadata: when it cannot be read (written at an epoch this member never had), the join
+     * must NOT fail: the group opens with a placeholder name and the user's retention setting.
+     */
+    private fun readJoinConfig(root: String, creds: DavCredentials, groupId: String, fallbackRetentionDays: Int): GroupConfig =
+        try {
+            decryptConfig(engine, dav.get("$root/config.bin", creds), knownCreator = null)
+        } catch (e: Exception) {
+            LogFile.log(TAG, "config.bin unreadable after joining (${e.message}) - placeholder group name used")
+            GroupConfig(
+                groupId = groupId, name = "Group " + groupId.take(8), retentionDays = fallbackRetentionDays,
+                createdBy = "", createdAt = isoNow(),
+            )
+        }
+
+    /**
      * Resumes a pending join request (KeyPackage already published, JoinPendingException
      * raised): scans mls/ for the admin's Welcome. Returns the full session if
      * the Welcome was found and processed, null otherwise (still pending).
@@ -486,12 +508,15 @@ class GroupRepository(
         account: DavCredentials.Account,
         server: String,
         webdavBase: String,
+        fallbackRetentionDays: Int, // user setting: used only if config.bin cannot be read
     ): GroupSession? {
 
         val creds = account // own Murena account (see joinGroup)
         val root = resolveSharedGroupRoot(server, account, webdavBase, invite.groupId)
 
         val messages = dav.list("$root/mls", creds).filter { it.href.endsWith(".bin") }
+        // Diagnostic (no identities): why a pending join does not complete.
+        LogFile.log(TAG, "pending join ${invite.groupId.take(8)}: ${messages.size} message(s) in mls/")
         for (m in messages) {
             try {
                 val welcome = dav.get(m.href, creds)
@@ -508,8 +533,7 @@ class GroupRepository(
                         LogFile.log(TAG, "deletion of our KeyPackage ignored: ${e.message}")
                     }
                 }
-                val configBlob = dav.get("$root/config.bin", creds)
-                val config = decryptConfig(engine, configBlob, knownCreator = null)
+                val config = readJoinConfig(root, creds, invite.groupId, fallbackRetentionDays)
                 return GroupSession(
                     server = server,
                     groupId = invite.groupId,
@@ -600,12 +624,21 @@ class GroupRepository(
                     LogFile.log(TAG, "join request ${kpMember.take(8)}… REFUSED: not authenticated by the invitation secret")
                     continue
                 }
+                // config.bin was encrypted at an older epoch the newcomer never had: read it NOW
+                // (before the epoch changes) to re-encrypt it for the new epoch below.
+                val configBefore = runCatching { decryptConfig(engine, dav.get("$root/config.bin", account), knownCreator = null) }
+                    .onFailure { LogFile.log(TAG, "config.bin not readable, it will not be refreshed: ${it.message}") }
+                    .getOrNull()
                 val before = engine.memberIds().toSet()
                 val result = engine.addMember(keyPackage)
                 val newMember = engine.memberIds().firstOrNull { it !in before }
                 val stamp = isoNow().replace(":", "-") + "-" + newId().take(8)
                 dav.put("$root/mls/w-$stamp.bin", result.welcome, account)
                 dav.put("$root/mls/c-$stamp.bin", result.commit, account)
+                if (configBefore != null) {
+                    // Re-encrypted at the NEW epoch so the newcomer can read the group name.
+                    dav.put("$root/config.bin", engine.encryptApplicationMessage(configBefore.toJson().toByteArray(Charsets.UTF_8)), account)
+                }
                 added.add(kpMember to newMember)
                 LogFile.log(TAG, "Welcome + Commit emitted for member $kpMember (memberId ${newMember?.take(8)}…)")
             } catch (ex: Exception) {
@@ -649,6 +682,8 @@ class GroupRepository(
     /** Admin: deletes the whole group folder (recursive WebDAV DELETE) — the group is gone for everyone. */
     fun deleteGroup(session: GroupSession, account: DavCredentials.Account) {
         dav.delete(session.webdavBase, account)
+        // The invite file for this account's other device would otherwise outlive the group.
+        deleteOwnDeviceInvite(session.webdavBase.trimEnd('/').removeSuffix("/$ROOT_FOLDER/${session.groupId}"), session.groupId, account)
         LogFile.log(TAG, "group ${session.groupId.take(8)}… deleted (folder removed)")
     }
 

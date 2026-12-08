@@ -342,6 +342,7 @@ class HomeActivity : AppCompatActivity() {
         // closed: scan mls/ on every resume of the home screen.
         checkPendingJoin()
         checkInvitations()
+        startPendingJoinWatch()
         renderGroups()
         // Leave group: members only (the admin manages/deletes the group from its own page).
         binding.btnLeaveGroup.visibility =
@@ -350,6 +351,48 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private var pendingJoinCheckRunning = false
+    private var pendingJoinWatch: kotlinx.coroutines.Job? = null
+
+    override fun onPause() {
+        pendingJoinWatch?.cancel()
+        super.onPause()
+    }
+
+    /**
+     * While a join request waits for the admin: shows "Check now" / "Cancel join request" and
+     * re-checks by itself at the map poll interval (a setting), so the screen never stays stale
+     * after the admin approved — and the user is never locked in this screen.
+     */
+    private fun startPendingJoinWatch() {
+        pendingJoinWatch?.cancel()
+        val waiting = SecureStore.loadPendingJoin(this) != null && SecureStore.loadGroupSession(this) == null
+        binding.llPendingJoin.visibility = if (waiting) android.view.View.VISIBLE else android.view.View.GONE
+        if (!waiting) return
+        binding.btnCheckJoin.setOnClickListener { checkPendingJoin() }
+        binding.btnCancelJoin.setOnClickListener {
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setMessage(R.string.join_cancel_confirm)
+                .setPositiveButton(R.string.join_cancel) { _, _ ->
+                    SecureStore.clearPendingJoin(this)
+                    LogFile.log(TAG, "pending join request cancelled by the user")
+                    binding.tvStatus.text = ""
+                    startPendingJoinWatch()
+                    checkInvitations()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+        pendingJoinWatch = uiScope.launch {
+            while (true) {
+                val interval = withContext(Dispatchers.IO) { SecureStore.loadMapPollMs(this@HomeActivity) }
+                kotlinx.coroutines.delay(interval)
+                checkPendingJoin()
+                if (SecureStore.loadPendingJoin(this@HomeActivity) == null) {
+                    binding.llPendingJoin.visibility = android.view.View.GONE
+                }
+            }
+        }
+    }
 
     private var inviteCheckRunning = false
     private val dismissedInvites = mutableSetOf<String>() // groups refused during this app run
@@ -403,6 +446,7 @@ class HomeActivity : AppCompatActivity() {
                 val base = dav.findAccountBase(creds.server, account)
                 val session = GroupRepository(dav, engine).tryCompletePendingJoin(
                     invite, memberId, creds.loginName, account, creds.server, base,
+                    SecureStore.loadUserRetentionDays(this@HomeActivity),
                 )
                 if (session != null) {
                     MlsEngines.register(engine) // A0-5: before the session becomes active
@@ -410,6 +454,7 @@ class HomeActivity : AppCompatActivity() {
                     SecureStore.addGroupSession(this@HomeActivity, session)
                     SecureStore.clearPendingJoin(this@HomeActivity)
                     LogFile.log(TAG, "join approved, group ${session.groupId.take(8)} joined, session persisted")
+                    GroupRepository(dav, engine).deleteOwnDeviceInvite(base, session.groupId, account) // invitation used
                     withContext(Dispatchers.Main) {
                         Toast.makeText(this@HomeActivity, "Group « ${session.groupName} » joined", Toast.LENGTH_SHORT).show()
                         askGroupSharingThenOpenMap(session)
@@ -698,7 +743,7 @@ class HomeActivity : AppCompatActivity() {
                 val memberId = SecureStore.groupMemberId(this@HomeActivity, invite.groupId) // A1-12
                 val account = DavCredentials.Account(creds.loginName, creds.appPassword)
                 val base = dav.findAccountBase(creds.server, account)
-                val session = GroupRepository(dav, engine).joinGroup(invite, memberId, creds.loginName, account, creds.server, base)
+                val session = GroupRepository(dav, engine).joinGroup(invite, memberId, creds.loginName, account, creds.server, base, SecureStore.loadUserRetentionDays(this@HomeActivity))
                 MlsEngines.register(engine) // A0-5: before the session becomes active
                 SecureStore.saveGroupSession(this@HomeActivity, session)
                     SecureStore.addGroupSession(this@HomeActivity, session)
@@ -724,10 +769,12 @@ class HomeActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) {
                     binding.tvStatus.text = e.message
                     Toast.makeText(this@HomeActivity, "Waiting for admin approval", Toast.LENGTH_LONG).show()
+                    startPendingJoinWatch()
                 }
             } catch (e: Exception) {
                 LogFile.log(TAG, "joinGroup error: ${e.message}")
                 withContext(Dispatchers.Main) {
+                    invite.groupId.lowercase().let { dismissedInvites += it }
                     binding.tvStatus.text = "Join error: ${e.message}"
                 }
             }

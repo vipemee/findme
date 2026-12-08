@@ -17,6 +17,27 @@
 <h1>FindMe — What's new</h1>
 <p>Per-release novelties, by category. Newest first.</p>
 
+<h2>0.1.0-beta29 <span class="version">(vs 0.1.0-beta28)</span></h2>
+
+<div class="fix">
+<h3>Fixes</h3>
+<ul>
+  <li><b>A member joining a group no longer gets stuck on "Still waiting for admin approval".</b> The group name file (config.bin) is re-encrypted when a member is approved, and an unreadable one no longer blocks the join.</li>
+  <li><b>Other members' positions now show on the map.</b> A position can be decrypted only once, so decrypted positions are kept (also across restarts) instead of being lost when two syncs read the same file.</li>
+  <li><b>Your position is re-published when a new member joins,</b> and the "not newer" guard is now kept per group (it was shared with solo mode, which made group publishes skip silently).</li>
+  <li><b>No more lock-in on the join-waiting screen:</b> the map no longer bounces back to it on every resume, and Home offers "Check now" and "Cancel join request" and re-checks by itself.</li>
+  <li><b>Stale invitations</b> of deleted groups are cleaned up and never offered again; a failing invitation no longer hides the next one.</li>
+</ul>
+</div>
+
+<div class="improvement">
+<h3>Improvements</h3>
+<ul>
+  <li><b>Your other device on the same account shows as its own dot</b> ("Your other device") instead of being merged into one.</li>
+  <li>Decrypt errors in the diagnostic log now keep the first failure.</li>
+</ul>
+</div>
+
 <h2>0.1.0-beta28 <span class="version">(vs 0.1.0-beta27)</span></h2>
 
 <div class="fix">

@@ -67,6 +67,7 @@ class MapActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "MapActivity"
+        @Volatile private var bouncedToHomeForJoin = false
         private const val SRC_TRACE_HEAT = "trace-heat"
         private const val SRC_TRACE_LINK = "trace-link"
         private const val LYR_TRACE_HEAT = "trace-heat-line"
@@ -602,9 +603,19 @@ class MapActivity : AppCompatActivity() {
             val noSession = SecureStore.loadGroupSession(this@MapActivity) == null
             val pendingJoin = SecureStore.loadPendingJoin(this@MapActivity) != null
             val sharing = SecureStore.loadSharingActive(this@MapActivity)
+            // Own account hash + own member id: lets drawPoints keep MY other devices as separate dots.
+            val activeSession = SecureStore.loadGroupSession(this@MapActivity)
+            val login = SecureStore.loadAccount(this@MapActivity)?.loginName
+            ownLoginHash = if (activeSession != null && login != null) {
+                io.github.vipemee.hopmap.mls.GroupRepository.memberHash(activeSession.groupId, login)
+            } else null
+            ownMemberId = activeSession?.memberId
             withContext(Dispatchers.Main) {
                 sharingActive = sharing
-                if (noSession && pendingJoin) {
+                // Once per app run only: bouncing on EVERY resume locked the user in the Home
+                // screen (no way to reach the map menu, settings or the log export).
+                if (noSession && pendingJoin && !bouncedToHomeForJoin) {
+                    bouncedToHomeForJoin = true
                     startActivity(Intent(this@MapActivity, HomeActivity::class.java))
                 }
                 updateShareUi()
@@ -1254,6 +1265,9 @@ class MapActivity : AppCompatActivity() {
         }
     }
 
+    @Volatile private var ownLoginHash: String? = null
+    @Volatile private var ownMemberId: String? = null
+
     private fun drawPoints(points: JSONArray) {
         val m = map ?: return
         clearPointLayers()
@@ -1263,11 +1277,19 @@ class MapActivity : AppCompatActivity() {
         try {
             // One dot per user: several devices of the same account publish with different
             // memberIds but the same _login_hash — keep only the most recent point per hash.
+            // EXCEPT for MY OWN account: my other device is shown as its own dot (this device
+            // is "self"), otherwise two phones of one account could never be told apart.
             val newestByUser = linkedMapOf<String, Int>()
             for (i in 0 until points.length()) {
                 val f = points.optJSONObject(i) ?: continue
                 val p = f.optJSONObject("properties")
-                val key = p?.optString("_login_hash", "")?.ifEmpty { null } ?: "pt:$i"
+                val hash = p?.optString("_login_hash", "")?.ifEmpty { null }
+                val sender = p?.optString("_sender", "")?.ifEmpty { null }
+                val key = when {
+                    hash == null -> "pt:$i"
+                    hash == ownLoginHash -> "own:" + (if (sender == null || sender.equals(ownMemberId, ignoreCase = true)) "self" else sender)
+                    else -> hash
+                }
                 val ts = io.github.vipemee.hopmap.location.PositionPolicy.timestampMs(f.toString())
                 val prev = newestByUser[key]
                 if (prev == null || ts >= io.github.vipemee.hopmap.location.PositionPolicy.timestampMs(points.optJSONObject(prev).toString())) {
@@ -1283,7 +1305,10 @@ class MapActivity : AppCompatActivity() {
                 val p = f.optJSONObject("properties")
                 // Kept (reused) points show the replaced fix's datetime instead of their own.
                 // The motion-type icon identifies how the device was moving at that point.
-                val title = motionIcon(p) + formatLocalTs(io.github.vipemee.hopmap.location.PositionPolicy.displayTimestamp(p).ifEmpty { "?" })
+                val isOtherOwnDevice = p != null && ownLoginHash != null &&
+                    p.optString("_login_hash") == ownLoginHash &&
+                    p.optString("_sender", "").let { it.isNotEmpty() && !it.equals(ownMemberId, ignoreCase = true) }
+                val title = (if (isOtherOwnDevice) getString(R.string.map_other_device) else "") + motionIcon(p) + formatLocalTs(io.github.vipemee.hopmap.location.PositionPolicy.displayTimestamp(p).ifEmpty { "?" })
                 val snippet = StringBuilder()
                 if (p != null) {
                     val acc = p.optDouble("accuracy_m", Double.NaN)

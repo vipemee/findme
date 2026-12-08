@@ -124,6 +124,10 @@
     <string name="invite_failed">The invitation could not be delivered. %1$s</string>
     <string name="invites_delivered">%1$d invitation(s) delivered: they appear in HopMap when the members open it.</string>
     <string name="invites_failed">%1$d invitation(s) could not be delivered — add those members again from the group admin page.</string>
+    <string name="map_other_device">Your other device · </string>
+    <string name="join_check_now">Check now</string>
+    <string name="join_cancel">Cancel join request</string>
+    <string name="join_cancel_confirm">Cancel this join request? The invitation can only be used once: the admin will have to invite you again.</string>
     <string name="own_account_title">Invite your other device?</string>
     <string name="own_account_msg">This is your own Murena account. Nothing is shared: the group folder is already in your account. Install HopMap on your other phone, sign in with the same account, and open the invitation e-mail there — that phone joins as a separate member with its own key.</string>
     <string name="own_account_ok">Send invitation</string>

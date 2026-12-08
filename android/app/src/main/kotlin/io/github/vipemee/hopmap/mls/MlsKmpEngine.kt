@@ -166,7 +166,12 @@ class MlsKmpEngine(
             g.decrypt(ciphertext)
         } catch (e: Exception) {
             // Position/config written in a former epoch: fallback to retained epochs.
-            g.decryptFormerEpoch(ciphertext)
+            try {
+                g.decryptFormerEpoch(ciphertext)
+            } catch (e2: Exception) {
+                // Keep the FIRST failure: the former-epoch error alone is misleading.
+                throw IllegalStateException("${e.message} (former epoch: ${e2.message})", e)
+            }
         }
         // Receiver ratchets advance too (consumed generations are deleted).
         persist()

@@ -67,6 +67,9 @@ class GroupSync(
         }
     }
 
+    /** Out-of-order guard scope: this group AND its current MLS epoch (see SecureStore.saveLastPublishedTs). */
+    private fun publishScope() = "${session.groupId}@${engine.epoch}"
+
     /**
      * Encrypts (MLS) and publishes the member's current position in the group's shared folder.
      * Revised ADR 15: the shared folder only receives the LATEST position (pos/<memberId>.bin,
@@ -98,11 +101,11 @@ class GroupSync(
             // Current position: one file per member, rewritten at each send — but never
             // out of order: skip the PUT when the point is not newer than the last published one.
             val tsMs = io.github.vipemee.hopmap.location.PositionPolicy.timestampMs(stampedCurrent)
-            if (tsMs > 0 && tsMs <= SecureStore.loadLastPublishedTs(context)) {
+            if (tsMs > 0 && tsMs <= SecureStore.loadLastPublishedTs(context, publishScope())) {
                 LogFile.log(TAG, "pos/ not re-published: point not newer than the last published one")
             } else {
                 dav.put("$root/pos/${session.memberId}.bin", blob, creds)
-                if (tsMs > 0) SecureStore.saveLastPublishedTs(context, tsMs)
+                if (tsMs > 0) SecureStore.saveLastPublishedTs(context, tsMs, publishScope())
             }
 
             if (includeHistory) {
@@ -140,7 +143,7 @@ class GroupSync(
             )
             dav.put("${session.webdavBase}/pos/${session.memberId}.bin", blob, creds)
             val tsMs = io.github.vipemee.hopmap.location.PositionPolicy.timestampMs(stamped)
-            if (tsMs > SecureStore.loadLastPublishedTs(context)) SecureStore.saveLastPublishedTs(context, tsMs)
+            if (tsMs > SecureStore.loadLastPublishedTs(context, publishScope())) SecureStore.saveLastPublishedTs(context, tsMs, publishScope())
         } finally {
             PublishSerializer.lock.unlock()
         }
@@ -170,13 +173,13 @@ class GroupSync(
         PublishSerializer.lock.lock()
         try {
             val tsMs = io.github.vipemee.hopmap.location.PositionPolicy.timestampMs(stampedCurrentGeojson)
-            if (tsMs > 0 && tsMs <= SecureStore.loadLastPublishedTs(context)) {
+            if (tsMs > 0 && tsMs <= SecureStore.loadLastPublishedTs(context, publishScope())) {
                 LogFile.log(TAG, "heartbeat: not newer than the last published position, skipped")
                 return
             }
             val blob = engine.encryptApplicationMessage(io.github.vipemee.hopmap.util.Padding.padJson(stampedCurrentGeojson, SecureStore.loadPadBucketPosition(context)).toByteArray(Charsets.UTF_8))
             dav.put("${session.webdavBase}/pos/${session.memberId}.bin", blob, creds)
-            if (tsMs > 0) SecureStore.saveLastPublishedTs(context, tsMs)
+            if (tsMs > 0) SecureStore.saveLastPublishedTs(context, tsMs, publishScope())
         } finally {
             PublishSerializer.lock.unlock()
         }
@@ -217,9 +220,14 @@ class GroupSync(
         val root = session.webdavBase
         val etags = SecureStore.loadSyncEtags(context)
         val points = JSONArray()
+        // Restart: bring back the decrypted positions (a position can only be decrypted once).
+        if (positionCache.isEmpty()) positionCache.putAll(SecureStore.loadPositionCache(context))
+        var cacheChanged = false
+        val listed = mutableSetOf<String>()
 
         for (e in dav.list("$root/pos", creds)) {
             if (e.isCollection || !e.href.endsWith(".bin")) continue
+            listed += e.href
             val known = if (all) null else etags[e.href]
             if (known != null && known == e.etag) continue // unchanged since the last sync
             if (all && !e.etag.isNullOrEmpty()) {
@@ -245,9 +253,19 @@ class GroupSync(
                 point.optJSONObject("properties")?.put("_sender", dec.senderId)
                 points.put(point)
                 etags[e.href] = e.etag ?: ""
-                if (!e.etag.isNullOrEmpty()) positionCache[e.href] = e.etag to point.toString()
+                if (!e.etag.isNullOrEmpty()) {
+                    positionCache[e.href] = e.etag to point.toString()
+                    cacheChanged = true
+                }
             } catch (ex: Exception) {
-                if (all && fileMember == session.memberId) {
+                val replayed = positionCache[e.href]
+                if (replayed != null && fileMember != session.memberId) {
+                    // The MLS key of this file was already used (another sync read it first, or the
+                    // app restarted): the decrypted point is in the cache — use it, never drop it.
+                    points.put(JSONObject(replayed.second))
+                    etags[e.href] = e.etag ?: ""
+                    LogFile.log(TAG, "position of ${fileMember.take(8)}… served from the cache (already decrypted)")
+                } else if (all && fileMember == session.memberId) {
                     // Our own position, unreadable after a restore: local cache.
                     SecureStore.loadOwnLastPosition(context)?.let {
                         points.put(JSONObject(it))
@@ -273,6 +291,10 @@ class GroupSync(
         }
 
         SecureStore.saveSyncEtags(context, etags)
+        // Forget cached positions of files that no longer exist in this group's pos/.
+        val prefix = "$root/pos/"
+        if (positionCache.keys.removeAll { it.startsWith(prefix) && it !in listed }) cacheChanged = true
+        if (cacheChanged) SecureStore.savePositionCache(context, positionCache)
         return points
     }
 

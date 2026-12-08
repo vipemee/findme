@@ -159,6 +159,7 @@ class SyncReceiver : BroadcastReceiver() {
                                     account,
                                     accountCreds.server,
                                     base,
+                                    SecureStore.loadUserRetentionDays(appContext),
                                 )
                             if (joined != null) {
                                 MlsEngines.register(joinEngine) // A0-5
