@@ -54,7 +54,7 @@ object LocationProvider {
      * thread themselves when they need to touch views.
      */
     private val callbackThread = HandlerThread("LocationCallbacks").also { it.start() }
-    private val callbackLooper: Looper = callbackThread.looper
+    internal val callbackLooper: Looper = callbackThread.looper
 
     /**
      * A fix is "qualified" (ends the wait immediately) when it is complete — speed AND
@@ -145,6 +145,12 @@ object LocationProvider {
         val requireSpeed = MovementState.fromLabel(SecureStore.loadMovementClass(context)) != MovementState.STOPPED
 
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        // A2-3: in a vehicle the GNSS request stays open — take its newest fix, no new request.
+        ContinuousGnss.latestNewerThan(SecureStore.loadLastFixSensorMs(context), SecureStore.loadPassiveMaxAgeMs(context))?.let {
+            LogFile.log(TAG, "position: continuous GNSS fix (age ${(System.currentTimeMillis() - it.time) / 1000} s, accuracy=${it.accuracy} m)")
+            SecureStore.saveLastFixSensorMs(context, it.time)
+            return it
+        }
         // A2-4: a fix another app (navigation, sports…) obtained moments ago is free: reuse it
         // instead of powering the GPS. Only if it is recent, accurate, NEWER than the last fix
         // we used (never our own previous fix again), and carries a speed when one is needed.

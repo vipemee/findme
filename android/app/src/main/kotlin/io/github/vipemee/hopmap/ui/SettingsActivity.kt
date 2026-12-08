@@ -572,7 +572,19 @@ class SettingsActivity : AppCompatActivity() {
                 }
             })
         })
-        numRow(R.string.set_passive_max_age, SecureStore.loadPassiveMaxAgeMs(this) / 1000.0) {
+        container.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = getString(R.string.set_vehicle_continuous)
+            textSize = 14f
+            isChecked = SecureStore.loadVehicleContinuousGps(this@SettingsActivity)
+            setOnCheckedChangeListener { _, on -> SecureStore.saveVehicleContinuousGps(this@SettingsActivity, on) }
+        })
+        numRow(R.string.set_vehicle_gps_interval, SecureStore.loadVehicleGpsIntervalMs(this) / 1000.0) {
+            SecureStore.saveVehicleGpsIntervalMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_vehicle_gps_distance, SecureStore.loadVehicleGpsMinDistanceM(this).toDouble()) {
+            SecureStore.saveVehicleGpsMinDistanceM(this, it.toFloat())
+        }
+        numRow(R.string.set_passive_max_age,SecureStore.loadPassiveMaxAgeMs(this) / 1000.0) {
             SecureStore.savePassiveMaxAgeMs(this, (it * 1000).toLong())
         }
         numRow(R.string.set_passive_max_accuracy, SecureStore.loadPassiveMaxAccuracyM(this).toDouble()) {

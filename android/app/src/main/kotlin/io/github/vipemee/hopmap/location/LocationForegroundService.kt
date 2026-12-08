@@ -231,6 +231,20 @@ class LocationForegroundService : Service() {
                     stepsDelta = stepsDelta,
                 )
                 SecureStore.saveMovementClass(this, machine.state.label, machine.candidate?.label, machine.candidateSinceMs)
+                // A2-3: continuous GNSS while in a vehicle (setting), off otherwise.
+                if (machine.state == MovementState.VEHICLE && SecureStore.loadVehicleContinuousGps(this)) {
+                    ContinuousGnss.start(this, SecureStore.loadVehicleGpsIntervalMs(this), SecureStore.loadVehicleGpsMinDistanceM(this))
+                } else {
+                    ContinuousGnss.stop(this)
+                }
+                // Fixes the continuous request got since the last cycle: into the trace, so the
+                // drive is dense (raw always; filtered when accurate enough).
+                for (f in ContinuousGnss.drainBefore(loc.time)) {
+                    val g = LocationProvider.stampGeoJson(LocationProvider.buildGeoJson(f), SecureStore.loadLastIntervalMs(this), movement = MovementState.VEHICLE.label)
+                    SecureStore.saveOwnTracePointRaw(this, g, retention)
+                    if (f.accuracy < SecureStore.loadGoodAccuracyM(this)) SecureStore.saveOwnTracePoint(this, g, retention)
+                    if (io.github.vipemee.hopmap.sync.UploadPacer.enabled(this)) io.github.vipemee.hopmap.sync.UploadPacer.defer(this, g)
+                }
                 if (machine.state != prevState) {
                     val detail = "${prevState.label}->${machine.state.label}"
                     LogFile.log(TAG, "movement state change: $detail")
@@ -341,6 +355,7 @@ class LocationForegroundService : Service() {
         running = false
         loopStarted = false
         scope.cancel()
+        ContinuousGnss.stop(this)
         detector?.stop()
         motionWatcher?.stop()
         sensorThread?.quitSafely()

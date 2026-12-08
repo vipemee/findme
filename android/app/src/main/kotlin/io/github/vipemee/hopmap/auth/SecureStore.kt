@@ -701,6 +701,25 @@ object SecureStore {
     /** hopmap.log size cap before rotation to hopmap.log.old. */
     fun loadLogMaxBytes(context: Context): Long = getLongPref(context, KEY_LOG_MAX_BYTES, 2_097_152L)
 
+    /** A2-3: keep the GNSS on continuously while in a vehicle. */
+    fun loadVehicleContinuousGps(context: Context): Boolean =
+        try { prefs(context).getBoolean("vehicle_continuous_gps", true) } catch (e: Exception) { true }
+
+    fun saveVehicleContinuousGps(context: Context, on: Boolean) {
+        try { prefs(context).edit().putBoolean("vehicle_continuous_gps", on).apply() } catch (e: Exception) { Log.e(TAG, "Failed to store vehicle GPS mode", e) }
+    }
+
+    /** A2-3: interval (ms) and minimum distance (m) of the continuous vehicle GNSS request. */
+    fun loadVehicleGpsIntervalMs(context: Context): Long = getLongPref(context, "vehicle_gps_interval_ms", 5_000L)
+
+    fun saveVehicleGpsIntervalMs(context: Context, ms: Long) = putLongPref(context, "vehicle_gps_interval_ms", ms)
+
+    fun loadVehicleGpsMinDistanceM(context: Context): Float = getFloatPref(context, "vehicle_gps_min_distance_m", 20f)
+
+    fun saveVehicleGpsMinDistanceM(context: Context, m: Float) {
+        try { prefs(context).edit().putFloat("vehicle_gps_min_distance_m", m).apply() } catch (e: Exception) { Log.e(TAG, "Failed to store vehicle GPS distance", e) }
+    }
+
     /** A2-4: a fix another app got at most this long ago (ms) is reused instead of starting the GPS. */
     fun loadPassiveMaxAgeMs(context: Context): Long = getLongPref(context, "passive_max_age_ms", 120_000L)
 
