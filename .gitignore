@@ -24,3 +24,6 @@ android/.apkbuild/
 
 # Local agent instructions - never publish
 AGENTS.md
+
+# Personal test checklist (local only)
+TEST-CHECKLIST.html

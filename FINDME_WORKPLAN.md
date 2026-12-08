@@ -484,3 +484,51 @@ When renaming, change together: applicationId, the deep-link schemes (`findme://
 | 4 (location) | A2 passive provider, drop GMS / fdroid flavour, continuous GNSS in vehicle, candidate-based scheduling | — |
 | 5 (motion + UX) | A3 motion detection, A4 UX, A0-5 multi-group | W3 UX, Electron upgrade |
 | 6 (release hygiene + rename) | A5 cleanup, targetSdk, signing, proguard, Kotlin 2, docs; **rename** | W2 cleanup, README, CI build |
+
+---
+
+# Status and residual actions — Android (2026-12-08, after beta26-dev29)
+
+Detailed per-item notes (version, what was done) are in the shared TODO, section `# App`. Everything up to `b1bc877` is committed locally, **not pushed** (pushed with the beta27 release). The user's device test list is in `TEST-CHECKLIST.html` (git-ignored, repo root).
+
+## Done
+- **Sprints 1–4:** A0-1, A0-3, A0-4, A0-6, A0-8; A1-1 (phone side), A1-2 to A1-13; A2-1 to A2-5; fixed upload schedule (A1-12, optional).
+- **Sprint 5 so far:** A0-5 (one MLS engine and state per group), A4-2 (member list with exclude + confirmation), A4-11 (tour, account text), A4-12 (empty states, friendly errors).
+
+## 0. Gate before more group work — user device tests
+Many group changes have never run with a real group: per-group MLS state (A0-5), verify members / safety numbers, per-group member ids and salted hashes (A1-12), the strict admin-only MLS policy, the map ETag cache, the named member list, background join. **Read the user's results in `TEST-CHECKLIST.html` (and the logs they send) first, and fix what failed before continuing.**
+
+## 1. Rename (user's decision, see the checklist's answer)
+- If the user renamed the GitHub repos (`findme` → `hopmap`, `findme-viewer` → `hopmap-viewer`) and the folders: check `git remote -v` in both, update paths in `AGENTS.md`, docs and `.claude/skills`, rebuild, and check Claude's memory folder was carried over.
+- Still open, user side: trademark / domain check for "HopMap", optional frog icon.
+
+## 2. Sprint 5 — remaining
+| Item | What is left |
+|---|---|
+| A4-1 | Identify members on the map: name / colour / initials, member list, tap to focus (also TODO: per-user icons, per-group colours). |
+| A4-3 | Join flow: auto-approve declared members, pending card, copy invite link. |
+| A4-4 / A4-5 | First launch: one sequence of dialogs, prominent disclosure before background location; OnboardingChecker per-item rows. |
+| A4-6 | Separate "record my trace" from "share with &lt;group&gt;". |
+| A4-7 | Map: live mode keeps members, follow keeps zoom, stale greying, accuracy circles, dark mode. |
+| A4-8 | Accessibility: 48 dp targets, Snackbar instead of Toasts, roles / content descriptions. |
+| A4-9 | i18n: externalise the remaining hard-coded strings (HomeActivity, GroupAdminActivity…), `values-fr`, use `FriendlyError` everywhere `"Error: ${e.message}"` is shown. |
+| A4-10 | Remainder: retention change propagated to `config.bin` and the members; maybe sliders. |
+| A3 | Motion type detection (walk / run / bike / vehicle) without Google; per-mode markers and colours; needs real-world tests. |
+| Admin UX | Pick a group first, then show its admin actions (TODO item). |
+
+## 3. Partial items carried over
+- **A0-2:** small secrets still in security-crypto prefs; move them off (trace / events / outbox already in SQLite).
+- **A0-7:** remaining main-thread work.
+- **A0-9:** history upload follow-ups (see TODO notes).
+- **A2-6:** single scheduler; batched accelerometer.
+- **A2-7:** Kalman smoothing merged into PositionPolicy, remove PositionFilter — do it with the user watching the results.
+- **A1-1:** pairing — viewer side belongs to the viewer agent.
+- **Viewer:** display `last_fix_ts` ("position measured") — viewer agent.
+
+## 4. Sprint 6 — release hygiene
+- A5 cleanup: legacy public-link code, dead functions / classes / resources, wrong KeyPackage names, French comments.
+- A5 build: targetSdk 35/36, AGP + Kotlin 2.x, `proguard-rules.pro`, versionCode alignment.
+- A5 tests (GroupRepository, GroupSync, InviteLink, guardPath, pairing, MLS persistence) and docs (ADRs, architecture, "server-free on Murena Workspace" explanation).
+
+## 5. Release beta27 (on the user's "go")
+Bump to `0.1.0-beta27`, update `WHATSNEW.html` (dev14 → dev29+ novelties by category), push branch + tag, check the CI signing (`release keystore restored`, cert fingerprint `0dfc3f4c…`), install on the dev phone, upgrade-over-beta26 test.
