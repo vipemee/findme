@@ -579,7 +579,8 @@ Bump to `0.1.0-beta27`, update `WHATSNEW.html` (dev14 → dev29+ novelties by ca
 
 ### Status (2026-12-09, 0.1.0-beta29-dev3)
 - **Done and checked on the dev phone:** D0 theme and tokens (light and dark, icon), D1 animal markers, D2 per-phone animal and colour with persisted style, "Phones and people" panel (focus, show/hide, persisted), danger style for "Leave group".
-- **Remaining:** D3 hop arcs and lily pads, D4 map button colours and empty-state card, rest of D5 (cards, role chips), D6 settings split, D7 night map style, D8 French.
+- **Built, not yet seen on screen:** D3 dashed hop arcs in trace mode (dev4); the phone is stationary so the trace has no hops to show.
+- **Remaining:** D3 lily pads and hop animation, D4 map button colours and empty-state card, rest of D5 (cards, role chips), D6 settings split, D7 night map style, D8 French.
 
 ### Order and rules
 - Do **D0, D1, D2 first** (identity and the multi-phone panel; this is where users feel the difference and it closes A4-1), then D3-D5, then D6-D8.

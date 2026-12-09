@@ -931,6 +931,58 @@ class MapActivity : AppCompatActivity() {
         polygons.clear()
         lines.clear()
         clearHeatmapLayers()
+        map?.style?.getSourceAs<org.maplibre.android.style.sources.GeoJsonSource>("hop-arcs-src")
+            ?.setGeoJson("""{"type":"FeatureCollection","features":[]}""")
+    }
+
+    /**
+     * Pond trace: dashed arcs bulging north between consecutive points, like the viewer's
+     * `hopArc` (quadratic curve, bulge = 0.28 x the hop length), as one dashed line layer.
+     */
+    private fun drawHopArcs(pts: List<LatLng>) {
+        val style = map?.style ?: return
+        val coords = org.json.JSONArray()
+        for (i in 0 until pts.size - 1) {
+            val a = pts[i]; val b = pts[i + 1]
+            val k = Math.cos(Math.toRadians((a.latitude + b.latitude) / 2)).let { if (it == 0.0) 1.0 else it }
+            val dx = (b.longitude - a.longitude) * k
+            val dy = b.latitude - a.latitude
+            val len = Math.hypot(dx, dy)
+            val arc = org.json.JSONArray()
+            if (len == 0.0) {
+                arc.put(org.json.JSONArray().put(a.longitude).put(a.latitude))
+                arc.put(org.json.JSONArray().put(b.longitude).put(b.latitude))
+            } else {
+                var px = -dy / len; var py = dx / len
+                if (py < 0 || (py == 0.0 && px < 0)) { px = -px; py = -py }
+                val h = 0.28 * len
+                val cLat = (a.latitude + b.latitude) / 2 + py * h
+                val cLon = (a.longitude + b.longitude) / 2 + (px * h) / k
+                val n = 16
+                for (s in 0..n) {
+                    val t = s.toDouble() / n; val u = 1 - t
+                    arc.put(org.json.JSONArray()
+                        .put(u * u * a.longitude + 2 * u * t * cLon + t * t * b.longitude)
+                        .put(u * u * a.latitude + 2 * u * t * cLat + t * t * b.latitude))
+                }
+            }
+            coords.put(arc)
+        }
+        val geo = org.json.JSONObject().put("type", "Feature").put("properties", org.json.JSONObject())
+            .put("geometry", org.json.JSONObject().put("type", "MultiLineString").put("coordinates", coords))
+        val src = style.getSourceAs<org.maplibre.android.style.sources.GeoJsonSource>("hop-arcs-src")
+            ?: org.maplibre.android.style.sources.GeoJsonSource("hop-arcs-src").also { style.addSource(it) }
+        src.setGeoJson(geo.toString())
+        if (style.getLayer("hop-arcs") == null) {
+            style.addLayer(
+                org.maplibre.android.style.layers.LineLayer("hop-arcs", "hop-arcs-src").withProperties(
+                    org.maplibre.android.style.layers.PropertyFactory.lineColor(ContextCompat.getColor(this, R.color.pond_g600)),
+                    org.maplibre.android.style.layers.PropertyFactory.lineWidth(3f),
+                    org.maplibre.android.style.layers.PropertyFactory.lineDasharray(arrayOf(2f, 2f)),
+                    org.maplibre.android.style.layers.PropertyFactory.lineCap(org.maplibre.android.style.layers.Property.LINE_CAP_ROUND),
+                )
+            )
+        }
     }
 
     /** Toggles between the "live positions" view and the "my trace" view (heatmap + timeline). */
@@ -1454,14 +1506,7 @@ class MapActivity : AppCompatActivity() {
         // at least ~300 m of visible width (otherwise the map would be unreadable).
         if (traceMode && all.isNotEmpty()) {
             if (all.size > 1) {
-                lines.add(
-                    m.addPolyline(
-                        PolylineOptions()
-                            .addAll(all)
-                            .color(0xFF2962FF.toInt())
-                            .width(7f)
-                    )
-                )
+                drawHopArcs(all)
             }
             val minLat = all.minOf { it.latitude }
             val maxLat = all.maxOf { it.latitude }
