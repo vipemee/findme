@@ -1,29 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- HopMap icon: white map pin on blue background, with a dotted trail. -->
+<!-- HopMap icon: the frog of the "pond" concept, sitting on a lily pad, on pond green. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- dotted trail leading to the pin (dots along the curve) -->
+    <!-- lily pad -->
     <path
-        android:pathData="M18,92 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0"
-        android:fillColor="#B3FFFFFF" />
+        android:pathData="M54,80 m-24,0 a24,8 0 1,0 48,0 a24,8 0 1,0 -48,0"
+        android:fillColor="#5FAE7A" />
+    <!-- body -->
     <path
-        android:pathData="M27,80 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0"
-        android:fillColor="#B3FFFFFF" />
+        android:pathData="M54,64 m-20,0 a20,14 0 1,0 40,0 a20,14 0 1,0 -40,0"
+        android:fillColor="#3CB371"
+        android:strokeColor="#E4F0E0"
+        android:strokeWidth="2.5" />
+    <!-- eye bumps -->
     <path
-        android:pathData="M35,76 m-2.5,0 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0"
-        android:fillColor="#B3FFFFFF" />
+        android:pathData="M42,44 m-9,0 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0"
+        android:fillColor="#3CB371"
+        android:strokeColor="#E4F0E0"
+        android:strokeWidth="2.5" />
     <path
-        android:pathData="M43,67 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0"
-        android:fillColor="#B3FFFFFF" />
-    <!-- pin -->
+        android:pathData="M66,44 m-9,0 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0"
+        android:fillColor="#3CB371"
+        android:strokeColor="#E4F0E0"
+        android:strokeWidth="2.5" />
+    <!-- eyes -->
     <path
-        android:pathData="M62,26 c-10.5,0 -19,8.5 -19,19 c0,13.5 19,31 19,31 c0,0 19,-17.5 19,-31 c0,-10.5 -8.5,-19 -19,-19 z"
+        android:pathData="M42,43 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0"
         android:fillColor="#FFFFFF" />
-    <!-- central dot of the pin -->
     <path
-        android:pathData="M62,36 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0"
-        android:fillColor="#00E5FF" />
+        android:pathData="M66,43 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M42,43 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0"
+        android:fillColor="#111111" />
+    <path
+        android:pathData="M66,43 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0"
+        android:fillColor="#111111" />
 </vector>

@@ -108,6 +108,7 @@
             android:text="@string/create_group" />
 
         <Button
+            style="@style/Widget.HopMap.Button.Danger"
             android:id="@+id/btnLeaveGroup"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

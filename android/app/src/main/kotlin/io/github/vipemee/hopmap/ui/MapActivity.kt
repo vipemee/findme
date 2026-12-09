@@ -848,6 +848,10 @@ class MapActivity : AppCompatActivity() {
                 .position(ll)
                 .title(motionIcon(pp) + formatLocalTs(io.github.vipemee.hopmap.location.PositionPolicy.displayTimestamp(pp).ifEmpty { "?" }))
                 .snippet(String.format(Locale.US, "±%.0f m", acc))
+                .icon(
+                    org.maplibre.android.annotations.IconFactory.getInstance(this)
+                        .fromBitmap(AnimalStyles.bitmap(0, resources.displayMetrics.density * 1.4f, dimmed = true))
+                )
         )
         // Larger circle than the final accuracy circle: the point is not qualified yet.
         provisionalPolygon = m.addPolygon(
@@ -1296,7 +1300,20 @@ class MapActivity : AppCompatActivity() {
                     newestByUser[key] = i
                 }
             }
-            for (i in newestByUser.values.sorted()) {
+            // Stable animal per device (persisted): this phone = 0, then first free style.
+            val gid = SecureStore.loadGroupSession(this)?.groupId ?: ""
+            val styles = SecureStore.loadMemberStyles(this, gid).toMutableMap()
+            var stylesChanged = false
+            val density = resources.displayMetrics.density
+            for ((userKey, i) in newestByUser.entries.sortedBy { it.value }) {
+                val styleKey = if (userKey.startsWith("pt:")) "pt" else userKey
+                var styleIdx = styles[styleKey]
+                if (styleIdx == null) {
+                    styleIdx = if (styleKey == "own:self") 0
+                    else (0 until AnimalStyles.STYLES.size).firstOrNull { it !in styles.values } ?: (styles.size % AnimalStyles.STYLES.size)
+                    styles[styleKey] = styleIdx
+                    stylesChanged = true
+                }
                 val f = points.getJSONObject(i)
                 val c = f.getJSONObject("geometry").getJSONArray("coordinates")
                 val ll = LatLng(c.getDouble(1), c.getDouble(0))
@@ -1326,7 +1343,9 @@ class MapActivity : AppCompatActivity() {
                     p.optString(io.github.vipemee.hopmap.location.PositionPolicy.PROP_LAST_FIX_TS, "").takeIf { it.isNotEmpty() }
                         ?.let { snippet.append(" · ").append(getString(R.string.map_last_fix, formatLocalTs(it))) }
                 }
-                markers.add(m.addMarker(MarkerOptions().position(ll).title(title).snippet(snippet.toString())))
+                val icon = org.maplibre.android.annotations.IconFactory.getInstance(this)
+                    .fromBitmap(AnimalStyles.bitmap(styleIdx, density * 1.4f))
+                markers.add(m.addMarker(MarkerOptions().position(ll).title(AnimalStyles.style(styleIdx).name + " · " + title).snippet(snippet.toString()).icon(icon)))
 
                 // Heading arrow: when the fix carries a bearing, a small triangle is drawn
                 // under the pin, pointing in the direction of movement.
@@ -1360,6 +1379,7 @@ class MapActivity : AppCompatActivity() {
                     }
                 }
             }
+            if (stylesChanged) SecureStore.saveMemberStyles(this, gid, styles)
         } catch (e: Exception) {
             LogFile.log(TAG, "point display error: ${e.message}")
         }

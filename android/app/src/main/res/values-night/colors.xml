@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Pond" dark: the viewer's dark sidebar tones as the surfaces. -->
+<resources>
+    <color name="hm_primary">@color/pond_g400</color>
+    <color name="hm_on_primary">@color/pond_g950</color>
+    <color name="hm_primary_container">@color/pond_g800</color>
+    <color name="hm_on_primary_container">@color/pond_g200</color>
+    <color name="hm_secondary">#FF82B6DA</color>
+    <color name="hm_on_secondary">#FF0F2A3D</color>
+    <color name="hm_secondary_container">#FF1F4F70</color>
+    <color name="hm_on_secondary_container">@color/pond_water</color>
+    <color name="hm_background">@color/pond_g950</color>
+    <color name="hm_surface">@color/pond_g900</color>
+    <color name="hm_surface_variant">@color/pond_g800</color>
+    <color name="hm_on_surface">#FFE6F0E4</color>
+    <color name="hm_on_surface_variant">#FF9FB8A8</color>
+    <color name="hm_outline">#FF2F5A43</color>
+    <color name="hm_error">#FFFFB4A9</color>
+    <color name="hm_on_error">#FF5C1A12</color>
+    <color name="hm_error_container">#FF7A241B</color>
+    <color name="hm_on_error_container">#FFFFDAD4</color>
+    <color name="hm_topbar">@color/pond_g950</color>
+    <color name="hm_on_topbar">#FFE6F0E4</color>
+</resources>

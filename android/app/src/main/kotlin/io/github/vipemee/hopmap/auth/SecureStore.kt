@@ -386,6 +386,28 @@ object SecureStore {
         }
     }
 
+    /**
+     * Animal look (index in AnimalStyles) of each device shown on a group's map, keyed by
+     * "own:self" / "own:<memberId>" for my own phones and by the account hash for other people.
+     * Stored so a phone keeps its animal for good (the viewer lists this as open).
+     */
+    fun loadMemberStyles(context: Context, groupId: String): Map<String, Int> = try {
+        val o = org.json.JSONObject(prefs(context).getString("member_styles_" + groupId.lowercase(), null) ?: "{}")
+        o.keys().asSequence().associateWith { o.getInt(it) }
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    fun saveMemberStyles(context: Context, groupId: String, styles: Map<String, Int>) {
+        try {
+            val o = org.json.JSONObject()
+            styles.forEach { (k, v) -> o.put(k, v) }
+            prefs(context).edit().putString("member_styles_" + groupId.lowercase(), o.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store the member styles", e)
+        }
+    }
+
     private const val KEY_POSITION_CACHE = "position_cache"
 
     /**

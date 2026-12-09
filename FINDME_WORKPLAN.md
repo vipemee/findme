@@ -532,3 +532,76 @@ Many group changes have never run with a real group: per-group MLS state (A0-5),
 
 ## 5. Release beta27 (on the user's "go")
 Bump to `0.1.0-beta27`, update `WHATSNEW.html` (dev14 → dev29+ novelties by category), push branch + tag, check the CI signing (`release keystore restored`, cert fingerprint `0dfc3f4c…`), install on the dev phone, upgrade-over-beta26 test.
+
+## 6. Design review: bring the "Pond" look and the multi-phone display to the whole app (2026-12-08)
+
+**Reference:** `HOPMAP-ICON-CONCEPT.html` (the concept) and what the viewer already built from it (`hopmap-viewer`: tokens in `public/style.css`, `DEVICE_STYLES` / `frogShapes` / `addHopTrace` in `src/main.js`, "Phones" list with an eye per phone). Reviewed from screenshots of beta29 on the dev phone (map, group, settings) and the layouts.
+
+### What the app looks like today
+- **No design system.** `colors.xml` has 3 colours; the theme is the stock `Theme.Material3.DayNight`, so everything is default purple (switches, buttons, links) and a black action bar. The launcher background is blue (`#2962FF`): the app does not look like the viewer, and the frog identity exists only in the viewer.
+- **Map:**
+  - Other members are default **red pins** with a time in the title: no identity, no colour, no legend (A4-1).
+  - A pill of 3 round icons at the top has no label and an unclear meaning.
+  - 3 floating buttons in 3 different colours (white, blue, slate) with no grouping.
+  - No list of members, and no way to hide or focus one.
+  - Plain straight lines for traces, while the concept has dashed hop arcs and lily pads.
+- **Group screen:**
+  - The title "Group" appears twice (toolbar and heading).
+  - The role is shown as a raw enum, `(MEMBER)`, with a text triangle as an expander.
+  - "Create group" and "Leave group" have the same filled style, so a destructive action looks like the main one.
+  - Hints are cut off in the field ("…invite (c").
+- **Settings:** a long list of dropdowns where basic and "reference values (advanced)" are mixed, with long privacy paragraphs in body text (A4-10).
+- **Strengths to keep:** Material 3 base, dark mode already works, the privacy wording is clear, and every screen has the same toolbar.
+
+### Target: one design language, shared with the viewer
+1. **D0 - Tokens.**
+   - Write one tokens file (frog green `#2e8b57`, button fill `#247a4c`, lily pad `#5fae7a`, water blue `#2b6a96`, surfaces and ink as in `style.css`), used by both repos so they cannot drift (a `DESIGN-TOKENS.md` in `hopmap/docs`, the viewer links to it).
+   - On Android: `colors.xml` + `values-night`, a `Theme.HopMap` on top of Material 3 (primary, containers, surface, 10 dp shapes), themed top bar and status bar.
+   - Adaptive icon from the viewer's `icon.svg`, replacing the blue background.
+2. **D1 - Animals instead of pins.**
+   - Port `frogShapes` (frog, toad, tadpole, tree frog) to Android bitmaps registered as MapLibre images, one per style.
+   - The silhouette differs as well as the colour, so it works for colour-blind users and small markers.
+   - Add the initials or first name under the marker.
+3. **D2 - Several phones of the same user, as in the viewer.**
+   - Every device gets its **own animal and colour**, also two phones of one account. Remove the "one dot per account" merge from beta29 for the user's own devices; for other users keep one dot per account, unless they also choose to show their devices separately.
+   - A **"Phones and people" panel** (bottom sheet): first "Me" (this phone) and my other phones, then the other members. One row each: animal, name, "seen 2 min ago", an **eye** to show or hide it, a tap to focus it on the map. "Fit" covers every visible one.
+   - The animal is assigned once per member id and **stored** (the viewer lists "persist the choice" as open): `SecureStore` map memberId to style, first free style first. Needs more than 4 styles for a group: define 8 (4 animals x 2 colour sets) and decide the rule when it overflows.
+4. **D3 - Traces:** dashed hop arcs with fading lily pads (one GeoJSON layer, arcs computed off the main thread, as in the viewer), the animal on the latest point, and the hop animation on the timeline.
+5. **D4 - Map chrome:** one themed top bar; one group of 3 buttons with labels or tooltips (locate, trace, share) in the Pond colours; a calm status pill; an empty-state card with a call to action ("Create or join a group"), as in the viewer.
+6. **D5 - Group and admin screens:**
+   - Cards per group, with a role chip (Admin / Member) in place of the raw text.
+   - Destructive actions (leave, delete, exclude) in an outlined danger style.
+   - In the admin page, the status chips of members that beta28 added (joined, waiting, share failed) in the Pond palette.
+   - Create-group fields with visible hints.
+7. **D6 - Settings:** Basic screen plus an "Advanced" screen (links A4-10), grouped cards, short help text with a "Learn more" link, using the same tokens.
+8. **D7 - Dark mode:** a dark pond theme (the viewer lists a dark map style as open too) and a night map style.
+9. **D8 - Accessibility and language:** 48 dp targets, contrast checks of the tokens (the viewer already checked the button fill: 5.3:1), content descriptions on the animals, French (A4-8, A4-9).
+
+### Order and rules
+- Do **D0, D1, D2 first** (identity and the multi-phone panel; this is where users feel the difference and it closes A4-1), then D3-D5, then D6-D8.
+- Do this **before** section 7, because the "refresh now" and "live view" actions land in the new map chrome and the Phones panel.
+- Nothing hard-coded for behaviour: palette sizes and animal styles are design data, but all intervals stay settings.
+- Check each step on the dev phone, with two phones on one account and one group with another account, in light and dark.
+- Open decisions for the user: the number of styles per group; whether a user's several phones merge for other users (default merged); whether to ship the animals as vector drawables or generated bitmaps (default: generated, one source of truth with the viewer).
+
+## 7. Speed up the display of other members (found in the beta29 two-phone test)
+
+**Symptom:** the test worked, but another member (or the second device) appears on the map only after a couple of minutes.
+
+**Where the time goes today** (the delays add up):
+1. The background position cycle runs about every 60-100 s while walking (longer when stopped).
+2. The map re-reads `pos/` only every `loadMapPollMs` (45 s by default).
+3. After an approval, the admin's position is republished only at its next cycle, and the new member's first position only at theirs.
+4. The new member completes the join only at the next check of the waiting screen (the map poll interval), and the admin has to open the app and tap "Process join requests" (see A4-3).
+
+**Fixes** (every interval below must be a user-editable setting, never a constant):
+1. **Publish immediately on events:** the admin republishes its position right after approving a member (new epoch), and a new member publishes its first position right after the join completes.
+2. **Refresh when the map opens or resumes:** one immediate `syncPositions(all = true)` instead of waiting for the next poll, plus a visible "refresh now" action.
+3. **Live view:** while the map is on screen, shorten the position cycle and the poll to a "live interval" setting (a few seconds). Back to the normal intervals when the screen is closed, to save battery.
+4. **Cheap polling:** poll with a PROPFIND on `pos/` only (ETag compare) and download only the files that changed, so a short interval costs little traffic.
+5. **Faster join:** a shorter check interval on the join-waiting screen (own setting), and for the admin auto-approve declared members from the background cycle (A4-3) so nobody has to tap "Process join requests".
+6. **Optional:** a notification to the admin when a join request is pending (no Google push available; use the cycle).
+
+**Acceptance:** measure the delay from "position published on phone A" to "dot moved on phone B", with the screen on and with the screen off, and record both in the test checklist. The target values are settings with sensible defaults, not hard-coded.
+
+**Already done (beta29):** decrypted positions are cached (an MLS message key can be used only once), the publish guard is per group and per epoch, and a second device of the same account is shown as its own dot.

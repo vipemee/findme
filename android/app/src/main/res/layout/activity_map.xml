@@ -110,7 +110,7 @@
         android:layout_gravity="bottom|center_horizontal"
         android:layout_marginBottom="88dp"
         android:orientation="vertical"
-        android:background="#CCFFFFFF"
+        android:background="#E6F5F9F2"
         android:padding="10dp"
         android:visibility="gone">
         <TextView

@@ -1,6 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- "Pond" design tokens, shared with hopmap-viewer (public/style.css). Light values here,
+     dark values in values-night/colors.xml. Semantic hm_* names are used by themes.xml. -->
 <resources>
-    <color name="sharing_on_color">#FF2E7D32</color>
+    <!-- Palette (same hex values as the viewer) -->
+    <color name="pond_g950">#FF10281A</color>
+    <color name="pond_g900">#FF173324</color>
+    <color name="pond_g800">#FF1F4331</color>
+    <color name="pond_g700">#FF1D6B42</color>
+    <color name="pond_g600">#FF2E8B57</color>   <!-- brand -->
+    <color name="pond_btn">#FF247A4C</color>    <!-- button fill under white text: 5.3:1 -->
+    <color name="pond_g500">#FF3CB371</color>   <!-- frog -->
+    <color name="pond_g400">#FF5FAE7A</color>   <!-- lily pad -->
+    <color name="pond_g200">#FFCFE9D6</color>
+    <color name="pond_g100">#FFE4F0E0</color>
+    <color name="pond_bg">#FFEEF3EA</color>
+    <color name="pond_surface">#FFFFFFFF</color>
+    <color name="pond_surface2">#FFF5F9F2</color>
+    <color name="pond_line">#FFD3E0CC</color>
+    <color name="pond_ink">#FF223A2C</color>
+    <color name="pond_muted">#FF5D7466</color>
+    <color name="pond_water">#FFB8D3E8</color>
+    <color name="pond_water700">#FF2B6A96</color>
+    <color name="pond_amber">#FFC98A0B</color>
+    <color name="pond_danger">#FFB83A2E</color>
+    <color name="pond_danger_bg">#FFFBE9E6</color>
+
+    <!-- Semantic roles (light) -->
+    <color name="hm_primary">@color/pond_btn</color>
+    <color name="hm_on_primary">#FFFFFFFF</color>
+    <color name="hm_primary_container">@color/pond_g200</color>
+    <color name="hm_on_primary_container">@color/pond_g950</color>
+    <color name="hm_secondary">@color/pond_water700</color>
+    <color name="hm_on_secondary">#FFFFFFFF</color>
+    <color name="hm_secondary_container">@color/pond_water</color>
+    <color name="hm_on_secondary_container">#FF0F2A3D</color>
+    <color name="hm_background">@color/pond_bg</color>
+    <color name="hm_surface">@color/pond_surface</color>
+    <color name="hm_surface_variant">@color/pond_g100</color>
+    <color name="hm_on_surface">@color/pond_ink</color>
+    <color name="hm_on_surface_variant">@color/pond_muted</color>
+    <color name="hm_outline">@color/pond_line</color>
+    <color name="hm_error">@color/pond_danger</color>
+    <color name="hm_on_error">#FFFFFFFF</color>
+    <color name="hm_error_container">@color/pond_danger_bg</color>
+    <color name="hm_on_error_container">#FF5C1A12</color>
+    <color name="hm_topbar">@color/pond_g900</color>
+    <color name="hm_on_topbar">#FFE6F0E4</color>
+
+    <!-- Existing names, now on the pond palette -->
+    <color name="sharing_on_color">@color/pond_g600</color>
     <color name="sharing_off_color">#FF607D8B</color>
-    <color name="ic_launcher_background">#FF2962FF</color>
+    <color name="ic_launcher_background">@color/pond_g700</color>
 </resources>

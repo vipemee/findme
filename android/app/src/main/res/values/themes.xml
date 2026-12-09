@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- HopMap "Pond" theme on Material 3 (light and dark follow the system; the dark colours
+         come from values-night/colors.xml). -->
+    <style name="Theme.HopMap" parent="Theme.Material3.DayNight">
+        <item name="colorPrimary">@color/hm_primary</item>
+        <item name="colorOnPrimary">@color/hm_on_primary</item>
+        <item name="colorPrimaryContainer">@color/hm_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/hm_on_primary_container</item>
+        <item name="colorSecondary">@color/hm_secondary</item>
+        <item name="colorOnSecondary">@color/hm_on_secondary</item>
+        <item name="colorSecondaryContainer">@color/hm_secondary_container</item>
+        <item name="colorOnSecondaryContainer">@color/hm_on_secondary_container</item>
+        <item name="colorTertiary">@color/hm_secondary</item>
+        <item name="android:colorBackground">@color/hm_background</item>
+        <item name="colorSurface">@color/hm_surface</item>
+        <item name="colorSurfaceVariant">@color/hm_surface_variant</item>
+        <item name="colorOnSurface">@color/hm_on_surface</item>
+        <item name="colorOnSurfaceVariant">@color/hm_on_surface_variant</item>
+        <item name="colorOutline">@color/hm_outline</item>
+        <item name="colorError">@color/hm_error</item>
+        <item name="colorOnError">@color/hm_on_error</item>
+        <item name="colorErrorContainer">@color/hm_error_container</item>
+        <item name="colorOnErrorContainer">@color/hm_on_error_container</item>
+        <item name="android:statusBarColor">@color/hm_topbar</item>
+        <item name="actionBarStyle">@style/Widget.HopMap.ActionBar</item>
+        <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance.HopMap.Medium</item>
+    </style>
+
+    <!-- Top bar: the dark pond tone with light text, as the viewer's sidebar. -->
+    <style name="Widget.HopMap.ActionBar" parent="Widget.Material3.ActionBar.Solid">
+        <item name="background">@color/hm_topbar</item>
+        <item name="titleTextStyle">@style/TextAppearance.HopMap.ActionBarTitle</item>
+    </style>
+    <style name="TextAppearance.HopMap.ActionBarTitle" parent="TextAppearance.Material3.TitleLarge">
+        <item name="android:textColor">@color/hm_on_topbar</item>
+    </style>
+
+    <!-- 10 dp corners like the viewer's radius token. -->
+    <style name="ShapeAppearance.HopMap.Medium" parent="ShapeAppearance.Material3.MediumComponent">
+        <item name="cornerSize">10dp</item>
+    </style>
+
+    <!-- Destructive actions (leave, delete, exclude): outlined, in the danger colour. -->
+    <style name="Widget.HopMap.Button.Danger" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="android:textColor">@color/hm_error</item>
+        <item name="strokeColor">@color/hm_error</item>
+        <item name="rippleColor">@color/hm_error_container</item>
+    </style>
+</resources>
