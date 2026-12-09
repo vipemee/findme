@@ -118,6 +118,14 @@ jobs:
           HOPMAP_RELEASE_KEY_PASSWORD: ${{ secrets.HOPMAP_RELEASE_KEY_PASSWORD }}
         run: /opt/gradle/gradle-${{ env.GRADLE_VERSION }}/bin/gradle :app:assembleRelease --no-daemon
 
+      - name: Print APK signing certificate fingerprint
+        run: |
+          APKSIGNER=$(ls /usr/local/lib/android/sdk/build-tools/*/apksigner | tail -1)
+          for f in android/app/build/outputs/apk/release/*.apk; do
+            echo "APK: $f"
+            "$APKSIGNER" verify --print-certs "$f" | grep -i 'certificate SHA-256 digest'
+          done
+
       - name: Resolve release tag (pushed tag, or latest tag on manual dispatch)
         id: tag
         run: |

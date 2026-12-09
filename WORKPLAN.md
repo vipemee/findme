@@ -614,3 +614,57 @@ Bump to `0.1.0-beta27`, update `WHATSNEW.html` (dev14 → dev29+ novelties by ca
 **Done (dev6):** fix 1 (position republished right after a join completes in the foreground or background, and after the admin approves members) and fix 3 in part (map poll default 45 s to 20 s, still the user setting "map poll"). Not measured; needs the two-phone test. Remaining: 4, 5, 6 and a separate live interval for the position cycle.
 
 **Already done (beta29):** decrypted positions are cached (an MLS message key can be used only once), the publish guard is per group and per epoch, and a second device of the same account is shown as its own dot.
+
+
+## Imported from the personal TODO file (2026-12-09)
+
+Source: `FindMe TODO.md` (imported items were removed from it; backup in `C:\data\vincent\github\FindMe-TODO.backup-2026-12-09.md`). Items marked `[~]` carry their progress notes; some overlap items of the sections above (same A*/W* ids): merge when working on them.
+
+- [ ] motion/phase validation method — APP side: same computation in MovementStateMachine (or a validator pass) over the same stamped fields (movement, speed_mps, steps, accuracy_m, sampling_interval_ms) and the same settings thresholds, so the phone can re-stamp or flag points/phases itself
+- [ ] Motion type should be refined afterwards using a few points to confirm or not the individual points
+- [ ] add device model in murena backup so that if a user has many device, he can see its device name in desktop webapp
+- [ ] in live mode, move bearing arrow live
+- [ ] send logs to the developer on github
+- [ ] make github participation easy
+- [ ] detect parking
+- [ ] split the trace into transport / rest / sport sequences
+- [ ] view the trace day by day
+- [ ] choose the heatmap: frequency, speeds, freshness
+- [ ] per-user max sharing duration and recording-off periods
+- [ ] route to a pinned map point via the default navigation app (handle if not being installed)
+- [ ] "find me" mode: pick a meeting point + people, zoom to fit all positions, refresh every seconds for 15 min (with extend prompt)
+- [ ] GPX export
+- [ ] reconcile encryption and sharing: group-specific encryption key?
+- [~] A0-7 main-thread work (beta26-dev4: trace poll/refresh/trace button load+parse on IO, heatmap geometry on Default and rendered as ONE GeoJsonSource + LineLayer; manual_refresh logEvent on IO; diagnostic export built/written on IO; maplibre preload only for UI process starts; watchdog now samples the main stack from a background thread (watchdog_block_ms) + ApplicationExitInfo ANR traces logged at next start. REMAINING: SecureStore reads in HomeActivity/SettingsActivity/AccountActivity/GroupAdminActivity onCreate → ViewModel on IO)
+- [~] A2-6 battery (beta26-dev4: stopped heartbeat default preset 15–30 min, findAccountBase cached, shared HTTP client. beta26-dev23: heartbeat now sends last_fix_ts (time of the last real measurement) beside the refreshed replaced_timestamp; the phone map shows "position measured <time>" in the marker details. VIEWER: should show last_fix_ts too)
+- [~] A0-9 hist upload (beta26-dev6: only a real 404 = empty (typed NotFoundException), If-Match / If-None-Match:* conditional PUT with 412 retry; backupLocalTrace batched to one append per day using each point's own day. REMAINING: per-hour/batch files — needs a hist format change coordinated with the viewer agent)
+- [~] A0-2 trace/events/outbox to Room (append-only, encrypted); secrets only in encrypted prefs (beta26-dev12: store/TraceStore.kt = framework SQLite, no new dependency, each row AES-256-GCM with a non-exportable Keystore key, dedup via Keystore HMAC of the timestamp, retention by UTC day; transactions fix the lost-update race; outbox dequeues by row id; one write per point (publish paths no longer re-write); one-time migration verified on the dev phone (5 filtered, 18 raw, 7 events moved, legacy keys removed). REMAINING: move small secrets off deprecated security-crypto)
+- [~] A1-1 pairing redesign — with viewer agent (beta26-dev11: PHONE SIDE DONE — Pairing.kt v2: scan → confirm → code check → seal; v1 removed; periodic re-seal of keystore.sealed.viewer (setting viewer_reseal_interval_ms, 1 h); 8 tests incl. RFC 7748 + RFC 5869 vectors; shared test vectors in PAIRING-V2.md §13. Viewer side pending. Earlier, 2026-12-07: protocol spec written, docs/PAIRING-V2.md — QR carries viewer X25519 key + 128-bit secret + exp, phone answers pairing/<id>.resp.json with the viewer passphrase AEAD-encrypted (HKDF, transcript as AAD), 6-digit SAS compared on both screens BEFORE the phone seals. User approved. REMAINING: phone implementation + test vectors (PairingV2Test), viewer implementation by the viewer agent)
+- [ ] Signal-style roadmap: time-boxed share, reduced precision per group, periodic self-update commits, linked devices, PQ agility, dataExtractionRules, threat model doc
+- [~] A2-6 battery: accelerometer off main looper / batched, ETag on map polling, single scheduler (accelerometer: already on the service's sensor HandlerThread, not the main looper. beta26-dev24: map polling serves unchanged member files (same ETag) from an in-memory cache instead of re-downloading and decrypting them; not checked on device (no group on the dev phone). REMAINING: single scheduler (service coroutine delay vs alarm), batched accelerometer sampling)
+- [ ] A2-7 Kalman smoothing merged into PositionPolicy, remove PositionFilter
+- [ ] A3 motion type detection (walk/run/bike/vehicle) without Google, ACTIVITY_RECOGNITION permission, per-mode markers/colours
+- [ ] A4-1 identify members on map (name/colour/initials, member list)
+- [ ] A4-3 join flow: auto-approve declared members, pending card, copy invite link
+- [ ] A4-4 first launch: sequence dialogs, prominent disclosure before background location
+- [ ] A4-5 OnboardingChecker per-item rows
+- [ ] A4-6 separate "record my trace" from "share with <group>"
+- [ ] A4-7 map: live keeps members, follow keeps zoom, stale greying, accuracy circles, dark mode
+- [ ] A4-8 accessibility (48 dp, Snackbar, roles)
+- [ ] A4-9 i18n: externalise strings, values-fr, friendly errors
+- [~] A4-10 Settings: Advanced screen with validation, save on commit; retention to config.bin (beta26-dev26: engineering values in a collapsed "Show advanced settings" block with "Reset advanced settings" (confirmation); a value is saved when committed — focus leaves the field, "Done", or the screen is left — never per keystroke; non-positive / non-numeric input refused with an inline error; clean number display; checked on device ("15" saved as 15). User-facing switches (fixed upload schedule, vehicle GPS) stay visible. REMAINING: sliders; retention change propagated to config.bin and the members)
+- [ ] A5 remove legacy public-link code, dead functions/classes/resources, wrong KeyPackage names, French comments
+- [ ] A5 build: targetSdk 35/36, AGP + Kotlin 2.x, proguard-rules.pro, versionCode alignment
+- [~] A5 dedicated release key (2026-12-07: build.gradle.kts reads FINDME_RELEASE_STORE_FILE / _STORE_PASSWORD / _KEY_ALIAS / _KEY_PASSWORD from ~/.gradle/gradle.properties or env; CI restores FINDME_RELEASE_KEYSTORE_B64 + the 3 password/alias secrets. REMAINING: user creates the key and sets the secrets)
+- [ ] A5 tests (GroupRepository, GroupSync, InviteLink, guardPath, pairing, MLS persistence) and docs (ADRs, architecture, pairing ADR)
+- [~] Part C rename to HopMap (name picked 2026-12-07, frog mascot hopping between points) (beta26-dev10: Android done — applicationId/namespace/package io.github.vipemee.hopmap, class HopMapApp, WebDAV folder HopMap/, schemes hopmap:// and hopmap-pair, prefs/log/channel/actions/fileprovider, strings, docs, CI release key vars HOPMAP_RELEASE_*, skill hopmap-principles. NEW app side by side with the old one (new id): no server/data migration possible, old data is encrypted with keys inside the old app. docs/RENAME-HANDOFF.md lists what the viewer must change. REMAINING: rename GitHub repos (vipemee/findme -> hopmap, findme-viewer -> hopmap-viewer) + local sibling folder; trademark/domain/F-Droid check; frog launcher icon + in-app arc/frog marker; server/ and docker/ stubs not renamed; WHATSNEW rename note; user uninstalls the old org.findme.app after exporting a backup)
+- [ ] make different icons for different users (propose different icons but by defaut use different ones for the different users of a group) [viewer 2026-12-08: DONE for the phones of one account (frog/toad/tadpole/tree frog, each with its own colour); group members still need the app's group data]
+- [ ] see list of people in group and click on one or click on the map
+- [ ] make different colors for different groups
+- [ ] most of the group administration actions are linked to a group, so, as an admin, i should first pick a group name, and then see actions to do in this group (add,exclude users, delete group). The "join a group" section in the groups panel, which is only information should be removed.
+- [ ] in documentation add explanation on the fact that the app is server free and rely on murena workspace, explain why this choice and what it means for group participation. [viewer README 2026-12-08: server-free explained + docs/THREAT-MODEL.md; group participation part still open]
+
+## Checklist pass (2026-12-09, beta29-dev7)
+- [x] s4 mismatch: the unpair confirmation mentioned only Trash, the checklist expects Trash AND Versions -> wording fixed (strings.xml `unpair_confirm_msg`).
+- [x] r1 mismatch: the release workflow never printed the APK certificate fingerprint (only "release keystore restored"), so the checklist's `0dfc3f4c` could not be read from the log -> new step "Print APK signing certificate fingerprint" (apksigner verify --print-certs) in release.yml (effective from the next release run).
+- [ ] r3 viewer-side: show `last_fix_ts` ("position measured") in the desktop app. VIEWER agent; contract: position property `last_fix_ts` (epoch ms of the last real fix, see PositionPolicy.PROP_LAST_FIX_TS). To mirror in the hopmap-viewer WORKPLAN.

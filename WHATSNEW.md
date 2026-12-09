@@ -2,6 +2,16 @@
 
 Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
 
+## Unreleased (0.1.0-beta29-dev7)
+
+### Fixes
+
+- **"Unpair" confirmation now mentions Murena Versions too**, not only the Trash, and says how to remove both.
+
+### Improvements
+
+- **Release workflow prints the APK signing certificate fingerprint** (apksigner), so the signing key can be checked in the Actions log.
+
 ## 0.1.0-beta26 (vs 0.1.0-beta25)
 
 ### Fixes

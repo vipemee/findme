@@ -285,7 +285,7 @@
     <string name="pair_failed">Pairing failed: %1$s</string>
     <string name="pair_deeplink_msg">For your safety, a desktop app can only be paired by scanning its QR code with HopMap\'s own scanner.</string>
     <string name="unpair_desktop">Unpair the desktop app…</string>
-    <string name="unpair_confirm_msg">The desktop app\'s copy of your trace is deleted from your Murena storage, and it stops getting updates. You can pair again later.\n\nNote: Murena (Nextcloud) keeps deleted files in its Trash for a while. The copy stays encrypted, but the desktop app still holds its key: empty the Trash on murena.io, and remove the desktop app\'s data on that computer if you no longer trust it.</string>
+    <string name="unpair_confirm_msg">The desktop app\'s copy of your trace is deleted from your Murena storage, and it stops getting updates. You can pair again later.\n\nNote: Murena (Nextcloud) keeps deleted files in its Trash, and older copies in file Versions, for a while. The copy stays encrypted, but the desktop app still holds its key: empty the Trash and delete the versions of the HopMap folder on murena.io, and remove the desktop app\'s data on that computer if you no longer trust it.</string>
     <string name="unpair_confirm_ok">Unpair</string>
     <string name="unpair_done">Desktop app unpaired.</string>
     <string name="unpair_failed">Could not delete the desktop copy from the server (offline?). Try again.</string>
