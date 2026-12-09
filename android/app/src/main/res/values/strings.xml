@@ -322,4 +322,10 @@
     <string name="onboarding_open_settings">Open settings</string>
     <string name="onboarding_later">Later</string>
     <string name="onboarding_dont_show_again">Don\'t show these messages again</string>
+    <string name="phones_title">Phones and people</string>
+    <string name="phones_none">No position to show yet.</string>
+    <string name="phones_this_phone">This phone</string>
+    <string name="phones_my_other_phone">My other phone</string>
+    <string name="phones_member">Member %1$s</string>
+    <string name="phones_show">Show on the map</string>
 </resources>

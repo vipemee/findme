@@ -95,8 +95,19 @@
             android:id="@+id/fabFocus"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
             android:contentDescription="@string/live_position"
             android:src="@drawable/ic_focus"
+            app:backgroundTint="@android:color/white"
+            app:tint="@color/ic_launcher_background"
+            app:fabSize="mini" />
+
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/fabPhones"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/phones_title"
+            android:src="@drawable/ic_group"
             app:backgroundTint="@android:color/white"
             app:tint="@color/ic_launcher_background"
             app:fabSize="mini" />

@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
+import android.widget.ImageView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -85,6 +87,53 @@ class MapActivity : AppCompatActivity() {
 
     private var map: MapLibreMap? = null
     private val markers = mutableListOf<Marker>()
+
+    /** One line of the "Phones and people" panel: a device shown (or hidden) on the map. */
+    private data class DeviceRow(val key: String, val styleIdx: Int, val ll: LatLng, val ts: Long, val label: String)
+    private val deviceRows = mutableListOf<DeviceRow>()
+    private var hiddenDevices: Set<String> = emptySet()
+    private var lastPoints: JSONArray = JSONArray()
+
+    private fun showPhonesPanel() {
+        val gid = SecureStore.loadGroupSession(this)?.groupId ?: ""
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val box = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(this).setTitle(R.string.phones_title).setView(box)
+            .setPositiveButton(android.R.string.ok, null).create()
+        if (deviceRows.isEmpty()) {
+            box.addView(TextView(this).apply { setText(R.string.phones_none) })
+        }
+        for (row in deviceRows) {
+            val st = AnimalStyles.style(row.styleIdx)
+            val line = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL }
+            line.addView(ImageView(this).apply {
+                setImageBitmap(AnimalStyles.bitmap(row.styleIdx, resources.displayMetrics.density * 1.2f))
+                contentDescription = st.name
+            })
+            val label = TextView(this).apply {
+                text = row.label + "\n" + st.name + (lastSeenLabel(row.ts)?.let { " · $it" } ?: "")
+                setPadding(pad / 2, pad / 2, pad / 2, pad / 2)
+                setOnClickListener {
+                    map?.animateCamera(CameraUpdateFactory.newLatLngZoom(row.ll, 16.0))
+                    userMovedCamera = true
+                    dialog.dismiss()
+                }
+            }
+            line.addView(label, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            line.addView(androidx.appcompat.widget.SwitchCompat(this).apply {
+                isChecked = row.key !in hiddenDevices
+                contentDescription = getString(R.string.phones_show)
+                setOnCheckedChangeListener { _, on ->
+                    val h = SecureStore.loadHiddenDevices(this@MapActivity, gid).toMutableSet()
+                    if (on) h.remove(row.key) else h.add(row.key)
+                    SecureStore.saveHiddenDevices(this@MapActivity, gid, h)
+                    drawPoints(lastPoints)
+                }
+            })
+            box.addView(line)
+        }
+        dialog.show()
+    }
     private val polygons = mutableListOf<Polygon>()
     private val lines = mutableListOf<Polyline>()
     /** Auto-follow of the position: disabled as soon as the user pans/zooms the map. */
@@ -133,6 +182,7 @@ class MapActivity : AppCompatActivity() {
         binding.fabShare.setOnClickListener { toggleSharing() }
         // Two separate mode buttons: live position (refresh + focus) and trace.
         binding.fabFocus.setOnClickListener { showLive() }
+        binding.fabPhones.setOnClickListener { showPhonesPanel() }
         binding.fabTrace.setOnClickListener { showTrace() }
         updateFabUi()
         updateShareUi()
@@ -1273,6 +1323,7 @@ class MapActivity : AppCompatActivity() {
     @Volatile private var ownMemberId: String? = null
 
     private fun drawPoints(points: JSONArray) {
+        lastPoints = points
         val m = map ?: return
         clearPointLayers()
         clearProvisional()
@@ -1304,6 +1355,8 @@ class MapActivity : AppCompatActivity() {
             val gid = SecureStore.loadGroupSession(this)?.groupId ?: ""
             val styles = SecureStore.loadMemberStyles(this, gid).toMutableMap()
             var stylesChanged = false
+            deviceRows.clear()
+            hiddenDevices = SecureStore.loadHiddenDevices(this, gid)
             val density = resources.displayMetrics.density
             for ((userKey, i) in newestByUser.entries.sortedBy { it.value }) {
                 val styleKey = if (userKey.startsWith("pt:")) "pt" else userKey
@@ -1317,6 +1370,18 @@ class MapActivity : AppCompatActivity() {
                 val f = points.getJSONObject(i)
                 val c = f.getJSONObject("geometry").getJSONArray("coordinates")
                 val ll = LatLng(c.getDouble(1), c.getDouble(0))
+                deviceRows.add(
+                    DeviceRow(
+                        styleKey, styleIdx, ll,
+                        io.github.vipemee.hopmap.location.PositionPolicy.timestampMs(f.toString()),
+                        when {
+                            styleKey == "own:self" -> getString(R.string.phones_this_phone)
+                            styleKey.startsWith("own:") -> getString(R.string.phones_my_other_phone)
+                            else -> getString(R.string.phones_member, styleKey.take(4))
+                        },
+                    )
+                )
+                if (styleKey in hiddenDevices) continue
                 all.add(ll)
 
                 val p = f.optJSONObject("properties")

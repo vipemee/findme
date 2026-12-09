@@ -398,6 +398,14 @@ object SecureStore {
         emptyMap()
     }
 
+    /** Devices hidden from a group's map through the "Phones and people" panel. */
+    fun loadHiddenDevices(context: Context, groupId: String): Set<String> =
+        prefs(context).getStringSet("hidden_devices_" + groupId.lowercase(), emptySet())?.toSet() ?: emptySet()
+
+    fun saveHiddenDevices(context: Context, groupId: String, hidden: Set<String>) {
+        prefs(context).edit().putStringSet("hidden_devices_" + groupId.lowercase(), hidden).apply()
+    }
+
     fun saveMemberStyles(context: Context, groupId: String, styles: Map<String, Int>) {
         try {
             val o = org.json.JSONObject()
