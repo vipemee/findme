@@ -46,6 +46,21 @@ class GroupSync(
          */
         private val positionCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
 
+        /**
+         * Workplan section 7, fix 1: right after a join completes or a member is approved (new
+         * epoch), republish the last known position at once so the others do not wait for the
+         * next background cycle. Best effort: a failure only means the normal cycle publishes.
+         */
+        fun publishLastKnownNow(context: Context, dav: WebDavClient, engine: MlsEngine, session: GroupSession) {
+            try {
+                val last = SecureStore.loadOwnLastPosition(context) ?: return
+                forSession(dav, engine, session, SecureStore.loadAccount(context)).publishPosition(context, last)
+                LogFile.log(TAG, "position published right after the group change")
+            } catch (e: Exception) {
+                LogFile.log(TAG, "immediate publish skipped: ${e.message}")
+            }
+        }
+
         /** Builds the sync client for a session: Murena account (admin) or public link (member). */
         fun forSession(
             dav: WebDavClient,

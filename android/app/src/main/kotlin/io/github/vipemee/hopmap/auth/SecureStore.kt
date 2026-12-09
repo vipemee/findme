@@ -977,7 +977,7 @@ object SecureStore {
 
     /** Map refresh interval (ms) while the app is open. */
     fun saveMapPollMs(context: Context, v: Long) = putLongPref(context, KEY_MAP_POLL_MS, v)
-    fun loadMapPollMs(context: Context): Long = getLongPref(context, KEY_MAP_POLL_MS, 45_000L)
+    fun loadMapPollMs(context: Context): Long = getLongPref(context, KEY_MAP_POLL_MS, 20_000L)
 
     /** Minimum visible width (m) in trace mode. */
     fun saveTraceMinWidthM(context: Context, v: Float) = putFloatPref(context, KEY_TRACE_MIN_WIDTH_M, v)

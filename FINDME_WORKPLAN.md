@@ -611,4 +611,6 @@ Bump to `0.1.0-beta27`, update `WHATSNEW.html` (dev14 → dev29+ novelties by ca
 
 **Done (dev5):** fix 2 in part: the map poll now syncs as soon as the map opens (it used to wait one interval) and redraws the markers after every poll (it used to fetch and discard the result). Not measured yet; fixes 1, 3-6 remain.
 
+**Done (dev6):** fix 1 (position republished right after a join completes in the foreground or background, and after the admin approves members) and fix 3 in part (map poll default 45 s to 20 s, still the user setting "map poll"). Not measured; needs the two-phone test. Remaining: 4, 5, 6 and a separate live interval for the position cycle.
+
 **Already done (beta29):** decrypted positions are cached (an MLS message key can be used only once), the publish guard is per group and per epoch, and a second device of the same account is shown as its own dot.

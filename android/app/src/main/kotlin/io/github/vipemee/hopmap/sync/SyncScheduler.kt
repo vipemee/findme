@@ -167,6 +167,7 @@ class SyncReceiver : BroadcastReceiver() {
                                 SecureStore.addGroupSession(appContext, joined)
                                 SecureStore.clearPendingJoin(appContext)
                                 LogFile.log(TAG, "join approved in the background, group ${joined.groupId.take(8)} joined")
+                                GroupSync.publishLastKnownNow(appContext, dav, joinEngine, joined)
                             }
                         }
                     }

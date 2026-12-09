@@ -437,6 +437,7 @@ class GroupAdminActivity : AppCompatActivity() {
                     // One invitation = one join: the secret cannot be used again.
                     SecureStore.removeInviteSecret(this@GroupAdminActivity, hash)
                 }
+                if (result.count > 0) io.github.vipemee.hopmap.sync.GroupSync.publishLastKnownNow(this@GroupAdminActivity, dav, engine, session)
                 withContext(Dispatchers.Main) {
                     refreshExpectedEmails()
                     binding.tvStatus.text = getString(R.string.join_requests_done, result.count)

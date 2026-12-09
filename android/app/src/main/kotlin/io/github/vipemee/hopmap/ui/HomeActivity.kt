@@ -454,6 +454,7 @@ class HomeActivity : AppCompatActivity() {
                     SecureStore.addGroupSession(this@HomeActivity, session)
                     SecureStore.clearPendingJoin(this@HomeActivity)
                     LogFile.log(TAG, "join approved, group ${session.groupId.take(8)} joined, session persisted")
+                    io.github.vipemee.hopmap.sync.GroupSync.publishLastKnownNow(this@HomeActivity, dav, engine, session)
                     GroupRepository(dav, engine).deleteOwnDeviceInvite(base, session.groupId, account) // invitation used
                     withContext(Dispatchers.Main) {
                         Toast.makeText(this@HomeActivity, "Group « ${session.groupName} » joined", Toast.LENGTH_SHORT).show()
@@ -748,6 +749,7 @@ class HomeActivity : AppCompatActivity() {
                 SecureStore.saveGroupSession(this@HomeActivity, session)
                     SecureStore.addGroupSession(this@HomeActivity, session)
                 LogFile.log(TAG, "group ${session.groupId.take(8)} joined (member), session persisted")
+                io.github.vipemee.hopmap.sync.GroupSync.publishLastKnownNow(this@HomeActivity, dav, engine, session)
                 GroupRepository(dav, engine).deleteOwnDeviceInvite(base, session.groupId, account) // invitation used
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@HomeActivity, "Group « ${session.groupName} » joined", Toast.LENGTH_SHORT).show()

@@ -62,7 +62,7 @@ import java.util.Locale
  * - Header: sharing status chip + menu (manage the group, account, settings).
  * - Highly visible floating button at the bottom right to start/stop location sharing.
  * - The group's positions (MLS-decrypted) are synced on open and every
- *   45 s while the screen is visible, then redrawn on the map.
+ *   20 s (setting) while the screen is visible, then redrawn on the map.
  * - Without a group session, the app redirects to the setup screen (HomeActivity).
  */
 class MapActivity : AppCompatActivity() {
@@ -673,7 +673,7 @@ class MapActivity : AppCompatActivity() {
         }
         invalidateOptionsMenu()
         // No refreshPositions() here: returning from the menu must not yank the camera
-        // back to the current position — the 45 s poll below keeps data fresh.
+        // back to the current position — the map poll (setting) below keeps data fresh.
         pollJob = uiScope.launch(Dispatchers.IO) {
             var first = true
             while (isActive) {
