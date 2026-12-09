@@ -609,4 +609,6 @@ Bump to `0.1.0-beta27`, update `WHATSNEW.html` (dev14 → dev29+ novelties by ca
 
 **Acceptance:** measure the delay from "position published on phone A" to "dot moved on phone B", with the screen on and with the screen off, and record both in the test checklist. The target values are settings with sensible defaults, not hard-coded.
 
+**Done (dev5):** fix 2 in part: the map poll now syncs as soon as the map opens (it used to wait one interval) and redraws the markers after every poll (it used to fetch and discard the result). Not measured yet; fixes 1, 3-6 remain.
+
 **Already done (beta29):** decrypted positions are cached (an MLS message key can be used only once), the publish guard is per group and per epoch, and a second device of the same account is shown as its own dot.

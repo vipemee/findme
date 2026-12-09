@@ -675,12 +675,19 @@ class MapActivity : AppCompatActivity() {
         // No refreshPositions() here: returning from the menu must not yank the camera
         // back to the current position — the 45 s poll below keeps data fresh.
         pollJob = uiScope.launch(Dispatchers.IO) {
+            var first = true
             while (isActive) {
-                delay(SecureStore.loadMapPollMs(this@MapActivity))
+                // First pass right away (section 7, fix 2): opening the map must not wait a
+                // whole poll interval before other members' positions are fetched.
+                if (!first) delay(SecureStore.loadMapPollMs(this@MapActivity))
+                first = false
                 // Network sync and local trace redraw are decoupled: a sync failure must NOT
                 // prevent the trace view from showing points recorded locally meanwhile.
                 try {
-                    syncOnce()
+                    val fresh = syncOnce()
+                    if (!traceMode && fresh.length() > 0) {
+                        withContext(Dispatchers.Main) { if (!traceMode) drawPoints(fresh) }
+                    }
                 } catch (e: Exception) {
                     LogFile.log(TAG, "poll sync: ${e.message}")
                 }
