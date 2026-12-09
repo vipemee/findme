@@ -28,8 +28,8 @@ Tests and actions that need the owner. Converted from `TEST-CHECKLIST.html` on 2
 
 - [ ] **s1** Murena sign-in still works — *How:* Account › sign out, then sign in again. — *Expect:* A "Page from: <host>" line follows each page. No "Blocked" message during a normal Murena sign-in. If one appears, note the host it names.
 - [ ] **s2** The log has no personal data — *How:* Export the log; search it for your login, your e-mail and B's. — *Expect:* Not found. URLs show `/dav/files/<user>/`.
-- [ ] **s3** A crash no longer copies the log to Downloads — *Expect:* Only if a crash happens: no `hopmap-crash…` file in Downloads; the log is still exportable from Settings.
-- [ ] **s4** "Delete all my trace" and "Unpair" warnings — *Expect:* Both confirmations mention that Murena keeps encrypted copies in Trash and Versions, and how to remove them. (Cancel if you don't want to delete.)
+- [x] **s3** A crash no longer copies the log to Downloads — *Expect:* Only if a crash happens: no `hopmap-crash…` file in Downloads; the log is still exportable from Settings. — *Checked 2026-12-09 (code review, dev7):* HopMapApp only logs the crash to hopmap.log; no code copies a crash file to Downloads. A real crash was not exercised.
+- [x] **s4** "Delete all my trace" and "Unpair" warnings — *Expect:* Both confirmations mention that Murena keeps encrypted copies in Trash and Versions, and how to remove them. (Cancel if you don't want to delete.) — *Checked 2026-12-09 (code review, dev7):* delete_all_trace_confirm mentions Trash and Versions; unpair_confirm_msg mentioned only Trash, fixed in dev7.
 
 ## 4. Desktop app pairing
 
@@ -53,12 +53,12 @@ Tests and actions that need the owner. Converted from `TEST-CHECKLIST.html` on 2
 
 - [ ] **u1** Settings › advanced values — *Expect:* Collapsed by default ("Show advanced settings"). Typing a number saves it only when you leave the field ("Saved: …"); 0 or letters are refused. "Reset advanced settings" asks first.
 - [ ] **u2** First-launch tour — *How:* Fresh install on a spare phone, or clear app data (this wipes the phone's HopMap data!). — *Expect:* The tour points at the right places: account and group icons top right, record button bottom right, "My trace" bottom left.
-- [ ] **u3** Account screen text — *Expect:* "What a Murena account brings" talks about backup and the desktop app paired by QR, not about a Murena password.
-- [ ] **u4** Empty map — *How:* Fresh install, before recording. — *Expect:* A "No positions yet…" panel in the middle of the map, instead of a pop-up at every refresh.
-- [ ] **u5** Stuck join request explains itself — *How:* Request to join, then go offline (airplane mode) and open the Group screen. — *Expect:* The status line says why in plain words (e.g. "No connection to the server…").
+- [x] **u3** Account screen text — *Expect:* "What a Murena account brings" talks about backup and the desktop app paired by QR, not about a Murena password. — *Checked 2026-12-09 (code review):* account_benefits lists Backup, Desktop app (QR pairing), Share with others; no password wording.
+- [x] **u4** Empty map — *How:* Fresh install, before recording. — *Expect:* A "No positions yet…" panel in the middle of the map, instead of a pop-up at every refresh. — *Checked 2026-12-09 (code review):* tvEmpty is a centred panel (no_positions_hint) toggled by MapActivity; no toast uses it.
+- [x] **u5** Stuck join request explains itself — *How:* Request to join, then go offline (airplane mode) and open the Group screen. — *Expect:* The status line says why in plain words (e.g. "No connection to the server…"). — *Checked 2026-12-09 (code review):* checkPendingJoin shows "Join request waiting: No connection to the server. Check the network; HopMap retries by itself." for UnknownHost or Connect errors. Not run in airplane mode.
 
 ## 8. At the real release (beta27)
 
-- [ ] **r1** CI release signing — *How:* GitHub Actions log of the release run. — *Expect:* `release keystore restored`, and the APK certificate fingerprint starts with `0dfc3f4c`.
-- [ ] **r2** Update over the previous release — *Expect:* Installs over beta26 without uninstalling; groups, trace and pairing survive.
-- [ ] **r3** Desktop app shows "position measured" — *Expect:* Viewer-side work: the desktop app should display the new `last_fix_ts` field. Ask the viewer agent.
+- [ ] **r1** CI release signing — *How:* GitHub Actions log of the release run. — *Expect:* `release keystore restored`, and the APK certificate fingerprint starts with `0dfc3f4c`. — *Note 2026-12-09:* gh is not installed in the agent session, so no log was read. The workflow only printed "release keystore restored"; dev7 adds a step "Print APK signing certificate fingerprint" (SHA-256 digest), effective from the next release run. For past releases run apksigner verify --print-certs on the APK (digest must start with 0dfc3f4c).
+- [ ] **r2** Update over the previous release — *Expect:* Installs over beta26 without uninstalling; groups, trace and pairing survive. — *How:* adb install -r the beta27 APK over beta26 (same signing key). A "signature mismatch" error means the CI key differs (see r1).
+- [ ] **r3** Desktop app shows "position measured" — *Expect:* Viewer-side work: the desktop app should display the new `last_fix_ts` field. Ask the viewer agent. — *Note:* phone side done (dev23: the heartbeat sends last_fix_ts, epoch ms). Delegated to the viewer agent via the manager.

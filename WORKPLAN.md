@@ -663,3 +663,8 @@ Source: `FindMe TODO.md` (imported items were removed from it; backup in `C:\dat
 - [ ] make different colors for different groups
 - [ ] most of the group administration actions are linked to a group, so, as an admin, i should first pick a group name, and then see actions to do in this group (add,exclude users, delete group). The "join a group" section in the groups panel, which is only information should be removed.
 - [ ] in documentation add explanation on the fact that the app is server free and rely on murena workspace, explain why this choice and what it means for group participation. [viewer README 2026-12-08: server-free explained + docs/THREAT-MODEL.md; group participation part still open]
+
+## Checklist pass (2026-12-09, beta29-dev7)
+- [x] s4 mismatch: the unpair confirmation mentioned only Trash, the checklist expects Trash AND Versions -> wording fixed (strings.xml `unpair_confirm_msg`).
+- [x] r1 mismatch: the release workflow never printed the APK certificate fingerprint (only "release keystore restored"), so the checklist's `0dfc3f4c` could not be read from the log -> new step "Print APK signing certificate fingerprint" (apksigner verify --print-certs) in release.yml (effective from the next release run).
+- [ ] r3 viewer-side: show `last_fix_ts` ("position measured") in the desktop app. VIEWER agent; contract: position property `last_fix_ts` (epoch ms of the last real fix, see PositionPolicy.PROP_LAST_FIX_TS). To mirror in the hopmap-viewer WORKPLAN.
