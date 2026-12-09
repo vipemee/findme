@@ -577,6 +577,10 @@ Bump to `0.1.0-beta27`, update `WHATSNEW.html` (dev14 → dev29+ novelties by ca
 8. **D7 - Dark mode:** a dark pond theme (the viewer lists a dark map style as open too) and a night map style.
 9. **D8 - Accessibility and language:** 48 dp targets, contrast checks of the tokens (the viewer already checked the button fill: 5.3:1), content descriptions on the animals, French (A4-8, A4-9).
 
+### Status (2026-12-09, 0.1.0-beta29-dev3)
+- **Done and checked on the dev phone:** D0 theme and tokens (light and dark, icon), D1 animal markers, D2 per-phone animal and colour with persisted style, "Phones and people" panel (focus, show/hide, persisted), danger style for "Leave group".
+- **Remaining:** D3 hop arcs and lily pads, D4 map button colours and empty-state card, rest of D5 (cards, role chips), D6 settings split, D7 night map style, D8 French.
+
 ### Order and rules
 - Do **D0, D1, D2 first** (identity and the multi-phone panel; this is where users feel the difference and it closes A4-1), then D3-D5, then D6-D8.
 - Do this **before** section 7, because the "refresh now" and "live view" actions land in the new map chrome and the Phones panel.
