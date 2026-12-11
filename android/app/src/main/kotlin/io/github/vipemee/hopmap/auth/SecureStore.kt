@@ -629,6 +629,8 @@ object SecureStore {
     fun loadLastPurgeTs(context: Context): Long = getLongPref(context, "last_purge_ts", 0L)
     fun saveLastPurgeTs(context: Context, ts: Long) = putLongPref(context, "last_purge_ts", ts)
     fun loadPurgeIntervalMs(context: Context): Long = getLongPref(context, "purge_interval_ms", 6 * 3_600_000L)
+    /** F9-1: SoloSync.prepare probes config.bin (a GET) at most this often per process and folder (default 6 h). */
+    fun loadConfigCheckIntervalMs(context: Context): Long = getLongPref(context, "config_check_interval_ms", 6 * 3_600_000L)
 
     /** F9-2: history layout written by this phone, 1 = one file per day (legacy), 2 = small per-batch files. Default 1. */
     fun loadHistLayout(context: Context): Int = getLongPref(context, "hist_layout", 1L).toInt().let { if (it == 2) 2 else 1 }
@@ -865,7 +867,8 @@ object SecureStore {
                 "vehicle_gps_min_distance_m", KEY_VEHICLE_SPEED_MPS, KEY_WALKING_SPEED_MPS, "next_upload_slot_ts",
                 "non_gps_max_speed_mps", "gps_guard_ms", "stale_repeat_ms", "duplicate_window_ms", "duplicate_dist_m",
                 "out_of_order_tolerance_ms", "vehicle_hold_ms", "group_vehicle_upload_interval_ms", "night_after_ms", "night_interval_ms",
-                "purge_interval_ms", "viewer_base_interval_ms",
+                "purge_interval_ms", "viewer_base_interval_ms", "gnss_steady_interval_ms", "gnss_steady_window", "gnss_steady_band_mps",
+                "gnss_steady_bearing_deg", "gnss_stationary_speed_mps", "gnss_stationary_stop_ms",
             )) e.remove(k)
             e.commit()
         } catch (ex: Exception) {
@@ -891,6 +894,22 @@ object SecureStore {
     fun saveVehicleGpsMinDistanceM(context: Context, m: Float) {
         try { prefs(context).edit().putFloat("vehicle_gps_min_distance_m", m).apply() } catch (e: Exception) { Log.e(TAG, "Failed to store vehicle GPS distance", e) }
     }
+
+    /** F3-2: duty-cycle of the vehicle GNSS request (all values are settings, see GnssDutyCycle). */
+    fun loadGnssDutyParams(context: Context) = io.github.vipemee.hopmap.location.GnssDutyCycle.Params(
+        relaxEnabled = getBoolPref(context, "gnss_relax_enabled", true),
+        steadyMs = getLongPref(context, "gnss_steady_interval_ms", 10_000L),
+        window = getLongPref(context, "gnss_steady_window", 6L).toInt(),
+        steadyBandMps = getFloatPref(context, "gnss_steady_band_mps", 1.5f),
+        steadyBearingDeg = getFloatPref(context, "gnss_steady_bearing_deg", 10f),
+        stationarySpeedMps = getFloatPref(context, "gnss_stationary_speed_mps", 0.8f),
+        stationaryStopMs = getLongPref(context, "gnss_stationary_stop_ms", 60_000L),
+    )
+    fun saveGnssRelaxEnabled(context: Context, on: Boolean) { try { prefs(context).edit().putBoolean("gnss_relax_enabled", on).apply() } catch (e: Exception) { Log.e(TAG, "gnss relax", e) } }
+    fun saveGnssSteadyIntervalMs(context: Context, ms: Long) = putLongPref(context, "gnss_steady_interval_ms", ms)
+    fun saveGnssStationaryStopMs(context: Context, ms: Long) = putLongPref(context, "gnss_stationary_stop_ms", ms)
+    fun saveGnssSteadyBandMps(context: Context, v: Float) { try { prefs(context).edit().putFloat("gnss_steady_band_mps", v).apply() } catch (e: Exception) { Log.e(TAG, "gnss band", e) } }
+    fun saveGnssSteadyBearingDeg(context: Context, v: Float) { try { prefs(context).edit().putFloat("gnss_steady_bearing_deg", v).apply() } catch (e: Exception) { Log.e(TAG, "gnss bearing", e) } }
 
     /** A2-4: a fix another app got at most this long ago (ms) is reused instead of starting the GPS. */
     fun loadPassiveMaxAgeMs(context: Context): Long = getLongPref(context, "passive_max_age_ms", 120_000L)

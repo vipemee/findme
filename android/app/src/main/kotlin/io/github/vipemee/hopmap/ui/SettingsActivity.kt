@@ -640,6 +640,24 @@ class SettingsActivity : AppCompatActivity() {
         numRow(R.string.set_fixed_upload_interval, SecureStore.loadFixedUploadIntervalMs(this) / 60_000.0) {
             SecureStore.saveFixedUploadIntervalMs(this, (it * 60_000).toLong())
         }
+        adv.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = getString(R.string.set_gnss_relax)
+            textSize = 14f
+            isChecked = SecureStore.loadGnssDutyParams(this@SettingsActivity).relaxEnabled
+            setOnCheckedChangeListener { _, on -> SecureStore.saveGnssRelaxEnabled(this@SettingsActivity, on) }
+        })
+        numRow(R.string.set_gnss_steady_interval, SecureStore.loadGnssDutyParams(this).steadyMs / 1000.0) {
+            SecureStore.saveGnssSteadyIntervalMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_gnss_stop, SecureStore.loadGnssDutyParams(this).stationaryStopMs / 1000.0) {
+            SecureStore.saveGnssStationaryStopMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_gnss_band, SecureStore.loadGnssDutyParams(this).steadyBandMps.toDouble()) {
+            SecureStore.saveGnssSteadyBandMps(this, it.toFloat())
+        }
+        numRow(R.string.set_gnss_bearing, SecureStore.loadGnssDutyParams(this).steadyBearingDeg.toDouble()) {
+            SecureStore.saveGnssSteadyBearingDeg(this, it.toFloat())
+        }
         numRow(R.string.set_group_vehicle_upload_interval, SecureStore.loadGroupVehicleUploadIntervalMs(this) / 1000.0) {
             SecureStore.saveGroupVehicleUploadIntervalMs(this, (it * 1000).toLong())
         }

@@ -50,6 +50,9 @@ class SoloSync private constructor(
         const val SOLO_FOLDER = "solo"
         const val VIEWER_DELTA_FOLDER = "viewer-delta"
 
+        /** Per solo folder: when config.bin was last verified in this process (see [prepare]). */
+        private val configChecked = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
         /**
          * Dossier privé d'un appareil : HopMap/solo/<memberId>/ — un sous-dossier par appareil
          * pour éviter les 423 (Locked) quand plusieurs téléphones partagent le même compte
@@ -104,6 +107,13 @@ class SoloSync private constructor(
             // keys are deleted after use), so "undecryptable" happened after every restart and
             // the group was recreated, orphaning the earlier history (A0-4).
             if (engine.groupId != null) {
+                // F9-1: the probe is a GET of config.bin; once per few hours is enough (it used to
+                // run at every upload, map refresh and heartbeat).
+                val nowMs = System.currentTimeMillis()
+                val lastCheck = configChecked[root] ?: 0L
+                if (nowMs - lastCheck < SecureStore.loadConfigCheckIntervalMs(context)) {
+                    return SoloSync(dav, engine, creds, root)
+                }
                 val configMissing = try {
                     dav.get("$root/config.bin", creds)
                     false
@@ -131,6 +141,7 @@ class SoloSync private constructor(
                     dav.put("$root/config.bin", engine.encryptApplicationMessage(config.toJson().toByteArray(Charsets.UTF_8)), creds)
                     LogFile.log(TAG, "solo config.bin re-published for the existing group")
                 }
+                configChecked[root] = nowMs
                 return SoloSync(dav, engine, creds, root)
             }
             run {

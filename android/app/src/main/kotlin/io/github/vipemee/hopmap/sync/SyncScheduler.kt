@@ -455,9 +455,13 @@ object SyncScheduler {
         // by the receiver and by every foreground-service cycle.
         // User setting (use_alarm_clock): setAlarmClock shows an alarm icon and breaks Doze;
         // when off, only the setAndAllowWhileIdle alarm below is used.
-        val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
-        // Without the fallback alarm below, setAlarmClock is the only wake-up left: force it.
-        val useAlarmClock = SecureStore.loadUseAlarmClock(context) || !exactAllowed
+        // F3-3: the exact alarm only where timing matters (walking, vehicle); see AlarmPolicy.
+        // EXACT ALARM JUSTIFICATION: setAlarmClock is kept for the walking/vehicle states because
+        // the fix interval is 15 s to 2 min and Android limits inexact while-idle alarms to about
+        // one per 9 minutes in Doze; it is the user setting use_alarm_clock (default on), and it is
+        // cancelled (below) as soon as the phone is stopped.
+        val plan = AlarmPolicy.decide(state, SecureStore.loadUseAlarmClock(context))
+        val useAlarmClock = plan.alarmClock
         if (useAlarmClock) {
             alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(firstTrigger, pending), pending)
         } else {
@@ -475,22 +479,20 @@ object SyncScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or
                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0),
         )
-        // setAndAllowWhileIdle is an EXACT alarm: on Android 12+ (API 31+) it throws
-        // SecurityException unless the app holds SCHEDULE_EXACT_ALARM/USE_EXACT_ALARM
-        // (canScheduleExactAlarms). Skip the fallback in that case — setAlarmClock above
-        // is always allowed and still fires in Doze.
-        if (exactAllowed) {
+        // setAndAllowWhileIdle is INEXACT (the system may batch it): it needs no exact-alarm
+        // permission (only setExactAndAllowWhileIdle does), so it is always armed, and it is the
+        // only alarm while the phone is stopped (F3-3). The earlier code skipped it when
+        // canScheduleExactAlarms() was false, which was a mistaken permission check.
+        if (plan.whileIdle) {
             try {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, firstTrigger, fallback)
             } catch (e: SecurityException) {
                 LogFile.log("SyncScheduler", "setAndAllowWhileIdle refused: ${LogFile.brief(e)}")
             }
-        } else {
-            LogFile.log("SyncScheduler", "exact alarms not permitted on this device — setAlarmClock only")
         }
         val kinds = listOfNotNull(
             if (useAlarmClock) "setAlarmClock" else null,
-            if (exactAllowed) "setAndAllowWhileIdle" else null,
+            if (plan.whileIdle) "setAndAllowWhileIdle" else null,
         ).joinToString(" + ")
         LogFile.log("SyncScheduler", "sync alarm scheduled (in ${(firstTrigger - now) / 1000} s, $kinds)")
     }

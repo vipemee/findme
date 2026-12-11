@@ -2,7 +2,7 @@
 
 Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
 
-## Unreleased (0.1.0-beta29-dev11)
+## Unreleased (0.1.0-beta29-dev12)
 
 ### F9 + F3 (branch f9-f3)
 
@@ -12,6 +12,9 @@ Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.
 - **Desktop copy as a daily base plus small updates, behind a setting (F9-4).** Switch "Desktop app copy as one daily file plus small updates" (default OFF). When on: the whole copy is re-sealed once a day, and new points go out as small `viewer-delta/` files at most every 15 minutes. When off: the whole copy is re-sealed hourly as before (without raw).
 - **History upload can no longer lose a day (A0-9, tested).** Only a real 404 means "no file yet"; any other read error or unreadable body aborts and keeps the points queued; writes are conditional (If-Match / If-None-Match). Covered by tests against an in-memory WebDAV.
 - **Upload counters (F9-7).** The log gets a daily line (uploads and bytes by kind: position, history, viewer copy, other; slots that uploaded; checks) and the export a matching `uploadsToday` block.
+- **Less GPS in a vehicle (F3-2).** The continuous GPS request in vehicle state is relaxed from 5 s to 10 s while speed (within 1.5 m/s) and heading (within 10 degrees) have been steady for 6 fixes, and is closed after 60 seconds without movement (it re-opens when a regular cycle sees movement). Every fix still passes the F2 acceptance rule. Settings in Advanced (on/off, steady interval, stop delay, speed and heading bands).
+- **Fewer exact alarms (F3-3).** The exact alarm (`setAlarmClock`, alarm icon) is now armed only while walking or in a vehicle; when the phone is stopped only the inexact while-idle alarm is used. The old code skipped the while-idle alarm on phones without the exact-alarm permission by mistake (that alarm does not need it).
+- **One probe fewer per upload (F3):** the check that the solo folder's `config.bin` still exists (a GET at every upload, map refresh and heartbeat) now runs at most every 6 hours per process (setting).
 - **Spec for the new upload layout** in `docs/UPLOAD-LAYOUT.md` (small per-batch history files, base plus delta desktop copy, pos.bin rule), shared with the desktop viewer.
 
 ### Fixes
