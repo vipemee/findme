@@ -6,6 +6,7 @@ Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.
 
 ### Fixes
 
+- **Murena sign-in page fits the window width.** The Murena login page is laid out about 6 percent wider than the window, so two texts were cut at the right edge; the sign-in window now forces the page boxes to fit and wraps long button text.
 - **No more false positions in the trace (F2).** One acceptance rule now decides what is displayed, stored in the trace and uploaded: network/fused fixes are refused while walking or in a vehicle and for 10 minutes after a GPS fix; a network fix repeating the same place for more than 2 minutes is dropped as a stale cache; duplicates (same place within 2 s) are dropped; impossible jumps (over 40 m/s, or over 10 m/s for a non-GPS fix) are dropped. Refused fixes stay in the raw trace only, with a `rejected` reason. All thresholds are in the Advanced settings.
 - **Trace points are shown in time order (F2-5)**, even when GPS fixes were saved late.
 - **A train no longer drops to "walking" when GPS is lost (F2-4):** the vehicle state is kept for 15 minutes (setting) after the last vehicle-speed fix.

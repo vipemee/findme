@@ -137,6 +137,11 @@ class LoginFlowActivity : AppCompatActivity() {
         val s = wv.settings
         s.javaScriptEnabled = true // the Murena login page is a Vue app
         s.domStorageEnabled = true
+        // Fit the page to the window width: text was cut at the right edge.
+        s.useWideViewPort = false
+        s.loadWithOverviewMode = false
+        s.layoutAlgorithm = android.webkit.WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
+        s.textZoom = 100
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
         cm.setAcceptThirdPartyCookies(wv, false) // no third-party cookies
@@ -163,6 +168,21 @@ class LoginFlowActivity : AppCompatActivity() {
                     Toast.LENGTH_LONG,
                 ).show()
                 return true
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                // The Murena login container is wider than the window (about 6 percent), so text is
+                // cut at the right edge: force every box to fit the width. Persistent style tag,
+                // so elements the Vue app adds later are covered too.
+                view.evaluateJavascript(
+                    "(function(){if(document.getElementById('hm-fit'))return;var s=document.createElement('style');" +
+                        "s.id='hm-fit';s.textContent='html,body{max-width:100vw;overflow-x:hidden}" +
+                        "*{box-sizing:border-box;max-width:100%;min-width:0;overflow-wrap:anywhere}" +
+                        "svg,img,.material-design-icon{flex-shrink:0;min-width:auto}" +
+                        "button,button *{white-space:normal!important;text-overflow:clip!important;height:auto}';" +
+                        "document.head.appendChild(s)})()",
+                    null,
+                )
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
