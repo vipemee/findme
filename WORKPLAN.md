@@ -163,6 +163,13 @@ Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported
   - [ ] F9-5. Thinned tail rule (with F4-3): the current position file (`pos.bin`) always carries the latest definitive position; the history only receives points that are final (not a pending point that thinning may still drop).
   - [ ] F9-6. Night mode: after about an hour without movement, lengthen the check interval (default 15 minutes, setting); document honestly in the UI what delay to expect. Decide with the owner after the F1 and F5 measurements.
   - [ ] F9-7. Counters (F1): bytes uploaded per day, requests per upload, uploads per day, by kind (position, history, viewer copy, check). Target to confirm with the owner: well under 5 MB a day of upload traffic for a normal day.
+- **Agent plan (branch f9-f3, started 2026-12-11), one commit per group, in this order:**
+  1. SPEC `docs/UPLOAD-LAYOUT.md` (layout 2 `hist/<day>/<HHMM>-<n>.bin`, create-only, base+delta viewer copy, pos.bin rule, reader merge). Viewer work is listed in its section 7 (the manager mirrors it in the viewer WORKPLAN, V-F8).
+  2. F9-1 scheduler (UploadPacer generalised, default ON, 5 min, check hook for F6/F10, upload only if new; group: own shorter live interval, never per cycle).
+  3. F9-3 no raw in any uploaded envelope (+ test). FINDING (read-only check of the viewer): `src/decrypt.js traceSets()` requires BOTH `filtered` and `raw` arrays, otherwise throws "Unknown sealed content (no trace)": the viewer does NOT tolerate a missing `raw`. One-line viewer fix needed before the owner installs this phone build.
+  4. F9-2/F9-4 phone side behind settings `hist_layout` (default 1) and `viewer_delta_enabled` (default OFF); A0-9 fixed in the layout-1 path and tested.
+  5. F9-5 (pos.bin rule in force; held-back tail only when F4-3 thinning exists), F9-6 night mode (default OFF, PENDING owner decision q1), F9-7 counters.
+  6. F3-2 GNSS duty-cycle in vehicle state, F3-3 wake-up review, F3-4 short on-device measurement.
 - **Relation to other items:** replaces and widens F3-1. Needed by F6 (the watch check rides on the 5-minute scheduler) and F4-5. Do F1 first, then F9 together with F3.
 - **Done when:** on a normal day the phone does at most 288 small uploads (and fewer when nothing changed), no uploaded file contains raw measurements, no file is rewritten whole, and the F1 counters show the data and battery numbers.
 
