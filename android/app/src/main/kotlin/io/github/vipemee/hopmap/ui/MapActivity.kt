@@ -348,15 +348,13 @@ class MapActivity : AppCompatActivity() {
         drawLastKnownOwnPosition()
         uiScope.launch(Dispatchers.IO) {
             try {
-                // onProvisional fires on a background looper (never the main one, ANR):
-                // the provisional fix is displayed immediately (larger circle),
-                // updated in place on each refinement.
-                val loc = io.github.vipemee.hopmap.location.LocationProvider.getFreshLocation(this@MapActivity) { prov ->
-                    runOnUiThread { drawProvisionalPoint(prov) }
-                }
-                val feature = io.github.vipemee.hopmap.location.LocationProvider.buildGeoJson(loc)
-                withContext(Dispatchers.Main) {
-                    drawPoints(JSONArray().put(JSONObject(feature)))
+                // F8: coarse provisional fixes are never drawn; the definitive position only.
+                val loc = io.github.vipemee.hopmap.location.LocationProvider.getFreshLocation(this@MapActivity)
+                val feature = definitiveForDisplay(io.github.vipemee.hopmap.location.LocationProvider.buildGeoJson(loc))
+                if (feature != null) {
+                    withContext(Dispatchers.Main) {
+                        drawPoints(JSONArray().put(JSONObject(feature)))
+                    }
                 }
             } catch (e: Exception) {
                 LogFile.log(TAG, "local position: ${e.message}")
@@ -370,10 +368,27 @@ class MapActivity : AppCompatActivity() {
      * so it MUST NOT run on the main thread (ANR): the lookup runs on IO, the drawing
      * hops back to the main thread.
      */
+    /**
+     * F8: what the map may show as "my position": the last DEFINITIVE position (the one that
+     * passed the acceptance rule, stored with the trace). The system's last-known fix is only a
+     * fallback when we have none yet, and only if it is precise enough (never a coarse circle).
+     */
+    private fun definitiveOwnFeature(): String? {
+        SecureStore.loadOwnLastPosition(this)?.let { return it }
+        val loc = io.github.vipemee.hopmap.location.LocationProvider.lastKnown(this) ?: return null
+        if (!loc.hasAccuracy() || loc.accuracy > SecureStore.loadMaxAccuracyM(this)) return null
+        return definitiveForDisplay(io.github.vipemee.hopmap.location.LocationProvider.buildGeoJson(loc))
+    }
+
+    /** A fresh fix may be displayed only if the acceptance rule passes (evaluated, not recorded). */
+    private fun definitiveForDisplay(feature: String): String? {
+        val verdict = io.github.vipemee.hopmap.location.PositionGate.check(this, feature, commit = false)
+        return if (verdict.accepted) feature else SecureStore.loadOwnLastPosition(this)
+    }
+
     private fun drawLastKnownOwnPosition() {
         uiScope.launch(Dispatchers.IO) {
-            val loc = io.github.vipemee.hopmap.location.LocationProvider.lastKnown(this@MapActivity) ?: return@launch
-            val feature = io.github.vipemee.hopmap.location.LocationProvider.buildGeoJson(loc)
+            val feature = definitiveOwnFeature() ?: return@launch
             withContext(Dispatchers.Main) {
                 drawPoints(JSONArray().put(JSONObject(feature)))
                 val c = JSONObject(feature).getJSONObject("geometry").getJSONArray("coordinates")
@@ -391,10 +406,10 @@ class MapActivity : AppCompatActivity() {
         userMovedCamera = false
         uiScope.launch(Dispatchers.IO) {
             try {
-                val loc = io.github.vipemee.hopmap.location.LocationProvider.getFreshLocation(this@MapActivity) { prov ->
-                    runOnUiThread { drawProvisionalPoint(prov) }
-                }
-                val feature = io.github.vipemee.hopmap.location.LocationProvider.buildGeoJson(loc)
+                setRefreshing(true)
+                val loc = io.github.vipemee.hopmap.location.LocationProvider.getFreshLocation(this@MapActivity)
+                val feature = definitiveForDisplay(io.github.vipemee.hopmap.location.LocationProvider.buildGeoJson(loc))
+                    ?: return@launch
                 withContext(Dispatchers.Main) {
                     val c = JSONObject(feature).getJSONObject("geometry").getJSONArray("coordinates")
                     lastOwnLatLng = LatLng(c.getDouble(1), c.getDouble(0))
@@ -403,6 +418,8 @@ class MapActivity : AppCompatActivity() {
                 }
             } catch (e: Exception) {
                 LogFile.log(TAG, "focus: ${e.message}")
+            } finally {
+                setRefreshing(false)
             }
         }
     }
@@ -735,16 +752,16 @@ class MapActivity : AppCompatActivity() {
                     }
                 }
                 try {
-                    // Coarse fixes received while waiting are displayed as provisional
-                    // (larger circle), updated in place; only the qualified fix
-                    // is recorded in the filtered trace, the coarse ones go to RAW verbatim.
+                    // F8: coarse fixes received while waiting are NEVER drawn: the map keeps the
+                    // last definitive position ("Refreshing..." in the title bar) and only moves
+                    // once, to the accepted fix. Coarse ones go to the RAW trace verbatim.
+                    setRefreshing(true)
                     val loc = io.github.vipemee.hopmap.location.LocationProvider.getFreshLocation(this@MapActivity) { prov ->
-                        runOnUiThread { drawProvisionalPoint(prov) }
                         // The coarse provisional fix goes to the RAW trace verbatim.
                         try {
                             SecureStore.saveOwnTracePointRaw(
                                 this@MapActivity,
-                                io.github.vipemee.hopmap.location.LocationProvider.buildGeoJson(prov),
+                                io.github.vipemee.hopmap.location.LocationProvider.stampGeoJson(io.github.vipemee.hopmap.location.LocationProvider.buildGeoJson(prov), null, provisional = true),
                                 SecureStore.loadUserRetentionDays(this@MapActivity),
                             )
                         } catch (e: Exception) {
@@ -757,20 +774,45 @@ class MapActivity : AppCompatActivity() {
                         movement = SecureStore.loadMovementClass(this@MapActivity),
                         steps = io.github.vipemee.hopmap.location.StepCounter.sampleDelta(this@MapActivity),
                     )
+                    // F2 + F8: the shared acceptance rule decides whether this fix may become the
+                    // displayed position, a filtered trace point and an upload.
+                    val verdict = io.github.vipemee.hopmap.location.PositionGate.check(this@MapActivity, geojson)
+                    val retentionDays = SecureStore.loadUserRetentionDays(this@MapActivity)
+                    SecureStore.saveOwnTracePointRaw(this@MapActivity, io.github.vipemee.hopmap.location.PositionGate.markRaw(geojson, verdict), retentionDays)
+                    val previous = SecureStore.loadOwnLastPosition(this@MapActivity)
+                    run fix@{
+                    if (!verdict.accepted) {
+                        // Gap, not an invented point: keep the old position and say so.
+                        val lastTs = previous?.let { formatLocalTs(io.github.vipemee.hopmap.location.PositionPolicy.displayTimestamp(JSONObject(it).optJSONObject("properties"))) }
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(
+                                this@MapActivity,
+                                if (lastTs != null) getString(R.string.map_no_precise_position, lastTs) else getString(R.string.map_no_precise_position_none),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                        return@fix
+                    }
                     val cc = JSONObject(geojson).getJSONObject("geometry").getJSONArray("coordinates")
                     lastOwnLatLng = LatLng(cc.getDouble(1), cc.getDouble(0))
                     // Display policy: keep the previous position as current if it is more
                     // accurate and lies inside the new fix's accuracy circle.
-                    val previous = SecureStore.loadOwnLastPosition(this@MapActivity)
                     // If the previous point is kept (reused), it is stamped with the replaced
                     // (fresh) fix's datetime so the live display and the trace show it.
-                    val current = io.github.vipemee.hopmap.location.PositionPolicy.displayedCurrent(this@MapActivity, previous, geojson)
+                    val current = if (verdict == io.github.vipemee.hopmap.location.PositionAcceptance.Verdict.ACCEPT) {
+                        io.github.vipemee.hopmap.location.PositionPolicy.displayedCurrent(this@MapActivity, previous, geojson)
+                    } else {
+                        previous ?: geojson
+                    }
                     // A manual refresh also updates the histories (like the background service):
-                    // raw point always, filtered point only if it becomes the current position.
-                    SecureStore.saveOwnLastPosition(this@MapActivity, current)
-                    SecureStore.saveOwnTracePointRaw(this@MapActivity, geojson, SecureStore.loadUserRetentionDays(this@MapActivity))
-                    if (current != previous) {
-                        SecureStore.saveOwnTracePoint(this@MapActivity, current, SecureStore.loadUserRetentionDays(this@MapActivity))
+                    // filtered point only if it becomes the current position.
+                    if (verdict == io.github.vipemee.hopmap.location.PositionAcceptance.Verdict.ACCEPT) {
+                        SecureStore.saveOwnLastPosition(this@MapActivity, current)
+                        if (current != previous) {
+                            SecureStore.saveOwnTracePoint(this@MapActivity, current, retentionDays)
+                        }
+                    } else {
+                        SecureStore.saveOwnTracePoint(this@MapActivity, geojson, retentionDays)
                     }
                     val session = SecureStore.loadGroupSession(this@MapActivity)
                     val account = SecureStore.loadAccount(this@MapActivity)
@@ -796,8 +838,11 @@ class MapActivity : AppCompatActivity() {
                             PositionOutbox.enqueue(this@MapActivity, geojson)
                         }
                     }
+                    } // end of run fix@
                 } catch (e: Exception) {
                     LogFile.log(TAG, "refresh: current position unavailable: ${e.message}")
+                } finally {
+                    setRefreshing(false)
                 }
                 // 2. Full re-sync + redraw. In trace mode, keep the trace view (heatmap +
                 // timeline) — never yank the display back to live points; just refresh the trace.
@@ -874,58 +919,14 @@ class MapActivity : AppCompatActivity() {
     private var highlightMarker: Marker? = null
     private var highlightPolygon: Polygon? = null // accuracy circle of the highlighted trace point
 
-    /** Provisional (coarse) fix shown while waiting for a refined one. */
-    private var provisionalMarker: Marker? = null
-    private var provisionalPolygon: Polygon? = null
-
     /**
-     * Provisional fix displayed immediately while the location request is refining:
-     * larger accuracy circle. Each new provisional fix replaces the
-     * previous one in place; the final (qualified) fix replaces it via drawPoints().
+     * F8: a refresh never draws the coarse provisional fixes (they stay in the RAW trace). The
+     * map keeps the last definitive position and the title bar says "Refreshing...".
      */
-    private fun drawProvisionalPoint(loc: android.location.Location) {
-        if (traceMode) return // trace mode shows the heatmap, never a live point
-        val m = map ?: return
-        // Only ONE point on the live display: the provisional fix replaces the previous one.
-        clearPointLayers()
-        val feature = io.github.vipemee.hopmap.location.LocationProvider.buildGeoJson(loc)
-        val f = JSONObject(feature)
-        val c = f.getJSONObject("geometry").getJSONArray("coordinates")
-        val ll = LatLng(c.getDouble(1), c.getDouble(0))
-        val acc = f.optJSONObject("properties")?.optDouble("accuracy_m", Double.NaN)
-            ?.takeIf { !it.isNaN() && it > 0 } ?: 50.0
-        provisionalMarker?.let { m.removeMarker(it) }
-        provisionalPolygon?.let { m.removePolygon(it) }
-        // Provisional fix shown like a normal point (icon + datetime + accuracy) with a
-        // larger circle while it refines — no "fixing…" text. If the coarse fix is filtered
-        // out, the last position stays displayed until the refinement completes.
-        val pp = f.optJSONObject("properties")
-        provisionalMarker = m.addMarker(
-            MarkerOptions()
-                .position(ll)
-                .title(motionIcon(pp) + formatLocalTs(io.github.vipemee.hopmap.location.PositionPolicy.displayTimestamp(pp).ifEmpty { "?" }))
-                .snippet(String.format(Locale.US, "±%.0f m", acc))
-                .icon(
-                    org.maplibre.android.annotations.IconFactory.getInstance(this)
-                        .fromBitmap(AnimalStyles.bitmap(0, resources.displayMetrics.density * 1.4f, dimmed = true))
-                )
-        )
-        // Larger circle than the final accuracy circle: the point is not qualified yet.
-        provisionalPolygon = m.addPolygon(
-            PolygonOptions()
-                .addAll(circlePoints(ll, acc * 2.0))
-                .fillColor(0x2633AAFF)
-                .strokeColor(0x9933AAFF.toInt())
-        )
-    }
-
-    /** Clears the provisional marker/circle (called by every full redraw). */
-    private fun clearProvisional() {
-        val m = map ?: return
-        provisionalMarker?.let { m.removeMarker(it) }
-        provisionalPolygon?.let { m.removePolygon(it) }
-        provisionalMarker = null
-        provisionalPolygon = null
+    private fun setRefreshing(on: Boolean) {
+        runOnUiThread {
+            supportActionBar?.subtitle = if (on) getString(R.string.map_refreshing) else null
+        }
     }
 
     /** Removes all live-display point markers/circles/lines (the lists are cleared too). */
@@ -1100,7 +1101,6 @@ class MapActivity : AppCompatActivity() {
         highlightPolygon?.let { m.removePolygon(it) }
         highlightMarker = null
         highlightPolygon = null
-        clearProvisional()
         if (geom == null) return
         val style = m.style ?: return
         // ONE source + ONE layer for all segments (data-driven opacity), instead of one
@@ -1385,7 +1385,6 @@ class MapActivity : AppCompatActivity() {
         lastPoints = points
         val m = map ?: return
         clearPointLayers()
-        clearProvisional()
 
         val all = mutableListOf<LatLng>()
         try {
