@@ -43,6 +43,7 @@ object MurenaClient {
             .connectTimeout(t, TimeUnit.MILLISECONDS)
             .readTimeout(t, TimeUnit.MILLISECONDS)
             .writeTimeout(t, TimeUnit.MILLISECONDS)
+            .addInterceptor(io.github.vipemee.hopmap.util.UsageInterceptor())
             .build()
     }
 

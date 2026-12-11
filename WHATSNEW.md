@@ -2,14 +2,17 @@
 
 Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
 
-## Unreleased (0.1.0-beta29-dev7)
+## Unreleased (0.1.0-beta29-dev8)
 
 ### Fixes
 
+- **The diagnostic log can no longer be flooded by one huge line (F1-1).** Every log line is capped (400 characters by default, then "[+N chars]"); exception messages that embed a whole payload (a JSON parse error on a downloaded file wrote a 199 KB line) are shortened to the exception class and 120 characters.
+- **The log export holds the last 3000 lines (F1-2)** across the rotated and the current log, instead of the last 200,000 characters.- **"Unpair" confirmation now mentions Murena Versions too**, not only the Trash, and says how to remove both.
 - **"Unpair" confirmation now mentions Murena Versions too**, not only the Trash, and says how to remove both.
 
 ### Improvements
 
+- **Hourly usage counters (F1-3)** in the diagnostic log and in the export: location cycles (continuous / borrowed / fresh), GNSS-on minutes, alarm wake-ups, HTTP requests by kind with bytes, minutes per movement state. In memory, written once an hour by the first event after the hour: no timer, no extra wake-up. Used to measure where the battery goes (commands in WORKPLAN.md, F1-4).- **Release workflow prints the APK signing certificate fingerprint** (apksigner), so the signing key can be checked in the Actions log.
 - **Release workflow prints the APK signing certificate fingerprint** (apksigner), so the signing key can be checked in the Actions log.
 
 ## 0.1.0-beta26 (vs 0.1.0-beta25)

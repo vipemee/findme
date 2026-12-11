@@ -19,14 +19,27 @@ How findings were verified:
 **These items come BEFORE everything else in this file. Group management work is paused until they are done.**
 Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported `hopmap-backup-1797013716572.json` (3.8 MB). Analysis by the manager, 2026-12-11. Numbers below are from that file. Order of work: F1, F2, F3, F4, F5, F6 (decided by the owner: measure first, then data quality). F7 (sign-in window, added the same day) is small and independent: it can be done any time, ideally right after F2. F8 (no coarse position shown during a refresh, added 2026-12-11) goes right after F2 and shares its acceptance rule. F9 (recording separated from uploading, filtered trace only, added 2026-12-11) is the core of F3 and is done together with it, after F1. F10 (explain why a position is not updated: "probably here, still since 22:30", added 2026-12-11) comes after F9 and F6, because it uses the 5-minute scheduler and the watch request.
 
-## F1. Make the diagnostic log and the export usable, and measure the battery
+## F1. Make the diagnostic log and the export usable, and measure the battery (IN PROGRESS, agent f1-f7)
 - **Goal:** the next export must let us prove where the battery goes and why the phone sleeps overnight. Today it cannot.
 - **Evidence:** the exported `diagnosticLog` (last 200,000 characters of `hopmap.log`) is ONE base64-looking line of about 199 KB plus 5 normal lines: a log call with no length limit (probably an exception message that embeds a payload) filled it. `SettingsActivity.kt` exports `takeLast(200_000)` characters; `LogFile.log` has no per-line cap.
 - **Tasks**
-  - [ ] F1-1. Cap every log line (for example 400 characters, with "…[+N chars]") in `LogFile.log`. Find which call wrote the 199 KB line (search for exception messages / response bodies being logged) and stop logging payloads.
-  - [ ] F1-2. Export the last N lines (for example 3,000) instead of the last N characters.
-  - [ ] F1-3. Add hourly counters written to the log and to the export: location cycles, GNSS-on minutes, uploads (HTTP requests by kind), alarm wake-ups, time per movement state. Goal: after one normal day we can say "X% of the energy went to GNSS, Y to uploads".
-  - [ ] F1-4. Measure on the dev phone with `adb shell dumpsys batterystats` and `dumpsys batterystats --checkin` over a day with a commute (the owner's pattern: about 3.6 h in vehicle state per day). Record the result in WHATSNEW.md or here.
+  - [x] F1-1. Cap every log line (for example 400 characters, with "…[+N chars]") in `LogFile.log`. Find which call wrote the 199 KB line (search for exception messages / response bodies being logged) and stop logging payloads.
+  - [x] F1-2. Export the last N lines (for example 3,000) instead of the last N characters.
+  - [x] F1-3. Add hourly counters written to the log and to the export: location cycles, GNSS-on minutes, uploads (HTTP requests by kind), alarm wake-ups, time per movement state. Goal: after one normal day we can say "X% of the energy went to GNSS, Y to uploads".
+  - F1 done in 0.1.0-beta29-dev8 (branch f1-f7). F1-1: `LogFile.capLine` (setting `log_line_max_chars`, default 400) caps every line; the 199 KB line most probably came from `JSONObject(String(dav.get(...)))` in `SoloSync` (history read): a `JSONException` message embeds the whole text it failed to parse ("Value AAAA... of type java.lang.String cannot be converted to JSONObject"). All `LogFile.log(... ${e.message})` calls in sync/, GroupRepository and Pairing now use `LogFile.brief(e)` (class + 120 characters). F1-2: export = last 3000 lines (setting `export_log_lines`), across `hopmap.log.old` + `hopmap.log`, each line capped again. F1-3: `util/UsageStats.kt`, one log line per hour ("hourly counters over N min: location_cycles=... gnss_on_min=... alarm_wakes=... http=N out=..B in=..B [PUT:pos:3 ...] state_min=walking:10.0,..."), flushed by the first event after the hour (no timer, no wake-up), plus `usageCountersCurrentHour` in the export. Sources: `LocationProvider.getFreshLocation` (cycles: continuous/borrowed/fresh, GNSS window time), `ContinuousGnss` (on/off minutes), `SyncReceiver` (alarm wake-ups), `SecureStore.saveMovementClass` (minutes per state), an OkHttp interceptor on the Murena and WebDAV clients (requests by method + category pos/hist/mls/viewer/ocs/login/dav, request body bytes, response Content-Length bytes; chunked responses count 0 in). Limit: a partial hour is lost if the process is killed.
+  - [ ] F1-4. Day-long measurement (owner or manager), commands below. Short sample run on the dev phone: see WHATSNEW / agent report.
+  - **Battery measurement commands (F1-4).** Phone connected over USB debugging, then UNPLUG the cable (or use `adb tcpip`/wireless debugging) because charging resets the statistics. Package `io.github.vipemee.hopmap`, `adb` = `C:\sdk_android\platform-tools-latest-windows\platform-tools\adb`.
+    1. Start: `adb shell dumpsys batterystats --reset` (clears since-last-charge statistics), `adb shell dumpsys batterystats --enable full-wake-history`, optionally `adb shell dumpsys netstats --reset` is NOT needed (use the UID counters below).
+    2. Live normal day (commute, nothing else changed), screen use as usual. Note the start time.
+    3. End of day, plug in the cable again, then:
+       - `adb shell dumpsys batterystats --charged io.github.vipemee.hopmap > hopmap-batterystats.txt` (per-package section: "Estimated power use (mAh)", CPU time, wakelocks, "Foreground services", "Location" and network totals for the UID)
+       - `adb shell dumpsys batterystats --charged --checkin > hopmap-checkin.txt` (machine readable; the `pwi` lines give power per UID, the `wl`/`awl`/`jb` lines wake locks and jobs)
+       - `adb shell dumpsys batterystats --charged > hopmap-batterystats-full.txt` (device summary: total mAh used, screen-on time, per-UID ranking, so the HopMap share = its mAh / total mAh)
+       - `adb shell dumpsys alarm > hopmap-alarm.txt` then search the file for `io.github.vipemee.hopmap` (alarm count, wakeups, "Top Alarms")
+       - `adb shell dumpsys location > hopmap-location.txt` (search for the package: location request history, interval and duration)
+       - `adb shell "dumpsys netstats detail" > hopmap-net.txt` and `adb shell pm list packages -U io.github.vipemee.hopmap` (gives the UID to find in the netstats file: bytes sent/received per UID)
+       - In the app: Settings > Export > log, then read the hourly `UsageStats` lines and `usageCountersCurrentHour`: GNSS minutes, HTTP requests and bytes, wake-ups, minutes per movement state, to compare with the batterystats numbers.
+    4. Compare: HopMap mAh / total mAh (target in F3: under 5%), GNSS minutes against "Location" time, wake-ups against `dumpsys alarm`, bytes against netstats.
 - **Done when:** an export contains a readable log with the counters, and we know the main consumer.
 
 ## F2. False positions, duplicates and wrong movement state
@@ -100,7 +113,7 @@ Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported
   - [ ] F6-5. Only after F1 and F3 give battery numbers: decide the check interval while stopped (5 to 15 min) with the owner.
   - [ ] F6-6. Optional, LATER, only if an instant first answer is wanted: UnifiedPush with ntfy as distributor (the app talks to a distributor app on the phone, ntfy is the default one and is on F-Droid). The ntfy server needs a small virtual server or the public ntfy.sh (a third party would see which topic is pinged and when, not the content). Before any work: verify the licences of the UnifiedPush connector library and ntfy, and check whether /e/OS ships a distributor. Not planned now.
 
-## F7. Murena sign-in window: layout and buttons (owner feedback, 2026-12-11)
+## F7. Murena sign-in window: layout and buttons (owner feedback, 2026-12-11) (IN PROGRESS after F1, agent f1-f7)
 - **Goal:** the sign-in window looks clean and finished: nothing cut off, nothing covering the Murena page, and every button does something useful.
 - **What the owner sees (Fairphone 6, Android 16)**
   - Part of the text is cut.

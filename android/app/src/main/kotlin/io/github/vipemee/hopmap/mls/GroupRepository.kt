@@ -347,7 +347,7 @@ class GroupRepository(
                 }
                 out.putIfAbsent(gid, serverSideInvite(gid, invite.joinSecret, account.login))
             } catch (e: Exception) {
-                LogFile.log(TAG, "invite file ignored: ${e.message}")
+                LogFile.log(TAG, "invite file ignored: ${LogFile.brief(e)}")
             }
         }
         return out.values.toList()
@@ -447,7 +447,7 @@ class GroupRepository(
                     break@outer
                 } catch (e: Exception) {
                     // Commit/Proposal or Welcome meant for another member: ignored.
-                    LogFile.log(TAG, "mls/ message ignored (${m.href.substringAfterLast('/')}): ${e.message}")
+                    LogFile.log(TAG, "mls/ message ignored (${m.href.substringAfterLast('/')}): ${LogFile.brief(e)}")
                 }
             }
         }
@@ -485,7 +485,7 @@ class GroupRepository(
         try {
             decryptConfig(engine, dav.get("$root/config.bin", creds), knownCreator = null)
         } catch (e: Exception) {
-            LogFile.log(TAG, "config.bin unreadable after joining (${e.message}) - placeholder group name used")
+            LogFile.log(TAG, "config.bin unreadable after joining (${LogFile.brief(e)}) - placeholder group name used")
             GroupConfig(
                 groupId = groupId, name = "Group " + groupId.take(8), retentionDays = fallbackRetentionDays,
                 createdBy = "", createdAt = isoNow(),
@@ -530,7 +530,7 @@ class GroupRepository(
                     try {
                         dav.delete("$root/keypackages/${memberHash(invite.groupId, accountEmail)}.bin", creds)
                     } catch (e: Exception) {
-                        LogFile.log(TAG, "deletion of our KeyPackage ignored: ${e.message}")
+                        LogFile.log(TAG, "deletion of our KeyPackage ignored: ${LogFile.brief(e)}")
                     }
                 }
                 val config = readJoinConfig(root, creds, invite.groupId, fallbackRetentionDays)
@@ -549,7 +549,7 @@ class GroupRepository(
                 )
             } catch (e: Exception) {
                 // Commit/Proposal or Welcome meant for another member: ignored.
-                LogFile.log(TAG, "mls/ message ignored (${m.href.substringAfterLast('/')}): ${e.message}")
+                LogFile.log(TAG, "mls/ message ignored (${m.href.substringAfterLast('/')}): ${LogFile.brief(e)}")
             }
         }
         return null
@@ -627,7 +627,7 @@ class GroupRepository(
                 // config.bin was encrypted at an older epoch the newcomer never had: read it NOW
                 // (before the epoch changes) to re-encrypt it for the new epoch below.
                 val configBefore = runCatching { decryptConfig(engine, dav.get("$root/config.bin", account), knownCreator = null) }
-                    .onFailure { LogFile.log(TAG, "config.bin not readable, it will not be refreshed: ${it.message}") }
+                    .onFailure { LogFile.log(TAG, "config.bin not readable, it will not be refreshed: ${LogFile.brief(it)}") }
                     .getOrNull()
                 val before = engine.memberIds().toSet()
                 val result = engine.addMember(keyPackage)
@@ -642,7 +642,7 @@ class GroupRepository(
                 added.add(kpMember to newMember)
                 LogFile.log(TAG, "Welcome + Commit emitted for member $kpMember (memberId ${newMember?.take(8)}…)")
             } catch (ex: Exception) {
-                LogFile.log(TAG, "KeyPackage of ${kpMember.take(8)}… ignored: ${ex.message}")
+                LogFile.log(TAG, "KeyPackage of ${kpMember.take(8)}… ignored: ${LogFile.brief(ex)}")
             }
         }
         return ProcessJoinResult(added.size, added)

@@ -64,7 +64,7 @@ object UploadPacer {
                     sync.syncPositions(context)
                     sync.purgeRetention()
                 } catch (e: Exception) {
-                    LogFile.log(TAG, "group slot error: ${e.message}")
+                    LogFile.log(TAG, "group slot error: ${LogFile.brief(e)}")
                 }
             }
             if (account != null) {
@@ -78,12 +78,12 @@ object UploadPacer {
                     solo.purgeRetention(SecureStore.loadUserRetentionDays(context))
                     io.github.vipemee.hopmap.pairing.Pairing.resealViewerIfDue(context, solo)
                 } catch (e: Exception) {
-                    LogFile.log(TAG, "solo slot error (queue kept): ${e.message}")
+                    LogFile.log(TAG, "solo slot error (queue kept): ${LogFile.brief(e)}")
                 }
             }
             LogFile.log(TAG, "upload slot done")
         } catch (e: Exception) {
-            LogFile.log(TAG, "upload slot skipped: ${e.message}")
+            LogFile.log(TAG, "upload slot skipped: ${LogFile.brief(e)}")
         }
     }
 }

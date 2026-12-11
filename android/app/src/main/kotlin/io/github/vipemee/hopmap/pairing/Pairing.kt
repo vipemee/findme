@@ -321,6 +321,6 @@ object Pairing {
         runCatching {
             solo.publishSealedTraceAs(context, passphrase, VIEWER_SEALED_NAME)
             SecureStore.saveViewerResealedAt(context, now)
-        }.onFailure { LogFile.log(TAG, "viewer re-seal failed: ${it.message}") }
+        }.onFailure { LogFile.log(TAG, "viewer re-seal failed: ${LogFile.brief(it)}") }
     }
 }

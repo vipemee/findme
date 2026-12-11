@@ -51,7 +51,7 @@ object Heartbeat {
             p.put(PositionPolicy.PROP_REPLACED_TIMESTAMP, isoNowUtcMillis())
             o.toString()
         } catch (e: Exception) {
-            LogFile.log(TAG, "heartbeat: unparseable cached position: ${e.message}")
+            LogFile.log(TAG, "heartbeat: unparseable cached position: ${LogFile.brief(e)}")
             return
         }
         val account: MurenaClient.AppCredentials? = SecureStore.loadAccount(context)
@@ -60,7 +60,7 @@ object Heartbeat {
             runCatching {
                 GroupSync.forSession(WebDavClient(), MlsEngines.forGroup(session.groupId), session, account)
                     .publishHeartbeat(context, stamped)
-            }.onFailure { LogFile.log(TAG, "heartbeat group failed: ${it.message}") }
+            }.onFailure { LogFile.log(TAG, "heartbeat group failed: ${LogFile.brief(it)}") }
         }
         if (account != null) {
             runCatching {
@@ -70,7 +70,7 @@ object Heartbeat {
                 )
                 SoloSync.prepare(context, WebDavClient(), account, base, SecureStore.getOrCreateMemberId(context))
                     .publishHeartbeat(context, stamped)
-            }.onFailure { LogFile.log(TAG, "heartbeat solo failed: ${it.message}") }
+            }.onFailure { LogFile.log(TAG, "heartbeat solo failed: ${LogFile.brief(it)}") }
         }
         if (session != null || account != null) {
             LogFile.log(TAG, "heartbeat: shared position datetime refreshed (no GPS fix)")

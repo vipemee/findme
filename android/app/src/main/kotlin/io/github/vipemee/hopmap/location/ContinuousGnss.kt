@@ -8,6 +8,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import androidx.core.content.ContextCompat
 import io.github.vipemee.hopmap.util.LogFile
+import io.github.vipemee.hopmap.util.UsageStats
 
 /**
  * A2-3: continuous GNSS while in a VEHICLE. Switching the GPS on and off every cycle costs a
@@ -51,6 +52,7 @@ object ContinuousGnss {
         }
         listener = l
         params = intervalMs to minDistanceM
+        UsageStats.global.continuousGnss(true)
         LogFile.log(TAG, "continuous GNSS on (${intervalMs / 1000} s, ${minDistanceM} m, ${providers.joinToString()})")
     }
 
@@ -60,6 +62,7 @@ object ContinuousGnss {
         runCatching { (context.getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(l) }
         listener = null
         params = null
+        UsageStats.global.continuousGnss(false)
         latest = null
         received.clear()
         LogFile.log(TAG, "continuous GNSS off")

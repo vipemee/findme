@@ -102,6 +102,7 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
                 .connectTimeout(t, TimeUnit.MILLISECONDS)
                 .readTimeout(t, TimeUnit.MILLISECONDS)
                 .writeTimeout(t, TimeUnit.MILLISECONDS)
+                .addInterceptor(io.github.vipemee.hopmap.util.UsageInterceptor())
                 .build()
                 .also { sharedHttp = it; sharedHttpTimeoutMs = t }
         }

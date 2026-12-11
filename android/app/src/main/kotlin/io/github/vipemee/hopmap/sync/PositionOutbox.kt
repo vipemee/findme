@@ -34,7 +34,7 @@ object PositionOutbox {
                 try {
                     publish(geojson)
                 } catch (e: Exception) {
-                    LogFile.log(TAG, "flush stopped (network still unavailable?): ${e.message}")
+                    LogFile.log(TAG, "flush stopped (network still unavailable?): ${LogFile.brief(e)}")
                     break
                 }
                 SecureStore.removePendingPosition(context, id)

@@ -75,7 +75,7 @@ internal fun appendHistPoints(
             return
         } catch (e: Exception) {
             if (attempt >= maxAttempts.coerceAtLeast(1)) throw e
-            LogFile.log(tag, "hist append conflict (attempt $attempt/$maxAttempts), re-reading and retrying: ${e.message}")
+            LogFile.log(tag, "hist append conflict (attempt $attempt/$maxAttempts), re-reading and retrying: ${LogFile.brief(e)}")
         }
     }
 }

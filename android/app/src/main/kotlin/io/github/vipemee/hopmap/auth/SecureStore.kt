@@ -795,6 +795,15 @@ object SecureStore {
     /** hopmap.log size cap before rotation to hopmap.log.old. */
     fun loadLogMaxBytes(context: Context): Long = getLongPref(context, KEY_LOG_MAX_BYTES, 2_097_152L)
 
+    /** F1-1: max characters of one diagnostic log line (the rest becomes "[+N chars]"). */
+    fun loadLogLineMaxChars(context: Context): Int = getLongPref(context, "log_line_max_chars", 400L).toInt()
+
+    /** F1-2: number of log lines included in the export. */
+    fun loadExportLogLines(context: Context): Int = getLongPref(context, "export_log_lines", 3000L).toInt()
+
+    /** F1-3: interval (ms) between two writes of the usage counters to the log. */
+    fun loadStatsIntervalMs(context: Context): Long = getLongPref(context, "stats_interval_ms", 3_600_000L)
+
     /** A4-10: "Reset" of the Advanced settings block: back to the built-in defaults. */
     fun resetAdvancedSettings(context: Context) {
         try {
@@ -1008,6 +1017,7 @@ object SecureStore {
     // --- Movement state machine (shared by the foreground loop and the daemon) ---
 
     fun saveMovementClass(context: Context, state: String, candidate: String?, candidateSinceMs: Long) {
+        io.github.vipemee.hopmap.util.UsageStats.global.movementState(state)
         try {
             prefs(context).edit()
                 .putString(KEY_MOVEMENT_CLASS, state)

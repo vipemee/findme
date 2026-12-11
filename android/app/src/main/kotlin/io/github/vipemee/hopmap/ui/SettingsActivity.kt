@@ -415,10 +415,13 @@ class SettingsActivity : AppCompatActivity() {
             put("hasGroup", SecureStore.loadGroupSession(this@SettingsActivity) != null)
         }
 
-        // Diagnostic log (capped)
+        // Diagnostic log: the last N LINES (F1-2), each capped; not the last N characters.
         val logText = try {
-            val f = java.io.File(filesDir, "hopmap.log")
-            if (f.exists()) f.readText().takeLast(200_000) else ""
+            io.github.vipemee.hopmap.util.LogFile.exportTail(
+                this@SettingsActivity,
+                SecureStore.loadExportLogLines(this@SettingsActivity),
+                SecureStore.loadLogLineMaxChars(this@SettingsActivity),
+            )
         } catch (e: Exception) {
             ""
         }
@@ -433,7 +436,11 @@ class SettingsActivity : AppCompatActivity() {
             }
             if ("settings" in selected) put("settings", settings)
             if ("events" in selected) put("events", SecureStore.loadEvents(this@SettingsActivity)) // recording on/off, manual refreshes, with timestamps
-            if ("log" in selected) put("diagnosticLog", logText)
+            if ("log" in selected) {
+                put("diagnosticLog", logText)
+                // F1-3: counters of the current (not yet logged) hour; earlier hours are log lines.
+                put("usageCountersCurrentHour", io.github.vipemee.hopmap.util.UsageStats.global.snapshotJson())
+            }
             if ("trace" in selected) {
                 // Opt-in only: the actual positions (filtered trace + raw measurements).
                 put("traceFiltered", SecureStore.loadOwnTrace(this@SettingsActivity))

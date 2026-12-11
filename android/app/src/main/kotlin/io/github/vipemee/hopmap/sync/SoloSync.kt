@@ -90,7 +90,7 @@ class SoloSync private constructor(
                             fresh.importState(state)
                             LogFile.log(TAG, "solo MLS state restored (group ${fresh.groupId?.take(8)}…)")
                         } catch (e: Exception) {
-                            LogFile.log(TAG, "solo MLS state unreadable: ${e.message}")
+                            LogFile.log(TAG, "solo MLS state unreadable: ${LogFile.brief(e)}")
                         }
                     }
                     MlsEngines.soloEngine = fresh
@@ -364,11 +364,11 @@ class SoloSync private constructor(
                     } catch (ex: Exception) {
                         // Point published by us after a state restore: already in the
                         // local cache, skipped here.
-                        LogFile.log(TAG, "undecryptable hist/$day point (local cache used): ${ex.message}")
+                        LogFile.log(TAG, "undecryptable hist/$day point (local cache used): ${LogFile.brief(ex)}")
                     }
                 }
             } catch (ex: Exception) {
-                LogFile.log(TAG, "hist/$day unreadable: ${ex.message}")
+                LogFile.log(TAG, "hist/$day unreadable: ${LogFile.brief(ex)}")
             }
         }
         readCurrentPosition(context)?.let { add(it) }

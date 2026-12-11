@@ -36,6 +36,7 @@ class SyncReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_SYNC) return
         LogFile.init(context)
+        io.github.vipemee.hopmap.util.UsageStats.global.alarmWake()
         val appContext = context.applicationContext
         // goAsync FIRST, then EVERYTHING on IO: onReceive runs on the MAIN thread and must stay
         // disk-free — EncryptedSharedPreferences reads/writes there (enqueue, logEvent) were the
@@ -95,7 +96,7 @@ class SyncReceiver : BroadcastReceiver() {
                     )
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "SyncReceiver cycle error: ${e.message}")
+                LogFile.log(TAG, "SyncReceiver cycle error: ${LogFile.brief(e)}")
             }
         }
         // setAlarmClock is a one-shot alarm: reschedule the next wake-up once the cycle is over
@@ -124,7 +125,7 @@ class SyncReceiver : BroadcastReceiver() {
             val moving = io.github.vipemee.hopmap.location.MovementDetector.sampleMotion(appContext)
             SecureStore.saveMovementState(appContext, moving, SecureStore.loadLastSpeedMps(appContext))
         } catch (e: Exception) {
-            LogFile.log(TAG, "SyncReceiver movement sample error: ${e.message}")
+            LogFile.log(TAG, "SyncReceiver movement sample error: ${LogFile.brief(e)}")
         }
         run {
             val engine = try {
@@ -133,7 +134,7 @@ class SyncReceiver : BroadcastReceiver() {
                 MlsEngines.await(SecureStore.loadEngineInitTimeoutMs(appContext))
             } catch (e: Exception) {
                 // MLS engine not plugged in yet: log it and let the next cycle retry.
-                LogFile.log(TAG, "SyncReceiver: MLS engine unavailable (${e.message})")
+                LogFile.log(TAG, "SyncReceiver: MLS engine unavailable (${LogFile.brief(e)})")
                 return@run
             }
             val session = SecureStore.loadGroupSession(appContext)
@@ -172,7 +173,7 @@ class SyncReceiver : BroadcastReceiver() {
                         }
                     }
                 } catch (e: Exception) {
-                    LogFile.log(TAG, "SyncReceiver pending join error: ${e.message}")
+                    LogFile.log(TAG, "SyncReceiver pending join error: ${LogFile.brief(e)}")
                 }
                 // Still no group: if a Murena account is configured, do the cooperative purge
                 // of the solo trace (the wake-up triggers no GPS read unless sharing is active).
@@ -199,7 +200,7 @@ class SyncReceiver : BroadcastReceiver() {
                             publishCurrentIfSharing(appContext, solo, null)
                         }
                     } catch (e: Exception) {
-                        LogFile.log(TAG, "SyncReceiver solo error: ${e.message}")
+                        LogFile.log(TAG, "SyncReceiver solo error: ${LogFile.brief(e)}")
                     }
                 }
                 return@run
@@ -224,7 +225,7 @@ class SyncReceiver : BroadcastReceiver() {
                         publishCurrentIfSharing(appContext, solo, sync)
                         io.github.vipemee.hopmap.pairing.Pairing.resealViewerIfDue(appContext, solo)
                     } catch (e: Exception) {
-                        LogFile.log(TAG, "SyncReceiver daemon solo error: ${e.message}")
+                        LogFile.log(TAG, "SyncReceiver daemon solo error: ${LogFile.brief(e)}")
                     }
                 } else {
                     publishCurrentIfSharing(appContext, null, sync)
@@ -233,7 +234,7 @@ class SyncReceiver : BroadcastReceiver() {
                 sync.purgeRetention()
                 LogFile.log(TAG, "SyncReceiver OK (${points.length()} position(s))")
             } catch (e: Exception) {
-                LogFile.log(TAG, "SyncReceiver error: ${e.message}")
+                LogFile.log(TAG, "SyncReceiver error: ${LogFile.brief(e)}")
             }
         }
     }
@@ -269,7 +270,7 @@ class SyncReceiver : BroadcastReceiver() {
                         retention,
                     )
                 } catch (e: Exception) {
-                    LogFile.log(TAG, "daemon raw provisional point: ${e.message}")
+                    LogFile.log(TAG, "daemon raw provisional point: ${LogFile.brief(e)}")
                 }
             }
             if (loc.hasSpeed()) {
@@ -334,16 +335,16 @@ class SyncReceiver : BroadcastReceiver() {
                 solo?.publishPosition(context, geojson, currentGeojson = current)
             } catch (e: Exception) {
                 PositionOutbox.enqueue(context, geojson)
-                LogFile.log(TAG, "daemon solo queued: ${e.message}")
+                LogFile.log(TAG, "daemon solo queued: ${LogFile.brief(e)}")
             }
             try {
                 group?.publishPosition(context, geojson, currentGeojson = current)
             } catch (e: Exception) {
-                LogFile.log(TAG, "daemon group failed: ${e.message}")
+                LogFile.log(TAG, "daemon group failed: ${LogFile.brief(e)}")
             }
             LogFile.log(TAG, "daemon: position published (app closed)")
         } catch (e: Exception) {
-            LogFile.log(TAG, "daemon: no position available: ${e.message}")
+            LogFile.log(TAG, "daemon: no position available: ${LogFile.brief(e)}")
         }
     }
 
@@ -376,7 +377,7 @@ object SyncScheduler {
                 LogFile.log("SyncScheduler", "recording gap detected: ${gapS}s (expected ~${interval / 1000}s)")
             }
         } catch (e: Exception) {
-            LogFile.log("SyncScheduler", "gap check error: ${e.message}")
+            LogFile.log("SyncScheduler", "gap check error: ${LogFile.brief(e)}")
         }
     }
 
@@ -386,7 +387,7 @@ object SyncScheduler {
         try {
             enqueueSafe(context)
         } catch (e: Exception) {
-            LogFile.log("SyncScheduler", "enqueue failed (alarm not scheduled): ${e.message}")
+            LogFile.log("SyncScheduler", "enqueue failed (alarm not scheduled): ${LogFile.brief(e)}")
         }
     }
 
@@ -463,7 +464,7 @@ object SyncScheduler {
             try {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, firstTrigger, fallback)
             } catch (e: SecurityException) {
-                LogFile.log("SyncScheduler", "setAndAllowWhileIdle refused: ${e.message}")
+                LogFile.log("SyncScheduler", "setAndAllowWhileIdle refused: ${LogFile.brief(e)}")
             }
         } else {
             LogFile.log("SyncScheduler", "exact alarms not permitted on this device — setAlarmClock only")

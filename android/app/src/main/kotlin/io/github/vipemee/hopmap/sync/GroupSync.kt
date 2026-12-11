@@ -57,7 +57,7 @@ class GroupSync(
                 forSession(dav, engine, session, SecureStore.loadAccount(context)).publishPosition(context, last)
                 LogFile.log(TAG, "position published right after the group change")
             } catch (e: Exception) {
-                LogFile.log(TAG, "immediate publish skipped: ${e.message}")
+                LogFile.log(TAG, "immediate publish skipped: ${LogFile.brief(e)}")
             }
         }
 
@@ -207,7 +207,7 @@ class GroupSync(
     fun deleteOwnPosition() {
         runCatching { dav.delete("${session.webdavBase}/pos/${session.memberId}.bin", creds) }
             .onSuccess { LogFile.log(TAG, "own shared position removed from pos/") }
-            .onFailure { LogFile.log(TAG, "could not remove own pos/ file: ${it.message}") }
+            .onFailure { LogFile.log(TAG, "could not remove own pos/ file: ${LogFile.brief(it)}") }
     }
 
     /**
@@ -287,7 +287,7 @@ class GroupSync(
                         LogFile.log(TAG, "own position served from the local cache")
                     }
                 } else {
-                    LogFile.log(TAG, "position ignored (${e.href.substringAfterLast('/')}): ${ex.message}")
+                    LogFile.log(TAG, "position ignored (${e.href.substringAfterLast('/')}): ${LogFile.brief(ex)}")
                 }
             }
         }
@@ -301,7 +301,7 @@ class GroupSync(
                 engine.processRelayedMessage(dav.get(e.href, creds))
                 etags[key] = e.etag ?: ""
             } catch (ex: Exception) {
-                LogFile.log(TAG, "non-applicable MLS message ignored: ${ex.message}")
+                LogFile.log(TAG, "non-applicable MLS message ignored: ${LogFile.brief(ex)}")
             }
         }
 

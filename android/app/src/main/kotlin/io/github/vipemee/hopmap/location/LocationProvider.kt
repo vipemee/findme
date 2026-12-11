@@ -12,6 +12,7 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import io.github.vipemee.hopmap.auth.SecureStore
 import io.github.vipemee.hopmap.util.LogFile
+import io.github.vipemee.hopmap.util.UsageStats
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -149,6 +150,7 @@ object LocationProvider {
         ContinuousGnss.latestNewerThan(SecureStore.loadLastFixSensorMs(context), SecureStore.loadPassiveMaxAgeMs(context))?.let {
             LogFile.log(TAG, "position: continuous GNSS fix (age ${(System.currentTimeMillis() - it.time) / 1000} s, accuracy=${it.accuracy} m)")
             SecureStore.saveLastFixSensorMs(context, it.time)
+            UsageStats.global.locationCycle("continuous")
             return it
         }
         // A2-4: a fix another app (navigation, sports…) obtained moments ago is free: reuse it
@@ -164,6 +166,7 @@ object LocationProvider {
         )?.let {
             LogFile.log(TAG, "position: borrowed a fix from another app (provider=${it.provider}, age ${(System.currentTimeMillis() - it.time) / 1000} s, accuracy=${it.accuracy} m), GPS not started")
             SecureStore.saveLastFixSensorMs(context, it.time)
+            UsageStats.global.locationCycle("borrowed")
             return it
         }
         val t0 = System.currentTimeMillis()
@@ -203,6 +206,8 @@ object LocationProvider {
             latch.await(timeoutS, TimeUnit.SECONDS)
         } finally {
             lm.removeUpdates(listener)
+            UsageStats.global.gnssWindow(System.currentTimeMillis() - t0)
+            UsageStats.global.locationCycle("fresh")
         }
         box[0]?.let {
             LogFile.log(TAG, "position: fresh fix in ${System.currentTimeMillis() - t0} ms, provider=${it.provider}, accuracy=${if (it.hasAccuracy()) it.accuracy else -1f} m (providers=${providers.joinToString()})")
