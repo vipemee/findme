@@ -219,6 +219,8 @@ class LocationForegroundService : Service() {
                 } else {
                     Long.MAX_VALUE
                 }
+                // F11: speed between successive good fixes + average speed over a gap.
+                val evidence = MovementEvidence.observe(this, LocationProvider.buildGeoJson(loc))
                 val prevState = machine.state
                 machine.evaluate(
                     moving = detector?.moving ?: true,
@@ -232,6 +234,10 @@ class LocationForegroundService : Service() {
                     downgradeAfterMs = SecureStore.loadMovementDowngradeAfterMs(this),
                     stepsDelta = stepsDelta,
                     vehicleHoldMs = SecureStore.loadVehicleHoldMs(this),
+                    impliedSpeedMps = evidence.speedMps,
+                    impliedPairs = evidence.pairs,
+                    gapSpeedMps = evidence.gapSpeedMps,
+                    impliedMinPairs = SecureStore.loadImpliedMinPairs(this),
                 )
                 SecureStore.saveMovementClass(this, machine.state.label, machine.candidate?.label, machine.candidateSinceMs)
                 SecureStore.saveLastVehicleSpeedAtMs(this, machine.lastVehicleSpeedAtMs)
@@ -264,7 +270,7 @@ class LocationForegroundService : Service() {
                     SecureStore.logEvent(this, "movement_state", detail)
                     SecureStore.saveOwnTraceEvent(this, "movement_state", detail, retention)
                 }
-                geojson = LocationProvider.stampGeoJson(LocationProvider.buildGeoJson(loc), SecureStore.loadLastIntervalMs(this), movement = machine.state.label, steps = stepsDelta)
+                geojson = LocationProvider.stampGeoJson(LocationProvider.buildGeoJson(loc), SecureStore.loadLastIntervalMs(this), movement = machine.state.label, steps = stepsDelta, gapMovement = MovementEvidence.gapClass(this, evidence))
                 // Display policy: if the new fix is less accurate than the previous one and the
                 // previous point is inside the new accuracy circle, the new point still goes to
                 // the history but the previous position stays the displayed current one.

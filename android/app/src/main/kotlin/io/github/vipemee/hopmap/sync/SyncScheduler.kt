@@ -288,6 +288,10 @@ class SyncReceiver : BroadcastReceiver() {
             )
             // Age of the fix carrying the speed (a last-known fallback can be minutes old).
             val speedAgeMs = if (loc.hasSpeed()) (System.currentTimeMillis() - loc.time).coerceAtLeast(0L) else Long.MAX_VALUE
+            // F11: speed between successive good fixes + average speed over a gap.
+            val evidence = io.github.vipemee.hopmap.location.MovementEvidence.observe(
+                context, io.github.vipemee.hopmap.location.LocationProvider.buildGeoJson(loc),
+            )
             val prevState = machine.state
             machine.evaluate(
                 moving = SecureStore.loadLastMoving(context),
@@ -301,6 +305,10 @@ class SyncReceiver : BroadcastReceiver() {
                 downgradeAfterMs = SecureStore.loadMovementDowngradeAfterMs(context),
                 stepsDelta = stepsDelta,
                 vehicleHoldMs = SecureStore.loadVehicleHoldMs(context),
+                impliedSpeedMps = evidence.speedMps,
+                impliedPairs = evidence.pairs,
+                gapSpeedMps = evidence.gapSpeedMps,
+                impliedMinPairs = SecureStore.loadImpliedMinPairs(context),
             )
             SecureStore.saveMovementClass(context, machine.state.label, machine.candidate?.label, machine.candidateSinceMs)
             SecureStore.saveLastVehicleSpeedAtMs(context, machine.lastVehicleSpeedAtMs)
@@ -315,6 +323,7 @@ class SyncReceiver : BroadcastReceiver() {
                 SecureStore.loadLastIntervalMs(context),
                 movement = machine.state.label,
                 steps = stepsDelta,
+                gapMovement = io.github.vipemee.hopmap.location.MovementEvidence.gapClass(context, evidence),
             )
             // F2 + F8: shared acceptance rule. A rejected fix stays in the RAW trace only (with
             // the reason): no displayed position, no filtered point, no upload, no queue.

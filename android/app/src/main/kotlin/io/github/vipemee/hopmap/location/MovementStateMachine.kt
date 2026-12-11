@@ -65,9 +65,27 @@ class MovementStateMachine(
         downgradeAfterMs: Long,
         stepsDelta: Long? = null,
         vehicleHoldMs: Long = 0L,
+        impliedSpeedMps: Float? = null,
+        impliedPairs: Int = 0,
+        gapSpeedMps: Float? = null,
+        impliedMinPairs: Int = 3,
     ): MovementState {
         val speed = if (speedMps != null && speedMps >= 0f && speedAgeMs <= speedMaxAgeMs) speedMps else null
         if (speed != null && speed >= vehicleSpeedMps) lastVehicleSpeedAtMs = nowMs
+        // F11: average speed over a gap (GPS lost, then a good fix again) at vehicle level: the
+        // ride is already sustained, so the upgrade is immediate. It never downgrades.
+        if (gapSpeedMps != null && gapSpeedMps >= vehicleSpeedMps) {
+            lastVehicleSpeedAtMs = nowMs
+            if (state != MovementState.VEHICLE) {
+                state = MovementState.VEHICLE
+                candidate = null
+                candidateSinceMs = 0L
+                return state
+            }
+        }
+        // F11: speed between successive good fixes. Trusted only with enough pairs.
+        val implied = if (impliedSpeedMps != null && impliedPairs >= impliedMinPairs) impliedSpeedMps else null
+        if (speed == null && implied != null && implied >= vehicleSpeedMps) lastVehicleSpeedAtMs = nowMs
         // F2-4: GPS lost right after vehicle-speed fixes (train, tunnel): a missing speed is
         // "unknown", not "slow". Keep the vehicle evidence for vehicleHoldMs; otherwise the
         // accelerometer says "walking" and resets the pending upgrade at every cycle.
@@ -76,10 +94,20 @@ class MovementStateMachine(
         val cand = when {
             vehicleHeld -> MovementState.VEHICLE
             speed != null && speed >= vehicleSpeedMps -> MovementState.VEHICLE
+            // F11 cross-check: a GPS speed reading that the fixes do not confirm (jitter) is noise.
+            speed != null && speed >= walkingSpeedMps && implied != null && implied < walkingSpeedMps -> MovementState.STOPPED
             speed != null && speed >= walkingSpeedMps -> MovementState.WALKING
+            // ...and a zero speed while the fixes clearly travel is a stale reading.
+            speed != null && implied != null && implied >= vehicleSpeedMps -> MovementState.VEHICLE
             // Fresh GPS speed below the walking threshold = not moving over ground;
             // the accelerometer cannot veto it (micro-vibrations of a still phone).
             speed != null -> MovementState.STOPPED
+            // F11: no fresh speed (network fix, GPS lost): the speed between good fixes is upgrade evidence.
+            implied != null && implied >= vehicleSpeedMps -> MovementState.VEHICLE
+            implied != null && implied >= walkingSpeedMps -> MovementState.WALKING
+            // Fixes that do not move (inside their accuracy circles): the accelerometer alone
+            // (a hand, a pocket) does not make a walk; the step counter still does.
+            implied != null && !(stepsDelta != null && stepsDelta > 0) -> MovementState.STOPPED
             // No fresh speed (coarse network fix, stale sample): hardware step counter first
             // (free read at each cycle; 0 steps in a car corroborates "not walking"),
             // then the accelerometer.

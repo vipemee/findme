@@ -869,6 +869,7 @@ object SecureStore {
                 "out_of_order_tolerance_ms", "vehicle_hold_ms", "group_vehicle_upload_interval_ms", "night_after_ms", "night_interval_ms",
                 "purge_interval_ms", "viewer_base_interval_ms", "gnss_steady_interval_ms", "gnss_steady_window", "gnss_steady_band_mps",
                 "gnss_steady_bearing_deg", "gnss_stationary_speed_mps", "gnss_stationary_stop_ms",
+                "implied_good_acc_m", "implied_window", "implied_gap_ms", "implied_gap_max_ms", "implied_min_pairs",
             )) e.remove(k)
             e.commit()
         } catch (ex: Exception) {
@@ -1159,6 +1160,36 @@ object SecureStore {
     /** Time of the last fix at vehicle speed (persisted with the movement state; 0 = never). */
     fun loadLastVehicleSpeedAtMs(context: Context): Long = getLongPref(context, "last_vehicle_speed_at_ms", 0L)
     fun saveLastVehicleSpeedAtMs(context: Context, v: Long) = putLongPref(context, "last_vehicle_speed_at_ms", v)
+
+    // --- F11: speed between successive good fixes (location/ImpliedSpeed) ---
+
+    /** Only fixes with an accuracy below this (m, default 30) feed the implied-speed window. */
+    fun saveImpliedGoodAccM(context: Context, v: Float) = putFloatPref(context, "implied_good_acc_m", v)
+    fun loadImpliedGoodAccM(context: Context): Float = getFloatPref(context, "implied_good_acc_m", 30f)
+
+    /** Number of good fixes in the window (default 6; 0 switches the feature off). */
+    fun saveImpliedWindow(context: Context, v: Int) = putLongPref(context, "implied_window", v.toLong())
+    fun loadImpliedWindow(context: Context): Int = getLongPref(context, "implied_window", 6L).toInt()
+
+    /** Time between two good fixes above which the interval is a gap (ms, default 2 min). */
+    fun saveImpliedGapMs(context: Context, v: Long) = putLongPref(context, "implied_gap_ms", v)
+    fun loadImpliedGapMs(context: Context): Long = getLongPref(context, "implied_gap_ms", 120_000L)
+
+    /** A gap longer than this (ms, default 3 h) is not classified. */
+    fun saveImpliedGapMaxMs(context: Context, v: Long) = putLongPref(context, "implied_gap_max_ms", v)
+    fun loadImpliedGapMaxMs(context: Context): Long = getLongPref(context, "implied_gap_max_ms", 10_800_000L)
+
+    /** Fix pairs needed before the window speed is trusted as evidence (default 3). */
+    fun saveImpliedMinPairs(context: Context, v: Int) = putLongPref(context, "implied_min_pairs", v.toLong())
+    fun loadImpliedMinPairs(context: Context): Int = getLongPref(context, "implied_min_pairs", 3L).toInt()
+
+    /** Persisted window of good fixes (JSON, see ImpliedSpeed.toJson). */
+    fun loadGoodFixWindow(context: Context): String? =
+        try { prefs(context).getString("good_fix_window", null) } catch (e: Exception) { null }
+
+    fun saveGoodFixWindow(context: Context, json: String) {
+        try { prefs(context).edit().putString("good_fix_window", json).apply() } catch (e: Exception) { Log.e(TAG, "Failed to store good fix window", e) }
+    }
 
     /** Persisted state of the acceptance rule (JSON), see location/PositionGate. */
     fun loadAcceptanceState(context: Context): String? =

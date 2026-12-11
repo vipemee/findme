@@ -57,6 +57,11 @@
     <string name="set_duplicate_dist">Same place distance (m)</string>
     <string name="set_out_of_order">Out-of-order tolerance (s)</string>
     <string name="set_vehicle_hold">Keep vehicle state after GPS is lost for (min)</string>
+    <string name="set_implied_acc">Speed between fixes: use GPS fixes better than (m)</string>
+    <string name="set_implied_window">Speed between fixes: number of fixes kept (0 = off)</string>
+    <string name="set_implied_gap">A pause between two good fixes counts as a gap above (s)</string>
+    <string name="set_implied_gap_max">Do not classify a gap longer than (min)</string>
+    <string name="set_implied_pairs">Fix pairs needed before the speed between fixes is trusted</string>
     <string name="map_refreshing">Refreshing...</string>
     <string name="map_no_precise_position">No precise position yet, last known: %1$s</string>
     <string name="map_no_precise_position_none">No precise position yet.</string>

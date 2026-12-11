@@ -741,7 +741,22 @@ class SettingsActivity : AppCompatActivity() {
         numRow(R.string.set_vehicle_hold, SecureStore.loadVehicleHoldMs(this) / 60_000.0) {
             SecureStore.saveVehicleHoldMs(this, (it * 60_000).toLong())
         }
-        numRow(R.string.set_vehicle_speed, SecureStore.loadVehicleSpeedMps(this).toDouble()) {
+        numRow(R.string.set_implied_acc, SecureStore.loadImpliedGoodAccM(this).toDouble()) {
+            SecureStore.saveImpliedGoodAccM(this, it.toFloat())
+        }
+        numRow(R.string.set_implied_window, SecureStore.loadImpliedWindow(this).toDouble()) {
+            SecureStore.saveImpliedWindow(this, it.toInt())
+        }
+        numRow(R.string.set_implied_gap, SecureStore.loadImpliedGapMs(this) / 1000.0) {
+            SecureStore.saveImpliedGapMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_implied_gap_max, SecureStore.loadImpliedGapMaxMs(this) / 60_000.0) {
+            SecureStore.saveImpliedGapMaxMs(this, (it * 60_000).toLong())
+        }
+        numRow(R.string.set_implied_pairs, SecureStore.loadImpliedMinPairs(this).toDouble()) {
+            SecureStore.saveImpliedMinPairs(this, it.toInt())
+        }
+        numRow(R.string.set_vehicle_speed,SecureStore.loadVehicleSpeedMps(this).toDouble()) {
             SecureStore.saveVehicleSpeedMps(this, it.toFloat())
         }
         numRow(R.string.set_walking_speed, SecureStore.loadWalkingSpeedMps(this).toDouble()) {

@@ -2,7 +2,14 @@
 
 Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
 
-## Unreleased (0.1.0-beta29-dev12)
+## Unreleased (0.1.0-beta29-dev13)
+
+### F11 (branch f11-f4)
+
+- **Motion detection uses the speed between successive good fixes (F11-1, F11-2).** The phone keeps a short persisted window (6 by default) of the last good GPS fixes (real GPS, accuracy below 30 m, accepted by the F2 rule: a rejected or network fix never enters, so the filter and the movement state cannot feed each other). The speed implied between them (median of consecutive pairs, and the speed over the whole window) is upgrade evidence when the GPS gives no fresh speed (a network fix, a tunnel) and a cross-check when it does: a displacement that stays inside the accuracy circles is jitter and counts as zero, so a still phone with the accelerometer twitching no longer drifts to "walking", and a walking-speed reading that the fixes do not confirm is ignored. The hysteresis (fast up, slow down) and the 15-minute vehicle hold are unchanged.
+- **A gap is classified from its average speed (F11-3).** After more than 2 minutes without a good fix, the average speed between the last good fix before and the first good fix after the gap decides: at vehicle level the state becomes vehicle immediately (no extra confirmation: the ride is already sustained), and the point after the gap carries an optional property `gap_movement` (`vehicle` or `walking`) in the filtered and the raw trace. The average is never used to lower a state. Gaps longer than 3 hours are not classified.
+- **Settings (Advanced, all with Reset):** good-fix accuracy (30 m), window size (6, 0 = off), gap threshold (120 s), longest classified gap (180 min), pairs needed (3).
+- **Replay on the owner export of Dec 9 to 11 (counts only):** 3806 raw points with a position; the Dec 10 train gap (filtered points 773 to 776, raw index 1380 to 1390) is a 15-minute gap at 17.8 m/s average: the state goes walking to vehicle at the first good fix after it (raw index 1387, filtered 775). A second vehicle-level gap of 4 minutes is found (11.9 m/s) and the state was already vehicle. State changes over the 3 days: 32 without the evidence, 33 with it (the replay proxies the accelerometer with the state recorded at the time, so it cannot show the still-phone benefit; that case is covered by the synthetic tests).
 
 ### F9 + F3 (branch f9-f3)
 
