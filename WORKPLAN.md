@@ -17,7 +17,7 @@ How findings were verified:
 # PRIORITY 0 — Field feedback from 3 days of beta use (2026-12-11)
 
 **These items come BEFORE everything else in this file. Group management work is paused until they are done.**
-Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported `hopmap-backup-1797013716572.json` (3.8 MB). Analysis by the manager, 2026-12-11. Numbers below are from that file. Order of work: F1, F2, F3, F4, F5, F6 (decided by the owner: measure first, then data quality). F7 (sign-in window, added the same day) is small and independent: it can be done any time, ideally right after F2. F8 (no coarse position shown during a refresh, added 2026-12-11) goes right after F2 and shares its acceptance rule. F9 (recording separated from uploading, filtered trace only, added 2026-12-11) is the core of F3 and is done together with it, after F1. F10 (explain why a position is not updated: "probably here, still since 22:30", added 2026-12-11) comes after F9 and F6, because it uses the 5-minute scheduler and the watch request.
+Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported `hopmap-backup-1797013716572.json` (3.8 MB). Analysis by the manager, 2026-12-11. Numbers below are from that file. Order of work: F1, F2, F3, F4, F5, F6 (decided by the owner: measure first, then data quality). F7 (sign-in window, added the same day) is small and independent: it can be done any time, ideally right after F2. F8 (no coarse position shown during a refresh, added 2026-12-11) goes right after F2 and shares its acceptance rule. F9 (recording separated from uploading, filtered trace only, added 2026-12-11) is the core of F3 and is done together with it, after F1. F10 (explain why a position is not updated: "probably here, still since 22:30", added 2026-12-11) comes after F9 and F6, because it uses the 5-minute scheduler and the watch request. F11 (motion detection refined with the speed between successive points, added 2026-12-11) comes after F2 and before the final F3/F9 battery numbers, because the movement state sets the sampling rate.
 
 ## F1. Make the diagnostic log and the export usable, and measure the battery (IN PROGRESS, agent f1-f7)
 - **Goal:** the next export must let us prove where the battery goes and why the phone sleeps overnight. Today it cannot.
@@ -192,6 +192,31 @@ Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported
   - [ ] F10-6. Tests with synthetic histories: still overnight (quiet as declared), tunnel (overdue while moving), location switched off (reported), battery death (last gasp then silence), old phone without status (falls back to today's "last seen").
 - **Relation to other items:** F5 (long gaps while still) is the same story seen from the owner's own trace: the "still here" marker there and the status here share one model. F6 supplies the request, F9 the scheduler. Depends on F1 (the declared interval must match what Android really allows at night).
 - **Done when:** for each case in the list, the owner (as the asker) sees the matching sentence, and an overnight still phone is shown as "probably here, still since …" and not as a stale position.
+
+## F11. Refine motion detection with the speed between successive points (owner idea, 2026-12-11)
+- **Question asked by the owner:** is the association "point to motion" already refined with the velocity between a succession of points? Would it help, and is it cheap for the battery?
+- **Answer from the code (manager, 2026-12-11): not yet.**
+  - `location/MovementStateMachine.kt` classifies stopped / walking / vehicle from three things only: the phone's own GPS speed reading (`loc.speed`, valid for a limited age), the hardware step counter and the accelerometer flag. Without a fresh GPS speed (network fix, no GPS) it falls back to steps and accelerometer, which says "walking" in a train.
+  - The speed implied by the distance and time between two points IS computed, but only in `location/PositionAcceptance.kt` (F2) to reject impossible jumps. It never reaches the movement state.
+- **Why it would help**
+  - **Trains, tunnels, GPS loss:** when GPS comes back after a gap, the distance between the last accepted fix and the new one divided by the time (for example 13 km in 13 min = 17 m/s) is strong evidence of a vehicle, even though no GPS speed was ever available during the gap. Today the state stays "walking" through the whole ride (seen on Dec 10).
+  - **GPS speed noise:** a median over the last few fixes is more robust than one speed reading; a displacement smaller than the accuracy circle is jitter and not movement, so a still phone indoors stops looking like "walking".
+  - **Better label for the gap:** the viewer could draw the gap as "vehicle, about 60 km/h average" instead of an unexplained hole (feeds V-F1 and F10).
+  - **Battery:** fewer wrong "walking" or "vehicle" states mean fewer needless fast recording cycles.
+- **Cost:** negligible. It is arithmetic (a distance and a division) on the last 2 to 5 fixes that are already in memory or in the persisted state. No new sensor, no new wake-up, no extra GPS time. The only cost is a few persisted numbers.
+- **Cautions the agent must handle**
+  - Speed over a long gap is an AVERAGE, not an instant speed: use it as upgrade evidence only (stopped or walking to vehicle) and to label the gap, with a limit on the time span, and never to downgrade.
+  - Use only good GPS fixes for it (accuracy below about 30 m), never rejected or non-GPS fixes; otherwise the F2 filter and the state machine feed each other (circular).
+  - Keep the asymmetric hysteresis (fast up, slow down) and the F2-4 vehicle hold.
+  - Every threshold is an Advanced setting (AGENTS.md rule), default values confirmed with the owner's data.
+- **Tasks**
+  - [ ] F11-1. Keep a short window of the last good GPS fixes (position, time, accuracy) in the persisted movement state; compute the implied speed between consecutive good fixes and a median over the window.
+  - [ ] F11-2. Feed it into `MovementStateMachine.evaluate` as extra evidence: used when no fresh GPS speed exists, and as a cross-check when it exists (ignore displacement inside the accuracy circle).
+  - [ ] F11-3. After a gap (more than about 2 minutes), classify the gap from the implied average speed and store the class on the point after the gap (for example `gap_movement=vehicle`) in the filtered trace and the raw trace; mirror the optional field in the viewer workplan (V-F10: label the gap).
+  - [ ] F11-4. Unit tests with synthetic sequences: train with a GPS gap (13 km in 13 min), a walk (1.4 m/s), a still phone with 8 m jitter and 15 m accuracy, a traffic jam (slow then fast), a bike. Replay the owner's Dec 10 train case locally (counts only, no coordinates in the repo).
+  - [ ] F11-5. Measure on the dev phone that the cycle cost does not change (F1 counters), and record the state-change counts before and after on a replayed trace.
+- **Relation to other items:** extends F2-4 (train recognised); improves F5 and F10 (explaining gaps); do it after F2 and before F9/F3 numbers are final, because the movement state sets the sampling rate.
+- **Done when:** the replayed train ride with GPS loss is classified as vehicle from the first good fix after the gap, a still indoor phone is not "walking", and the F1 counters show no extra cost.
 
 ---
 
