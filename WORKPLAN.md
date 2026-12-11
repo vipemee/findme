@@ -17,7 +17,7 @@ How findings were verified:
 # PRIORITY 0 — Field feedback from 3 days of beta use (2026-12-11)
 
 **These items come BEFORE everything else in this file. Group management work is paused until they are done.**
-Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported `hopmap-backup-1797013716572.json` (3.8 MB). Analysis by the manager, 2026-12-11. Numbers below are from that file. Order of work: F1, F2, F3, F4, F5, F6 (decided by the owner: measure first, then data quality). F7 (sign-in window, added the same day) is small and independent: it can be done any time, ideally right after F2.
+Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported `hopmap-backup-1797013716572.json` (3.8 MB). Analysis by the manager, 2026-12-11. Numbers below are from that file. Order of work: F1, F2, F3, F4, F5, F6 (decided by the owner: measure first, then data quality). F7 (sign-in window, added the same day) is small and independent: it can be done any time, ideally right after F2. F8 (no coarse position shown during a refresh, added 2026-12-11) goes right after F2 and shares its acceptance rule.
 
 ## F1. Make the diagnostic log and the export usable, and measure the battery
 - **Goal:** the next export must let us prove where the battery goes and why the phone sleeps overnight. Today it cannot.
@@ -99,6 +99,19 @@ Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported
   - [ ] F7-5. Check that the "Page from: <host>" line (privacy feature: shows which host is displayed) stays visible and readable after the redesign.
   - [ ] F7-6. Re-run checklist item s1 (sign-out then sign-in) after the change; add screenshots to the agent's report.
 - **Done when:** the owner signs in on the Fairphone with nothing cut and nothing overlapping, and every button on the screen works.
+
+## F8. Coarse locations must not be displayed during a refresh (owner feedback, 2026-12-11)
+- **Goal:** only the definitive position is shown. While a refresh is in progress and the first fixes are coarse (a very large accuracy circle), the map keeps the older position and replaces it only when a refined fix arrives.
+- **What the owner sees:** during a refresh the point jumps to a coarse position with a huge accuracy circle, then jumps again when the good fix arrives.
+- **Where:** `ui/MapActivity.kt` around lines 880 to 915 draws each provisional (not yet qualified) fix "like a normal point" with a larger circle, and each new provisional fix replaces the previous one. Qualification is in `location/LocationProvider.kt` (`isQualified`, `keepBest`, `goodAccuracyM` = 20 m, `locationMaxWaitMs` = 5 s). The display rule for the stored/shared position is in `location/PositionPolicy.kt`.
+- **Tasks**
+  - [ ] F8-1. Do not draw provisional fixes at all: during a refresh keep showing the last definitive position (with a small "refreshing…" indication, not a moving point). Replace it only when a qualified fix arrives, or when the wait ends and the best fix is still acceptable under a clear rule.
+  - [ ] F8-2. Define "coarse": for example accuracy above `goodAccuracyM` (20 m) is provisional; accuracy above about 100 m is never shown, even as a last resort. If the wait ends with no acceptable fix, keep the old position and say so ("no precise position yet, last known: 14:32").
+  - [ ] F8-3. Check that provisional or coarse fixes are never published to the group or to the solo backup (`pos.bin`): only definitive positions are uploaded. Fix if they are.
+  - [ ] F8-4. The same rule in the desktop viewer (see V-F3): never draw a coarse circle as the current position when a more recent but worse fix exists.
+  - [ ] F8-5. Test with a replayed sequence: coarse fix (8,000 m), coarse fix (500 m), good fix (6 m). Expected display: old position, old position, new position (never the first two).
+- **Relation to F2:** F2 removes false positions from the stored trace; F8 removes them from what is shown live. Both rely on the same acceptance rule, so do F8 right after F2 and share the code.
+- **Done when:** during a refresh on the owner's phone the point never jumps to a coarse position; it only moves once, to the refined one.
 
 ---
 
