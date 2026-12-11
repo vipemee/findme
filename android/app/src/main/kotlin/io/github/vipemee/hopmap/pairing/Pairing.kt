@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import io.github.vipemee.hopmap.auth.SecureStore
 import io.github.vipemee.hopmap.sync.SoloSync
+import io.github.vipemee.hopmap.sync.ViewerCopyPlan
 import io.github.vipemee.hopmap.util.LogFile
 import io.github.vipemee.hopmap.webdav.DavCredentials
 import io.github.vipemee.hopmap.webdav.WebDavClient
@@ -314,18 +315,63 @@ object Pairing {
      * Called from the sync cycles: re-seals keystore.sealed.viewer when paired and the last
      * re-seal is older than the user setting, so the desktop app stays current (spec §9).
      */
-    /** Is a viewer-copy step due? (paired and the re-seal interval elapsed). */
-    fun viewerCopyDue(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean =
-        SecureStore.loadViewerPassphrase(context) != null &&
-            nowMs - SecureStore.loadViewerResealedAt(context) >= SecureStore.loadViewerResealIntervalMs(context)
+    /** Which viewer-copy step is due now (see [ViewerCopyPlan]); cheap: no disk read of the trace. */
+    private fun viewerStep(context: Context, nowMs: Long): ViewerCopyPlan.Step {
+        val covered = SecureStore.loadViewerCoveredIso(context)
+        val lastPos = SecureStore.loadOwnLastPosition(context)?.let {
+            runCatching { JSONObject(it).optJSONObject("properties")?.optString("timestamp", "") }.getOrNull()
+        } ?: ""
+        return ViewerCopyPlan.next(
+            paired = SecureStore.loadViewerPassphrase(context) != null,
+            deltaEnabled = SecureStore.loadViewerDeltaEnabled(context),
+            nowMs = nowMs,
+            lastBaseMs = SecureStore.loadViewerResealedAt(context),
+            lastUploadMs = maxOf(SecureStore.loadViewerResealedAt(context), SecureStore.loadViewerLastUploadAt(context)),
+            baseId = SecureStore.loadViewerBaseId(context),
+            newPoints = lastPos.isNotEmpty() && lastPos > covered,
+            resealIntervalMs = SecureStore.loadViewerResealIntervalMs(context),
+            baseIntervalMs = SecureStore.loadViewerBaseIntervalMs(context),
+            deltaMinIntervalMs = SecureStore.loadViewerDeltaMinIntervalMs(context),
+        )
+    }
 
+    /** Is a viewer-copy step due? (paired and the base or a delta is due). */
+    fun viewerCopyDue(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean =
+        viewerStep(context, nowMs) != ViewerCopyPlan.Step.NONE
+
+    /**
+     * Called from the upload slot. F9-4: the whole base is re-sealed rarely (hourly with deltas OFF,
+     * daily with deltas ON), and with deltas ON new points go out as small delta files in between.
+     * Neither carries the raw trace (F9-3).
+     */
     fun resealViewerIfDue(context: Context, solo: SoloSync) {
         val passphrase = SecureStore.loadViewerPassphrase(context) ?: return
         val now = System.currentTimeMillis()
-        if (!viewerCopyDue(context, now)) return
+        val step = viewerStep(context, now)
+        if (step == ViewerCopyPlan.Step.NONE) return
         runCatching {
-            solo.publishSealedTraceAs(context, passphrase, VIEWER_SEALED_NAME)
-            SecureStore.saveViewerResealedAt(context, now)
-        }.onFailure { LogFile.log(TAG, "viewer re-seal failed: ${LogFile.brief(it)}") }
+            if (step == ViewerCopyPlan.Step.BASE) {
+                val useDelta = SecureStore.loadViewerDeltaEnabled(context)
+                val baseId = if (useDelta) now.toString() else null
+                val covered = solo.publishSealedTraceAs(context, passphrase, VIEWER_SEALED_NAME, baseId)
+                SecureStore.saveViewerResealedAt(context, now)
+                SecureStore.saveViewerLastUploadAt(context, now)
+                SecureStore.saveViewerCoveredIso(context, covered)
+                if (useDelta) {
+                    SecureStore.saveViewerBaseId(context, now)
+                    SecureStore.saveViewerDeltaSeq(context, 0L)
+                    solo.purgeOldViewerDeltas(baseId)
+                }
+            } else {
+                val baseId = SecureStore.loadViewerBaseId(context).toString()
+                val seq = SecureStore.loadViewerDeltaSeq(context)
+                val covered = solo.publishViewerDelta(context, passphrase, baseId, seq, SecureStore.loadViewerCoveredIso(context))
+                SecureStore.saveViewerLastUploadAt(context, now)
+                if (covered != null) {
+                    SecureStore.saveViewerCoveredIso(context, covered)
+                    SecureStore.saveViewerDeltaSeq(context, seq + 1)
+                }
+            }
+        }.onFailure { LogFile.log(TAG, "viewer copy step failed: ${LogFile.brief(it)}") }
     }
 }

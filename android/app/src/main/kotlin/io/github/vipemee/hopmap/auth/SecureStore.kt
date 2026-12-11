@@ -644,8 +644,11 @@ object SecureStore {
     fun loadViewerDeltaSeq(context: Context): Long = getLongPref(context, "viewer_delta_seq", 0L)
     fun saveViewerDeltaSeq(context: Context, seq: Long) = putLongPref(context, "viewer_delta_seq", seq)
     /** Timestamp (ms) of the newest filtered point already in the viewer base or a delta. */
-    fun loadViewerCoveredTs(context: Context): Long = getLongPref(context, "viewer_covered_ts", 0L)
-    fun saveViewerCoveredTs(context: Context, ts: Long) = putLongPref(context, "viewer_covered_ts", ts)
+    fun loadViewerCoveredIso(context: Context): String = try { prefs(context).getString("viewer_covered_iso", "") ?: "" } catch (e: Exception) { "" }
+    fun saveViewerCoveredIso(context: Context, iso: String) { try { prefs(context).edit().putString("viewer_covered_iso", iso).apply() } catch (e: Exception) { Log.e(TAG, "viewer covered", e) } }
+    fun loadViewerLastUploadAt(context: Context): Long = getLongPref(context, "viewer_last_upload_at", 0L)
+    fun saveViewerLastUploadAt(context: Context, ts: Long) = putLongPref(context, "viewer_last_upload_at", ts)
+    fun loadViewerDeltaMinIntervalMs(context: Context): Long = getLongPref(context, "viewer_delta_min_interval_ms", 15 * 60_000L)
 
     fun saveFixedUploadIntervalMs(context: Context, ms: Long) {
         putLongPref(context, "fixed_upload_interval_ms", ms)

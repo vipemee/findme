@@ -117,7 +117,8 @@ re-seal:
   pairing. The `baseId` field is new and optional (viewers that do not know deltas ignore it
   and show the base: stale by up to one day).
 - DELTA: `viewer-delta/<baseId>-<seq 6 digits>.sealed` (folder created with MKCOL), one per
-  upload slot that has new filtered points, created with `If-None-Match: *`, never
+  upload slot that has new filtered points (at most one per `viewer_delta_min_interval_ms`,
+  default 15 minutes, because each file costs one 600,000-iteration key derivation), created with `If-None-Match: *`, never
   rewritten. Sealed with the same passphrase. Envelope
   `{ "v": 3, "kind": "hopmap-trace-delta", "baseId": "<id>", "seq": n, "exportedAt": "<ISO>", "filtered": [new points since the previous delta] }`.
   `seq` starts at 0 for each base. Size: only the new points (a few KB).

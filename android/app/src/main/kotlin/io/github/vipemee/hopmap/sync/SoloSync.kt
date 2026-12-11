@@ -48,6 +48,7 @@ class SoloSync private constructor(
 
         private const val TAG = "SoloSync"
         const val SOLO_FOLDER = "solo"
+        const val VIEWER_DELTA_FOLDER = "viewer-delta"
 
         /**
          * Dossier privé d'un appareil : HopMap/solo/<memberId>/ — un sous-dossier par appareil
@@ -193,16 +194,38 @@ class SoloSync private constructor(
         }
 
         // hist/ directly contains a <day>.bin file (no day subfolder in solo mode); conflict-tolerant append.
-        val histUrl = "$root/hist/${dayStamp()}.bin"
-        appendHistPoint(
-            dav, histUrl, creds,
-            Base64.encodeToString(histBlob, Base64.NO_WRAP),
-            TAG, SecureStore.loadHistAppendMaxAttempts(context),
-        )
+        writeHist(context, listOf(Base64.encodeToString(histBlob, Base64.NO_WRAP)))
 
-        LogFile.log(TAG, "solo position published (pos.bin + hist/${dayStamp()}.bin)")
+        LogFile.log(TAG, "solo position published (pos.bin + hist, layout ${SecureStore.loadHistLayout(context)})")
         } finally {
             PublishSerializer.lock.unlock()
+        }
+    }
+
+    /**
+     * History write, by the layout setting (docs/UPLOAD-LAYOUT.md). Layout 1: read-modify-write of the
+     * day file (A0-9 safe: only a real 404 means empty, If-Match). Layout 2: ONE small create-only
+     * batch file per call. The caller holds [PublishSerializer.lock].
+     */
+    private fun writeHist(context: Context, blobs: List<String>) {
+        if (blobs.isEmpty()) return
+        if (SecureStore.loadHistLayout(context) == 2) {
+            val rel = putHistBatch(dav, "$root/hist", creds, blobs, System.currentTimeMillis(), TAG)
+            LogFile.log(TAG, "hist batch written ($rel, ${blobs.size} point(s))")
+        } else {
+            appendHistPoints(dav, "$root/hist/${dayStamp()}.bin", creds, blobs, TAG, SecureStore.loadHistAppendMaxAttempts(context))
+        }
+    }
+
+    /** Points grouped by their own UTC day: one append per day file (layout 1), or batches of at most the batch cap (layout 2). */
+    private fun writeHistByDay(context: Context, byDay: Map<String, List<String>>) {
+        if (SecureStore.loadHistLayout(context) == 2) {
+            val cap = SecureStore.loadFixedUploadBatchMax(context).coerceAtLeast(1)
+            byDay.values.flatten().chunked(cap).forEach { writeHist(context, it) }
+        } else {
+            for ((day, blobs) in byDay) {
+                appendHistPoints(dav, "$root/hist/$day.bin", creds, blobs, TAG, SecureStore.loadHistAppendMaxAttempts(context))
+            }
         }
     }
 
@@ -224,9 +247,7 @@ class SoloSync private constructor(
                 val blob = engine.encryptApplicationMessage(io.github.vipemee.hopmap.util.Padding.padJson(g, bucket).toByteArray(Charsets.UTF_8))
                 byDay.getOrPut(day) { mutableListOf() }.add(Base64.encodeToString(blob, Base64.NO_WRAP))
             }
-            for ((day, blobs) in byDay) {
-                appendHistPoints(dav, "$root/hist/$day.bin", creds, blobs, TAG, SecureStore.loadHistAppendMaxAttempts(context))
-            }
+            writeHistByDay(context, byDay)
             // F9-1 + F9-5: pos.bin = the latest definitive position, written only when it is newer than
             // the last published one (an unchanged position is not re-uploaded).
             if (current != null) {
@@ -286,15 +307,15 @@ class SoloSync private constructor(
             for (i in 0 until local.length()) {
                 val f = local.optJSONObject(i) ?: continue
                 if (f.isNull("geometry")) continue // trace event, not a position
+                // F9-3: never upload a rejected, provisional or coarse point (traces older than F2 may hold some).
+                if (!UploadEnvelope.uploadable(f, SecureStore.loadMaxAccuracyM(context).toDouble())) continue
                 val tsMs = io.github.vipemee.hopmap.location.PositionPolicy.timestampMs(f.toString())
                 val day = if (tsMs > 0) sdf.format(Date(tsMs)) else dayStamp()
                 val blob = engine.encryptApplicationMessage(f.toString().toByteArray(Charsets.UTF_8))
                 byDay.getOrPut(day) { mutableListOf() }.add(Base64.encodeToString(blob, Base64.NO_WRAP))
                 n++
             }
-            for ((day, blobs) in byDay) {
-                appendHistPoints(dav, "$root/hist/$day.bin", creds, blobs, TAG, SecureStore.loadHistAppendMaxAttempts(context))
-            }
+            writeHistByDay(context, byDay)
         } finally {
             PublishSerializer.lock.unlock()
         }
@@ -351,17 +372,12 @@ class SoloSync private constructor(
         }
 
         // 2. Decryptable server points (published before the state restore, or another device).
-        for (e in dav.list("$root/hist", creds)) {
-            if (e.isCollection || !e.href.endsWith(".bin")) continue
-            val day = e.href.substringAfterLast('/').removeSuffix(".bin")
-            val dayStart = try {
-                sdf.parse(day)?.time
-            } catch (_: Exception) {
-                null
-            }
-            if (dayStart != null && cutoff > 0 && dayStart < cutoff) continue
+        // Both layouts (docs/UPLOAD-LAYOUT.md): legacy day files and layout-2 batch files; points are
+        // keyed by timestamp, so a day present in both layouts merges without duplicates.
+        for (href in listHistFiles(dav, "$root/hist", creds, cutoff)) {
+            val day = href.substringAfterLast('/').removeSuffix(".bin")
             try {
-                val dayFile = JSONObject(String(dav.get(e.href, creds), Charsets.UTF_8))
+                val dayFile = JSONObject(String(dav.get(href, creds), Charsets.UTF_8))
                 val points = dayFile.optJSONArray("points") ?: continue
                 for (i in 0 until points.length()) {
                     try {
@@ -399,47 +415,69 @@ class SoloSync private constructor(
      * desktop-pairing flow to publish a viewer copy (keystore.sealed.viewer) sealed with a
      * fresh pairing passphrase, leaving the phone's original keystore.sealed untouched.
      */
-    fun publishSealedTraceAs(context: Context, passphrase: String, fileName: String) {
-        fun byTs(loader: () -> JSONArray): JSONArray {
-            val map = sortedMapOf<String, JSONObject>()
-            val trace = loader()
-            for (i in 0 until trace.length()) {
-                val f = trace.optJSONObject(i) ?: continue
-                val ts = f.optJSONObject("properties")?.optString("timestamp", "") ?: ""
-                if (ts.isNotEmpty()) map[ts] = f
-            }
-            return JSONArray(map.values.toList())
-        }
-        // v2 envelope: BOTH histories — "filtered" (displayed trace, PositionPolicy applied)
-        // and "raw" (every measurement). The current position is folded into "filtered".
-        val filtered = byTs { SecureStore.loadOwnTrace(context) }.also { arr ->
-            SecureStore.loadOwnLastPosition(context)?.let {
-                runCatching { JSONObject(it) }.getOrNull()?.let { f ->
-                    val ts = f.optJSONObject("properties")?.optString("timestamp", "") ?: ""
-                    if (ts.isNotEmpty()) {
-                        val map = sortedMapOf<String, JSONObject>()
-                        for (i in 0 until arr.length()) {
-                            val e = arr.optJSONObject(i) ?: continue
-                            val ets = e.optJSONObject("properties")?.optString("timestamp", "") ?: ""
-                            if (ets.isNotEmpty()) map[ets] = e
-                        }
-                        map[ts] = f
-                        while (arr.length() > 0) arr.remove(0)
-                        for (v in map.values) arr.put(v)
-                    }
-                }
-            }
-        }
-        val raw = byTs { SecureStore.loadOwnTraceRaw(context) }
-        val envelope = JSONObject()
-            .put("v", 2)
-            .put("kind", "hopmap-trace")
-            .put("exportedAt", GroupRepository.isoNow())
-            .put("filtered", filtered)
-            .put("raw", raw)
+    fun publishSealedTraceAs(context: Context, passphrase: String, fileName: String, baseId: String? = null): String {
+        // F9-3: ONLY the filtered trace leaves the phone (accepted points + the displayed current
+        // position). The raw trace stays on the phone; the envelope has no "raw" key at all.
+        val filtered = UploadEnvelope.filtered(
+            SecureStore.loadOwnTrace(context),
+            SecureStore.loadOwnLastPosition(context)?.let { runCatching { JSONObject(it) }.getOrNull() },
+            SecureStore.loadMaxAccuracyM(context).toDouble(),
+        )
+        val envelope = UploadEnvelope.base(filtered, GroupRepository.isoNow(), baseId)
+        check(!UploadEnvelope.containsRaw(envelope)) { "a raw trace must never be uploaded" }
         val sealed = io.github.vipemee.hopmap.mls.SealedKey.seal(io.github.vipemee.hopmap.util.Padding.padJson(envelope.toString(), SecureStore.loadPadBucketTrace(context)).toByteArray(Charsets.UTF_8), passphrase)
         dav.put("$root/$fileName", sealed, creds)
-        LogFile.log(TAG, "$fileName published (${sealed.size} bytes, filtered=${filtered.length()}, raw=${raw.length()})")
+        LogFile.log(TAG, "$fileName published (${sealed.size} bytes, filtered=${filtered.length()}, no raw)")
+        return newestTs(filtered)
+    }
+
+    private fun newestTs(arr: JSONArray): String {
+        var m = ""
+        for (i in 0 until arr.length()) {
+            val ts = arr.optJSONObject(i)?.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+            if (ts > m) m = ts
+        }
+        return m
+    }
+
+    /**
+     * F9-4: one delta file of the viewer copy (docs/UPLOAD-LAYOUT.md section 5): the filtered points
+     * strictly after [afterTs] (ISO timestamp), sealed with the same passphrase, created once as
+     * `viewer-delta/<baseId>-<seq 6 digits>.sealed` (If-None-Match, never rewritten). Returns the
+     * newest timestamp now covered, or null when there is nothing new (no request is made).
+     */
+    @Throws(Exception::class)
+    fun publishViewerDelta(context: Context, passphrase: String, baseId: String, seq: Long, afterTs: String): String? {
+        val filtered = UploadEnvelope.filtered(
+            SecureStore.loadOwnTrace(context),
+            SecureStore.loadOwnLastPosition(context)?.let { runCatching { JSONObject(it) }.getOrNull() },
+            SecureStore.loadMaxAccuracyM(context).toDouble(),
+            afterTs,
+        )
+        if (filtered.length() == 0) return null
+        val envelope = UploadEnvelope.delta(filtered, GroupRepository.isoNow(), baseId, seq)
+        check(!UploadEnvelope.containsRaw(envelope)) { "a raw trace must never be uploaded" }
+        val sealed = io.github.vipemee.hopmap.mls.SealedKey.seal(io.github.vipemee.hopmap.util.Padding.padJson(envelope.toString(), SecureStore.loadPadBucketTrace(context)).toByteArray(Charsets.UTF_8), passphrase)
+        val url = "$root/$VIEWER_DELTA_FOLDER/$baseId-${"%06d".format(seq)}.sealed"
+        try {
+            dav.putConditional(url, sealed, creds, ifMatch = null)
+        } catch (e: WebDavClient.ConflictException) {
+            dav.mkcol("$root/$VIEWER_DELTA_FOLDER", creds)
+            dav.putConditional(url, sealed, creds, ifMatch = null)
+        }
+        LogFile.log(TAG, "viewer delta $seq published (${sealed.size} bytes, ${filtered.length()} point(s))")
+        return newestTs(filtered)
+    }
+
+    /** Deletes the delta files of bases other than [keepBaseId] (best effort, after a new base was written). */
+    fun purgeOldViewerDeltas(keepBaseId: String?) {
+        runCatching {
+            for (e in dav.list("$root/$VIEWER_DELTA_FOLDER", creds)) {
+                if (e.isCollection) continue
+                val name = e.href.substringAfterLast('/')
+                if (name.endsWith(".sealed") && (keepBaseId == null || !name.startsWith("$keepBaseId-"))) runCatching { dav.delete(e.href, creds) }
+            }
+        }
     }
 
     /**
@@ -457,6 +495,7 @@ class SoloSync private constructor(
             if (!e.isCollection) runCatching { dav.delete(e.href, creds) }
         }
         runCatching { dav.delete("$root/hist", creds) }
+        runCatching { dav.delete("$root/$VIEWER_DELTA_FOLDER", creds) }
         LogFile.log(TAG, "server-side solo trace fully deleted (pos.bin, keystore.sealed[.viewer], hist/)")
     }
 
@@ -473,18 +512,13 @@ class SoloSync private constructor(
 
         if (retentionDays <= 0) return
         val cutoff = System.currentTimeMillis() - retentionDays * 24L * 60 * 60 * 1000
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+        // Both layouts: a legacy day file, or a layout-2 day folder (one DELETE removes its batches).
         for (e in dav.list("$root/hist", creds)) {
-            if (e.isCollection || !e.href.endsWith(".bin")) continue
-            val day = e.href.substringAfterLast('/').removeSuffix(".bin")
-            val dayStart = try {
-                sdf.parse(day)?.time
-            } catch (_: Exception) {
-                null
-            }
-            if (dayStart != null && dayStart < cutoff) {
+            val name = e.href.trimEnd('/').substringAfterLast('/')
+            val dayStart = histDayOf(name) ?: continue
+            if (dayStart < cutoff) {
                 dav.delete(e.href, creds)
-                LogFile.log(TAG, "hist/$day purged (retention ${retentionDays} d)")
+                LogFile.log(TAG, "hist/$name purged (retention ${retentionDays} d)")
             }
         }
     }
