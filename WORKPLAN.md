@@ -17,7 +17,7 @@ How findings were verified:
 # PRIORITY 0 — Field feedback from 3 days of beta use (2026-12-11)
 
 **These items come BEFORE everything else in this file. Group management work is paused until they are done.**
-Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported `hopmap-backup-1797013716572.json` (3.8 MB). Analysis by the manager, 2026-12-11. Numbers below are from that file. Order of work: F1, F2, F3, F4, F5, F6 (decided by the owner: measure first, then data quality). F7 (sign-in window, added the same day) is small and independent: it can be done any time, ideally right after F2. F8 (no coarse position shown during a refresh, added 2026-12-11) goes right after F2 and shares its acceptance rule. F9 (recording separated from uploading, filtered trace only, added 2026-12-11) is the core of F3 and is done together with it, after F1.
+Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported `hopmap-backup-1797013716572.json` (3.8 MB). Analysis by the manager, 2026-12-11. Numbers below are from that file. Order of work: F1, F2, F3, F4, F5, F6 (decided by the owner: measure first, then data quality). F7 (sign-in window, added the same day) is small and independent: it can be done any time, ideally right after F2. F8 (no coarse position shown during a refresh, added 2026-12-11) goes right after F2 and shares its acceptance rule. F9 (recording separated from uploading, filtered trace only, added 2026-12-11) is the core of F3 and is done together with it, after F1. F10 (explain why a position is not updated: "probably here, still since 22:30", added 2026-12-11) comes after F9 and F6, because it uses the 5-minute scheduler and the watch request.
 
 ## F1. Make the diagnostic log and the export usable, and measure the battery
 - **Goal:** the next export must let us prove where the battery goes and why the phone sleeps overnight. Today it cannot.
@@ -147,6 +147,33 @@ Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported
   - [ ] F9-7. Counters (F1): bytes uploaded per day, requests per upload, uploads per day, by kind (position, history, viewer copy, check). Target to confirm with the owner: well under 5 MB a day of upload traffic for a normal day.
 - **Relation to other items:** replaces and widens F3-1. Needed by F6 (the watch check rides on the 5-minute scheduler) and F4-5. Do F1 first, then F9 together with F3.
 - **Done when:** on a normal day the phone does at most 288 small uploads (and fewer when nothing changed), no uploaded file contains raw measurements, no file is rewritten whole, and the F1 counters show the data and battery numbers.
+
+## F10. Explain why a position is not updated: "probably here, it is still" (owner, 2026-12-11)
+- **Goal:** when someone asks for another user's position and it has not been updated, the answer says why in plain words, and above all "this person is most probably here, because the phone has been still since 22:30" instead of a bare old time.
+- **What is knowable (design principle):** only the phone knows why it is quiet, and it can say so only while it can still talk to Murena. So the phone must TELL its status in advance and at the last moment; the viewer must then interpret silence against what the phone announced. Silence alone can never separate "offline", "powered off" and "app killed": say so honestly.
+- **Status the phone publishes, inside the already encrypted position payload (Murena never sees it):**
+  - movement state (still, walking, vehicle) and since when it has been still;
+  - time of the last real fix (exists: `last_fix_ts`) and the quality of that fix;
+  - **declared quiet period:** "next news within at most N minutes" (for example 5 while moving or watched, 30 or more while still at night). Silence longer than declared is then an anomaly, not normal sleep;
+  - whether location is on and permitted, and a reason code if recording is paused (user switch, permission revoked, location off);
+  - battery level and charging (optional, per-group switch, default off for privacy; useful as "last known battery 3%");
+  - current mode (normal, watched, night) and app version.
+- **Last-gasp and recovery events** (sent when possible): battery low (for example 5%), shutdown, location turned off or permission revoked, app restarted. After a loss of network the phone reports on reconnect "offline from 14:02 to 14:20".
+- **What the person asking sees (viewer and phone map)**
+  - Still and as announced: "Probably here: still since 22:30. Checked 05:12, next news expected by 05:42."
+  - Moving and fresh: "Moving, updated 20 s ago."
+  - Overdue (silence longer than declared): "No news since 14:02 (expected every 5 min). Last known: moving at 40 km/h, battery 41%: may be in a tunnel or without network. Do not assume this is the current position." If the last state was "still", the same line says "last known still at this place".
+  - Location off or paused (reported by the phone): "Location is switched off on this phone since 09:10."
+  - After a watch request (F6): "Request sent at 14:03; the phone checks at the latest every 5 min", then "Answered at 14:06" or "No answer after 10 min", followed by the reasons above.
+- **Tasks**
+  - [ ] F10-1. Specify the status fields and the declared-quiet-period rule in the shared contract (JSON inside the existing encrypted payload, optional fields so old phones and old viewers still work); mirror in the viewer workplan (V-F9).
+  - [ ] F10-2. Phone: fill the status from the movement state machine, the location settings and permission, and the battery; publish it with the 5-minute scheduler (F9) and on every state change. A still phone sends one small update that says "still, next news within 30 min" and then stays quiet.
+  - [ ] F10-3. Phone: last-gasp and recovery events (battery low, shutdown broadcast, location off, permission revoked, reconnect after offline period). Test each on the dev phone with the real broadcasts and settings.
+  - [ ] F10-4. Phone map and viewer: the sentences above, computed from the status and the age of the last news, with a visible difference between "as announced", "overdue" and "reported problem". Wording reviewed with the owner; never claim more certainty than the data gives.
+  - [ ] F10-5. Group privacy switch for the status details (battery and mode) and a note in the privacy documentation: what each member can learn about the others.
+  - [ ] F10-6. Tests with synthetic histories: still overnight (quiet as declared), tunnel (overdue while moving), location switched off (reported), battery death (last gasp then silence), old phone without status (falls back to today's "last seen").
+- **Relation to other items:** F5 (long gaps while still) is the same story seen from the owner's own trace: the "still here" marker there and the status here share one model. F6 supplies the request, F9 the scheduler. Depends on F1 (the declared interval must match what Android really allows at night).
+- **Done when:** for each case in the list, the owner (as the asker) sees the matching sentence, and an overnight still phone is shown as "probably here, still since …" and not as a stale position.
 
 ---
 
