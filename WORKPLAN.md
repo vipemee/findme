@@ -17,7 +17,7 @@ How findings were verified:
 # PRIORITY 0 — Field feedback from 3 days of beta use (2026-12-11)
 
 **These items come BEFORE everything else in this file. Group management work is paused until they are done.**
-Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported `hopmap-backup-1797013716572.json` (3.8 MB). Analysis by the manager, 2026-12-11. Numbers below are from that file. Order of work: F1, F2, F3, F4, F5, F6 (decided by the owner: measure first, then data quality).
+Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported `hopmap-backup-1797013716572.json` (3.8 MB). Analysis by the manager, 2026-12-11. Numbers below are from that file. Order of work: F1, F2, F3, F4, F5, F6 (decided by the owner: measure first, then data quality). F7 (sign-in window, added the same day) is small and independent: it can be done any time, ideally right after F2.
 
 ## F1. Make the diagnostic log and the export usable, and measure the battery
 - **Goal:** the next export must let us prove where the battery goes and why the phone sleeps overnight. Today it cannot.
@@ -83,6 +83,22 @@ Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported
 ## F6. Brainstorm to settle (no code before the owner decides)
 - How Google Maps location sharing and Find My Device work, and what HopMap can copy without Google: sleep fully when still and wake on the significant-motion sensor (already used); reuse fixes other apps requested (partly done); record often but upload rarely; optional wake-up on demand through UnifiedPush (for example ntfy) when a group member opens the map; skip the crowd-sourced Bluetooth finding network.
 - Decision needed from the owner after F3: which of these to add, if any.
+
+## F7. Murena sign-in window: layout and buttons (owner feedback, 2026-12-11)
+- **Goal:** the sign-in window looks clean and finished: nothing cut off, nothing covering the Murena page, and every button does something useful.
+- **What the owner sees (Fairphone 6, Android 16)**
+  - Part of the text is cut.
+  - The top section (the HopMap header with the "Page from: <host>" line and the buttons) is drawn over the Murena logo of the web page.
+  - The "open in a browser" and "cancel" buttons: the owner is not sure they are useful, because "open in a browser" fails anyway when tried.
+- **Where:** `auth/LoginFlowActivity.kt`. The whole screen is built in code (about lines 95 to 210: a root layout with padding, a cancel button, continue and "external browser" buttons, the "Page from" label from `login_page_host`, and a `WebView`). There is no XML layout and no handling of system bars. On Android 15 and newer the app is drawn edge to edge, so the header and the page can slide under the status bar or over each other. This is the likely cause, to be confirmed on the device.
+- **Tasks**
+  - [ ] F7-1. Reproduce on the dev phone with screenshots (`adb shell screencap`), at normal and large font sizes, portrait and landscape. Note exactly which texts are cut and where the header overlaps the page.
+  - [ ] F7-2. Fix the layout: handle the system-bar insets (padding for the status and navigation bars), keep the header above the `WebView` (not over it), and let long texts wrap or scroll instead of being cut. Prefer an XML layout or a clearly structured one over code-built views.
+  - [ ] F7-3. Investigate why "open in a browser" fails (see the intent at `Intent.ACTION_VIEW` with `loginUrl`: no browser installed, the flow needs the in-app session, or the login poll breaks when the browser is used). Then decide: fix it, or remove the button. The owner's rule: no dead buttons.
+  - [ ] F7-4. Review the "cancel" button: keep it only if it clearly stops the flow and returns to the Account screen (it must not leave a half-finished sign-in). Give it a clear label and place it where the owner expects it (top corner or back arrow).
+  - [ ] F7-5. Check that the "Page from: <host>" line (privacy feature: shows which host is displayed) stays visible and readable after the redesign.
+  - [ ] F7-6. Re-run checklist item s1 (sign-out then sign-in) after the change; add screenshots to the agent's report.
+- **Done when:** the owner signs in on the Fairphone with nothing cut and nothing overlapping, and every button on the screen works.
 
 ---
 
