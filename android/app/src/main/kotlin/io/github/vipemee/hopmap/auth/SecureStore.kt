@@ -866,6 +866,58 @@ object SecureStore {
     fun saveLastCycleTs(context: Context, ts: Long) = putLongPref(context, KEY_LAST_CYCLE_TS, ts)
     fun loadLastCycleTs(context: Context): Long = getLongPref(context, KEY_LAST_CYCLE_TS, 0L)
 
+    // ---- F5: long gaps while stopped -------------------------------------------------------
+
+    /** F5-3: the sync alarm runs the cycle itself when the foreground service is overdue by more than this (default 120 s). */
+    fun loadServiceOverdueGraceMs(context: Context): Long = getLongPref(context, "service_overdue_grace_ms", 120_000L)
+    fun saveServiceOverdueGraceMs(context: Context, ms: Long) = putLongPref(context, "service_overdue_grace_ms", ms)
+
+    /** F5-2: a sync alarm delivered later than this after its scheduled time counts as late (default 120 s). */
+    fun loadAlarmLateMs(context: Context): Long = getLongPref(context, "alarm_late_ms", 120_000L)
+
+    /** F5-2: a trace point that stood still at least this long shows "Stayed here from .. to .." (default 10 min). */
+    fun loadTraceStayMinMs(context: Context): Long = getLongPref(context, "trace_stay_min_ms", 600_000L)
+
+    /** The same skip reason is logged again only after this long (default 1 h). */
+    fun loadSkipRepeatMs(context: Context): Long = getLongPref(context, "skip_repeat_ms", 3_600_000L)
+
+    /** Retry delay of the sync alarm while a fix is overdue (default 60 s). */
+    fun loadOverdueRetryMs(context: Context): Long = getLongPref(context, "overdue_retry_ms", 60_000L)
+
+    /** F5-5: also arm the exact alarm (alarm icon) while stopped. Default OFF; the cheapest fix if Doze delays the wake-ups. */
+    fun loadStoppedAlarmClock(context: Context): Boolean = getBoolPref(context, "stopped_alarm_clock", false)
+    fun saveStoppedAlarmClock(context: Context, on: Boolean) {
+        try { prefs(context).edit().putBoolean("stopped_alarm_clock", on).apply() } catch (e: Exception) { Log.e(TAG, "stopped alarm clock", e) }
+    }
+
+    /** When the next sync alarm was asked to fire (epoch ms): the lateness of a delivery is "now minus this". */
+    fun saveAlarmScheduledTs(context: Context, ts: Long) = putLongPref(context, "alarm_scheduled_ts", ts)
+    fun loadAlarmScheduledTs(context: Context): Long = getLongPref(context, "alarm_scheduled_ts", 0L)
+
+    /** Last cycle skipped on purpose: a reason code from [io.github.vipemee.hopmap.location.GapReason] and when. */
+    fun saveCycleSkip(context: Context, reason: String, ts: Long) {
+        try { prefs(context).edit().putString("last_skip_reason", reason).putLong("last_skip_ts", ts).apply() } catch (e: Exception) { Log.e(TAG, "skip", e) }
+    }
+    fun loadSkipReason(context: Context): String? = try { prefs(context).getString("last_skip_reason", null) } catch (e: Exception) { null }
+    fun loadSkipTs(context: Context): Long = getLongPref(context, "last_skip_ts", 0L)
+
+    /** The reason of the gap that ended with the current cycle: stamped once on the first point after the gap. */
+    fun savePendingGapReason(context: Context, reason: String?) {
+        try { prefs(context).edit().apply { if (reason == null) remove("pending_gap_reason") else putString("pending_gap_reason", reason) }.apply() } catch (e: Exception) { Log.e(TAG, "gap reason", e) }
+    }
+    /** Reads and clears the pending gap reason. */
+    fun takeGapReason(context: Context): String? = try {
+        val r = prefs(context).getString("pending_gap_reason", null)
+        if (r != null) prefs(context).edit().remove("pending_gap_reason").apply()
+        r
+    } catch (e: Exception) { null }
+
+    /** Declared quiet period last logged ("stopped 15-30 min"): the event is written again only when it changes. */
+    fun loadQuietDeclared(context: Context): String = try { prefs(context).getString("quiet_declared", "") ?: "" } catch (e: Exception) { "" }
+    fun saveQuietDeclared(context: Context, v: String) {
+        try { prefs(context).edit().putString("quiet_declared", v).apply() } catch (e: Exception) { Log.e(TAG, "quiet", e) }
+    }
+
     /** hopmap.log size cap before rotation to hopmap.log.old. */
     fun loadLogMaxBytes(context: Context): Long = getLongPref(context, KEY_LOG_MAX_BYTES, 2_097_152L)
 

@@ -21,6 +21,12 @@ class AlarmPolicyTest {
         }
     }
 
+    @Test fun theAdvancedSettingOrAWatchRequestBringsTheExactAlarmBackWhileStopped() {
+        assertTrue(AlarmPolicy.decide(MovementState.STOPPED, true, stoppedExact = true).alarmClock)
+        assertTrue(AlarmPolicy.decide(MovementState.STOPPED, true, watched = true).alarmClock)
+        assertFalse(AlarmPolicy.decide(MovementState.STOPPED, false, stoppedExact = true, watched = true).alarmClock)
+    }
+
     @Test fun theSettingTurnsTheExactAlarmOffEverywhere() {
         for (s in MovementState.values()) assertFalse(AlarmPolicy.decide(s, false).alarmClock)
     }

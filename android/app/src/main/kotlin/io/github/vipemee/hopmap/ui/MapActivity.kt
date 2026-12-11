@@ -1248,7 +1248,18 @@ class MapActivity : AppCompatActivity() {
                     .strokeColor(0x9933AAFF.toInt())
             )
         }
-        binding.tvTraceTime.text = if (accLabel != null) "$icon$ts  $accLabel" else "$icon$ts"
+        // F5-2: say that the phone stayed here, and why a gap came before this point, instead of a hole.
+        val stay = io.github.vipemee.hopmap.trace.TraceNotes.stay(p, SecureStore.loadTraceStayMinMs(this))
+        val reason = io.github.vipemee.hopmap.trace.TraceNotes.gapReason(p)?.let { code ->
+            val id = resources.getIdentifier(io.github.vipemee.hopmap.trace.TraceNotes.gapReasonKey(code), "string", packageName)
+            if (id != 0) getString(R.string.trace_gap_reason, getString(id)) else null
+        }
+        val head = if (accLabel != null) "$icon$ts  $accLabel" else "$icon$ts"
+        binding.tvTraceTime.text = listOfNotNull(
+            head,
+            stay?.let { getString(R.string.trace_stay, formatLocalTs(p?.optString("timestamp", "") ?: ""), formatLocalTs(p?.optString("replaced_timestamp", "") ?: "")) },
+            reason,
+        ).joinToString("\n")
     }
 
     /**

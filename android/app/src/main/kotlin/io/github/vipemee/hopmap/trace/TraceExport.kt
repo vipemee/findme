@@ -52,7 +52,7 @@ object TraceExport {
 
     /**
      * Simplified copy of a time-ordered feature list. Always kept: first and last, both sides of a
-     * time gap longer than [keepGapMs], features with a `gap_movement` property, features without a
+     * time gap longer than [keepGapMs], features with a `gap_movement` or `gap_reason` property, features without a
      * position (events) and `provisional` or `rejected` ones. [toleranceM] <= 0 keeps everything.
      */
     fun thinFiltered(features: List<JSONObject>, toleranceM: Double, keepGapMs: Long): List<JSONObject> {
@@ -65,7 +65,7 @@ object TraceExport {
         for (i in 0 until n) {
             val f = features[i]
             val props = f.optJSONObject("properties")
-            if (f.isNull("geometry") || props?.has("gap_movement") == true || props?.has("provisional") == true || props?.has("rejected") == true) forced[i] = true
+            if (f.isNull("geometry") || props?.has("gap_movement") == true || props?.has("gap_reason") == true || props?.has("provisional") == true || props?.has("rejected") == true) forced[i] = true
             val t = TraceStore.parseTs(props?.optString("timestamp", "") ?: "")
             if (t != null) {
                 if (prevTime != Long.MIN_VALUE && t - prevTime > keepGapMs) { forced[i] = true; if (i > 0) forced[i - 1] = true }

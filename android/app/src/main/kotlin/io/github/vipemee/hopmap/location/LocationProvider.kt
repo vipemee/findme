@@ -301,10 +301,11 @@ object LocationProvider {
      * "movement" = the movement state (stopped/walking/vehicle) at acquisition time, so a
      * clicked point can show a motion-type icon.
      */
-    fun stampGeoJson(geojson: String, intervalMs: Long?, provisional: Boolean = false, movement: String? = null, steps: Long? = null, gapMovement: String? = null): String {
+    fun stampGeoJson(geojson: String, intervalMs: Long?, provisional: Boolean = false, movement: String? = null, steps: Long? = null, gapMovement: String? = null, gapReason: String? = null): String {
         return try {
             val o = JSONObject(geojson)
             val p = o.optJSONObject("properties") ?: JSONObject().also { o.put("properties", it) }
+            if (gapReason != null) p.put("gap_reason", gapReason)
             if (intervalMs != null && intervalMs > 0) p.put("sampling_interval_ms", intervalMs)
             if (provisional) p.put("provisional", true)
             if (movement != null) p.put("movement", movement)

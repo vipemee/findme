@@ -643,6 +643,18 @@ class SettingsActivity : AppCompatActivity() {
                 uiScope.launch(Dispatchers.IO) { SecureStore.saveViewerDeltaEnabled(this@SettingsActivity, on) }
             }
         })
+        // F5-5: exact wake-ups while stopped (default off): the cheapest fix if sleep mode delays the checks.
+        container.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = getString(R.string.set_stopped_alarm_clock)
+            textSize = 14f
+            isChecked = SecureStore.loadStoppedAlarmClock(this@SettingsActivity)
+            setOnCheckedChangeListener { _, on ->
+                uiScope.launch(Dispatchers.IO) {
+                    SecureStore.saveStoppedAlarmClock(this@SettingsActivity, on)
+                    io.github.vipemee.hopmap.sync.SyncScheduler.enqueue(this@SettingsActivity)
+                }
+            }
+        })
         container.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
             text = getString(R.string.set_vehicle_continuous)
             textSize = 14f

@@ -45,6 +45,11 @@ class SyncReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         val cycle = CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
             try {
+                // F5: what the stored schedule said BEFORE the safety net below touches it: when the
+                // fix was due, and when this very alarm was meant to fire (its delivery delay).
+                val receivedAt = System.currentTimeMillis()
+                val fixDueBefore = SecureStore.loadNextFixDueTs(appContext)
+                val alarmLateMs = (receivedAt - SecureStore.loadAlarmScheduledTs(appContext)).coerceAtLeast(0L)
                 // Safety net scheduled FIRST, before ANY other disk/Keystore I/O: if the process
                 // is killed mid-cycle (ANR "close"), the consumed alarm is already replaced.
                 SyncScheduler.enqueue(appContext)
@@ -57,13 +62,28 @@ class SyncReceiver : BroadcastReceiver() {
                 // The foreground service runs its own loop in this process: the alarm is only its
                 // safety net (re-armed every service cycle). Running a second, concurrent cycle
                 // here would duplicate GPS + network work.
-                if (io.github.vipemee.hopmap.location.LocationForegroundService.running) {
+                // F5-3: ...unless the service is OVERDUE. Its own wait runs on the uptime clock, which
+                // stops in deep sleep, so a 15 to 30 minute wait can last for hours while the alarm,
+                // which does wake the phone, used to do nothing here (found in the owner's night data).
+                var trigger = io.github.vipemee.hopmap.location.GapReason.Trigger.ALARM
+                val action = CycleDecision.decide(
+                    serviceRunning = io.github.vipemee.hopmap.location.LocationForegroundService.running,
+                    paced = UploadPacer.enabled(appContext),
+                    fixDueBeforeMs = fixDueBefore,
+                    nowMs = receivedAt,
+                    graceMs = SecureStore.loadServiceOverdueGraceMs(appContext),
+                )
+                if (action == CycleDecision.Action.LEAVE_TO_SERVICE) {
                     LogFile.log(TAG, "alarm: foreground service running, cycle left to it")
                     return@launch
                 }
-                SecureStore.logEvent(appContext, "alarm_wake", "state=${SecureStore.loadMovementClass(appContext)}")
+                if (action == CycleDecision.Action.RUN_SERVICE_OVERDUE) {
+                    LogFile.log(TAG, "alarm: foreground service overdue by ${(receivedAt - fixDueBefore) / 1000} s, the alarm runs the cycle")
+                    trigger = io.github.vipemee.hopmap.location.GapReason.Trigger.ALARM_SERVICE_OVERDUE
+                }
+                SecureStore.logEvent(appContext, "alarm_wake", "state=${SecureStore.loadMovementClass(appContext)} late=${alarmLateMs / 1000}s")
                 val now = System.currentTimeMillis()
-                SyncScheduler.checkRecordingGap(appContext, now)
+                SyncScheduler.checkRecordingGap(appContext, now, trigger, alarmLateMs)
                 // Dedupe double delivery: the setAlarmClock and the setAndAllowWhileIdle
                 // fallback can both fire — a second cycle right after the first is skipped.
                 val sinceLast = now - SecureStore.loadLastCycleTs(appContext)
@@ -75,18 +95,21 @@ class SyncReceiver : BroadcastReceiver() {
                     // fix interval (separate user setting).
                     Heartbeat.publish(appContext)
                     SecureStore.saveNextHbDueTs(appContext, now + io.github.vipemee.hopmap.location.AdaptiveInterval.heartbeatNext(appContext))
-                } else if (UploadPacer.enabled(appContext) && now < SecureStore.loadNextFixDueTs(appContext)) {
+                } else if (action == CycleDecision.Action.SLOT_ONLY) {
                     // A1-12: this wake-up was for an upload slot only (done above): no GPS fix.
+                    // (F5: compared with the due time read BEFORE the safety net above, which used to
+                    // push the due time forward and so made every alarm look "not due": the app
+                    // closed never recorded a fix by alarm in the paced mode.)
                     LogFile.log(TAG, "alarm: upload slot only, next fix not due yet")
                 } else if (UploadPacer.enabled(appContext)) {
                     // A1-12: record only; the point waits for the next upload slot.
                     SecureStore.saveLastCycleTs(appContext, now)
                     publishCurrentIfSharing(appContext, null, null, defer = true)
                     val state = io.github.vipemee.hopmap.location.MovementState.fromLabel(SecureStore.loadMovementClass(appContext))
-                    SecureStore.saveNextFixDueTs(
-                        appContext,
-                        now + io.github.vipemee.hopmap.location.AdaptiveInterval.next(appContext, state, SecureStore.loadIntervalPresets(appContext)),
-                    )
+                    val interval = io.github.vipemee.hopmap.location.AdaptiveInterval.next(appContext, state, SecureStore.loadIntervalPresets(appContext))
+                    SecureStore.saveLastIntervalMs(appContext, interval)
+                    SecureStore.saveNextFixDueTs(appContext, now + interval)
+                    CycleNotes.noteQuiet(appContext, state)
                 } else {
                     runDaemonCycle(appContext)
                     val state =io.github.vipemee.hopmap.location.MovementState.fromLabel(SecureStore.loadMovementClass(appContext))
@@ -324,6 +347,7 @@ class SyncReceiver : BroadcastReceiver() {
                 movement = machine.state.label,
                 steps = stepsDelta,
                 gapMovement = io.github.vipemee.hopmap.location.MovementEvidence.gapClass(context, evidence),
+                gapReason = SecureStore.takeGapReason(context),
             )
             // F2 + F8: shared acceptance rule. A rejected fix stays in the RAW trace only (with
             // the reason): no displayed position, no filtered point, no upload, no queue.
@@ -383,6 +407,7 @@ class SyncReceiver : BroadcastReceiver() {
             LogFile.log(TAG, "daemon: position published (app closed)")
         } catch (e: Exception) {
             LogFile.log(TAG, "daemon: no position available: ${LogFile.brief(e)}")
+            CycleNotes.skipped(context, CycleNotes.reasonOf(e))
         }
     }
 
@@ -402,21 +427,15 @@ object SyncScheduler {
      * Logs a recording_gap event when the last recorded point is older than
      * [factor] × the expected interval — events survive log rotation, unlike hopmap.log.
      */
-    fun checkRecordingGap(context: Context, nowMs: Long = System.currentTimeMillis()) {
-        try {
-            val last = SecureStore.loadOwnLastPosition(context) ?: return
-            val lastTs = io.github.vipemee.hopmap.location.PositionPolicy.timestampMs(last)
-            if (lastTs <= 0) return
-            val interval = SecureStore.loadLastIntervalMs(context)
-            val factor = SecureStore.loadGapDetectFactor(context)
-            if (interval > 0 && nowMs - lastTs > (interval * factor).toLong()) {
-                val gapS = (nowMs - lastTs) / 1000
-                SecureStore.logEvent(context, "recording_gap", "gap=${gapS}s expected=${interval / 1000}s")
-                LogFile.log("SyncScheduler", "recording gap detected: ${gapS}s (expected ~${interval / 1000}s)")
-            }
-        } catch (e: Exception) {
-            LogFile.log("SyncScheduler", "gap check error: ${LogFile.brief(e)}")
-        }
+    fun checkRecordingGap(
+        context: Context,
+        nowMs: Long = System.currentTimeMillis(),
+        trigger: io.github.vipemee.hopmap.location.GapReason.Trigger = io.github.vipemee.hopmap.location.GapReason.Trigger.SERVICE_LOOP,
+        alarmLateMs: Long = 0L,
+    ) {
+        // F5-2: measured against the previous CYCLE (not the last stored point: a still phone keeps its
+        // point and only re-stamps it), with a reason code. Must run before the cycle time is updated.
+        CycleNotes.beginCycle(context, nowMs, trigger, alarmLateMs)
     }
 
     fun enqueue(context: Context) {
@@ -457,9 +476,14 @@ object SyncScheduler {
         )
         // Heartbeat-aware scheduling: the alarm fires at the EARLIER of the next full GPS
         // cycle and the next stopped-motion heartbeat (cheap datetime refresh, no GPS).
-        if (SecureStore.loadNextFixDueTs(context) <= now) {
-            SecureStore.saveNextFixDueTs(context, now + interval)
+        // F5: only an UNSET due time is initialised here. An overdue one is left alone (the receiver and
+        // the service compare against it); the alarm for an overdue fix is simply asked a little later.
+        var fixDue = SecureStore.loadNextFixDueTs(context)
+        if (fixDue <= 0L) {
+            fixDue = now + interval
+            SecureStore.saveNextFixDueTs(context, fixDue)
         }
+        val fixTrigger = if (fixDue > now) fixDue else now + SecureStore.loadOverdueRetryMs(context)
         val paced = UploadPacer.enabled(context)
         val hbActive = state == io.github.vipemee.hopmap.location.MovementState.STOPPED && !paced
         if (hbActive && SecureStore.loadNextHbDueTs(context) <= now) {
@@ -469,7 +493,8 @@ object SyncScheduler {
         // A1-12: also wake for the next fixed upload slot.
         // F9-1: only when there is somewhere to upload to (an account or a group).
         val slotDue = if (paced && UploadPacer.hasUploadTarget(context)) UploadPacer.nextSlot(context, now) else Long.MAX_VALUE
-        val firstTrigger = minOf(SecureStore.loadNextFixDueTs(context), hbDue, slotDue).coerceAtLeast(now + 1000L)
+        val firstTrigger = minOf(fixTrigger, hbDue, slotDue).coerceAtLeast(now + 1000L)
+        SecureStore.saveAlarmScheduledTs(context, firstTrigger) // F5: lets the receiver measure the delivery delay
         // setAlarmClock: fires even in Doze (unlike setAndAllowWhileIdle, which deep-Doze can
         // defer by tens of minutes — that caused long recording gaps). One-shot: rescheduled
         // by the receiver and by every foreground-service cycle.
@@ -480,7 +505,11 @@ object SyncScheduler {
         // the fix interval is 15 s to 2 min and Android limits inexact while-idle alarms to about
         // one per 9 minutes in Doze; it is the user setting use_alarm_clock (default on), and it is
         // cancelled (below) as soon as the phone is stopped.
-        val plan = AlarmPolicy.decide(state, SecureStore.loadUseAlarmClock(context))
+        val plan = AlarmPolicy.decide(
+            state, SecureStore.loadUseAlarmClock(context),
+            stoppedExact = SecureStore.loadStoppedAlarmClock(context),
+            watched = WatchMode.active(context, now),
+        )
         val useAlarmClock = plan.alarmClock
         if (useAlarmClock) {
             alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(firstTrigger, pending), pending)

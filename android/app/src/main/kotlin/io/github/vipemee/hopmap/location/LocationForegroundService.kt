@@ -171,8 +171,9 @@ class LocationForegroundService : Service() {
                 continue
             }
             val cycleStartTs = System.currentTimeMillis()
-            SecureStore.saveLastCycleTs(this, cycleStartTs)
+            // F5-2: the gap check compares with the PREVIOUS cycle, so it runs before the time is overwritten.
             SyncScheduler.checkRecordingGap(this, cycleStartTs)
+            SecureStore.saveLastCycleTs(this, cycleStartTs)
             var geojson: String? = null
             var accepted = false
             var thinnedUpload: List<String>? = null // F4-3: points to queue instead of the fresh fix (vehicle state)
@@ -274,7 +275,7 @@ class LocationForegroundService : Service() {
                     SecureStore.logEvent(this, "movement_state", detail)
                     SecureStore.saveOwnTraceEvent(this, "movement_state", detail, retention)
                 }
-                geojson = LocationProvider.stampGeoJson(LocationProvider.buildGeoJson(loc), SecureStore.loadLastIntervalMs(this), movement = machine.state.label, steps = stepsDelta, gapMovement = MovementEvidence.gapClass(this, evidence))
+                geojson = LocationProvider.stampGeoJson(LocationProvider.buildGeoJson(loc), SecureStore.loadLastIntervalMs(this), movement = machine.state.label, steps = stepsDelta, gapMovement = MovementEvidence.gapClass(this, evidence), gapReason = SecureStore.takeGapReason(this))
                 // Display policy: if the new fix is less accurate than the previous one and the
                 // previous point is inside the new accuracy circle, the new point still goes to
                 // the history but the previous position stays the displayed current one.
@@ -365,6 +366,7 @@ class LocationForegroundService : Service() {
             } catch (e: Exception) {
                 // Network unavailable: the position goes to the local queue, re-sent later.
                 LogFile.log(TAG, "cycle error (position queued): ${e.message}")
+                if (geojson == null) io.github.vipemee.hopmap.sync.CycleNotes.skipped(this, io.github.vipemee.hopmap.sync.CycleNotes.reasonOf(e)) // F5-2
                 // No second getFreshLocation here (it cost another 15 s of GPS): if the fix
                 // itself failed there is nothing to queue, the next cycle retries.
                 if (geojson != null && accepted) {
@@ -381,10 +383,21 @@ class LocationForegroundService : Service() {
             SecureStore.saveLastIntervalMs(this, interval)
             SecureStore.saveNextFixDueTs(this, System.currentTimeMillis() + interval)
             LogFile.log(TAG, "next cycle in ${interval / 1000} s (state=${machine.state.label})")
+            io.github.vipemee.hopmap.sync.CycleNotes.noteQuiet(this, machine.state)
             // Sleep until the next cycle OR until the significant-motion trigger fires:
             // when movement starts, the next point is taken immediately instead of waiting
             // for the full (possibly "stopped") interval.
-            val wokeOnMotion = motionWatcher?.awaitTrigger(interval) == true
+            // F5-3: this wait is a coroutine timeout on the UPTIME clock, which stops while the CPU is
+            // in deep sleep, so it can last far longer than asked. The sync alarm (wall clock, wakes
+            // the phone) now runs the cycle when this loop is overdue and stores the next due time:
+            // after each wait the loop re-reads that time and waits for the rest instead of cycling again.
+            var wokeOnMotion = motionWatcher?.awaitTrigger(interval) == true
+            while (!wokeOnMotion && coroutineContext.isActive) {
+                val remaining = SecureStore.loadNextFixDueTs(this) - System.currentTimeMillis()
+                if (remaining <= 1_000L) break
+                val w = motionWatcher
+                if (w == null) kotlinx.coroutines.delay(remaining) else wokeOnMotion = w.awaitTrigger(remaining)
+            }
             if (wokeOnMotion) {
                 SecureStore.logEvent(this, "significant_motion", "state=${machine.state.label}")
                 SecureStore.saveOwnTraceEvent(this, "significant_motion", "state=${machine.state.label}", SecureStore.loadUserRetentionDays(this))

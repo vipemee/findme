@@ -20,6 +20,7 @@ class HopMapApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        io.github.vipemee.hopmap.location.ProcessClock.touch() // F5-2: process start time, for the gap reason
         LogFile.init(this)
         // Log every uncaught crash (any thread) to hopmap.log BEFORE the process dies,
         // so a "HopMap s'arrête" leaves its full stack trace in the diagnostic log.
