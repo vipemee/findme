@@ -233,9 +233,21 @@
     <string name="set_advanced_reset_msg">Put every advanced value back to its default?</string>
     <string name="set_invalid_number">Enter a number greater than 0</string>
     <string name="set_saved">Saved: %1$s</string>
-    <string name="set_fixed_upload">Upload on a fixed schedule</string>
-    <string name="set_fixed_upload_help">Your positions are encrypted, but Murena sees when the app uploads, and it uploads more often while you move. When this is on, the app uploads at fixed times whether you move or not, so the timing shows nothing. Others then see your position up to one interval late.</string>
-    <string name="set_fixed_upload_interval">Fixed upload interval (minutes)</string>
+    <string name="set_fixed_upload">Upload in batches on a schedule (recommended)</string>
+    <string name="set_fixed_upload_help">Recording and uploading are separate. The phone records as often as your movement needs, but contacts Murena only once per interval, and only when there is something new. Others see your position up to one interval late. Turn this off to upload at every recording (more battery and data).</string>
+    <string name="set_fixed_upload_interval">Upload interval (minutes, 1 to 30, default 5)</string>
+    <string name="set_group_vehicle_upload_interval">Upload interval for a group while in a vehicle (seconds)</string>
+    <string name="set_night_mode">Night mode: slower uploads after the phone has been still for an hour</string>
+    <string name="set_night_mode_help">PENDING the owner\'s decision. When on, after 60 minutes without movement the phone uploads and checks only every 15 minutes (minutes are settable below), so a request or a new position can take up to that long to be seen. Off by default.</string>
+    <string name="set_night_interval">Night upload interval (minutes)</string>
+    <string name="set_night_after">Night mode starts after this many minutes without movement</string>
+    <string name="set_gnss_relax">Vehicle GPS: relax when speed and heading are steady, stop when still for a minute</string>
+    <string name="set_gnss_steady_interval">Vehicle GPS interval while steady (seconds)</string>
+    <string name="set_gnss_stop">Close the vehicle GPS after this many seconds without movement</string>
+    <string name="set_gnss_band">Steady speed band (m/s)</string>
+    <string name="set_gnss_bearing">Steady heading band (degrees)</string>
+    <string name="set_hist_layout">History file layout: 1 = one file per day (legacy), 2 = small files per batch</string>
+    <string name="set_viewer_delta">Desktop app copy as one daily file plus small updates (needs a desktop app that reads them)</string>
     <string name="set_pad_position">Pad each encrypted position to a multiple of (bytes)</string>
     <string name="set_pad_trace">Pad the desktop-app trace file to a multiple of (bytes)</string>
     <string name="set_login_hosts">Extra sign-in hosts allowed (comma separated; \".example.org\" allows its sub-domains)</string>

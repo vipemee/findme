@@ -313,6 +313,9 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
     /** A conditional write lost the race (HTTP 412): re-read and retry. */
     class PreconditionFailedException(message: String) : IOException(message)
 
+    /** The parent folder is missing (HTTP 409 on a PUT): create it, then retry. */
+    class ConflictException(message: String) : IOException(message)
+
     /** GET with the response ETag (null if the server sent none). 404 → [NotFoundException]. */
     @Throws(IOException::class)
     fun getWithEtag(fileUrl: String, creds: DavCredentials): Pair<ByteArray, String?> {
@@ -354,6 +357,7 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
             if (code in 200..299) return
             if (code == 401 || code == 403) throw AuthException("HTTP $code: WebDAV credentials rejected.")
             if (code == 412) throw PreconditionFailedException("PUT HTTP 412")
+            if (code == 409) throw ConflictException("PUT HTTP 409")
             throw IOException("PUT HTTP $code")
         }
     }

@@ -79,3 +79,80 @@ internal fun appendHistPoints(
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// F9-2: history layout 2 (docs/UPLOAD-LAYOUT.md): one small create-only file per upload batch,
+// hist/<UTC day>/<HHMM>-<n>.bin. Never read back, never rewritten.
+// ---------------------------------------------------------------------------------------------
+
+private fun utc(pattern: String, ms: Long): String =
+    java.text.SimpleDateFormat(pattern, java.util.Locale.US)
+        .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+        .format(java.util.Date(ms))
+
+/** `hist/<day>/<HHMM>-<n>.bin` relative to [histUrl]'s parent: the path of batch [n] uploaded at [nowMs]. */
+internal fun histBatchPath(nowMs: Long, n: Int): String = "${utc("yyyy-MM-dd", nowMs)}/${utc("HHmm", nowMs)}-$n.bin"
+
+/**
+ * Writes ONE batch file under [histUrl] (= `<root>/hist`). Create-only (`If-None-Match: *`): a 412
+ * (name taken) tries the next counter; a 409 (day folder missing) creates the folder once and retries.
+ * The caller removes the points from its queue only after this returns. Returns the relative path.
+ */
+internal fun putHistBatch(
+    dav: WebDavClient,
+    histUrl: String,
+    creds: DavCredentials,
+    blobsB64: List<String>,
+    nowMs: Long,
+    tag: String,
+    maxNames: Int = 50,
+): String {
+    require(blobsB64.isNotEmpty())
+    val body = JSONObject().put("v", 1).put("points", JSONArray(blobsB64)).toString().toByteArray(Charsets.UTF_8)
+    var madeFolder = false
+    var n = 0
+    while (true) {
+        val rel = histBatchPath(nowMs, n)
+        try {
+            dav.putConditional("$histUrl/$rel", body, creds, ifMatch = null)
+            return rel
+        } catch (e: WebDavClient.PreconditionFailedException) {
+            n++
+            if (n >= maxNames) throw e
+        } catch (e: WebDavClient.ConflictException) {
+            if (madeFolder) throw e
+            madeFolder = true
+            dav.mkcol("$histUrl/${rel.substringBefore('/')}", creds)
+            LogFile.log(tag, "hist day folder created, retrying the batch")
+        }
+    }
+}
+
+/** Day (UTC midnight, ms) named by a hist entry name: `YYYY-MM-DD.bin` (layout 1) or `YYYY-MM-DD` (layout 2 folder). */
+internal fun histDayOf(name: String): Long? {
+    val base = name.removeSuffix(".bin")
+    if (!Regex("\\d{4}-\\d{2}-\\d{2}").matches(base)) return null
+    return try {
+        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.parse(base)?.time
+    } catch (_: Exception) { null }
+}
+
+/**
+ * Every history file to read, both layouts: legacy day files and the `*.bin` of each day folder,
+ * restricted to days at or after [cutoffMs] (0 = all). A listing error is an error (never "empty").
+ */
+internal fun listHistFiles(dav: WebDavClient, histUrl: String, creds: DavCredentials, cutoffMs: Long): List<String> {
+    val out = mutableListOf<String>()
+    for (e in dav.list(histUrl, creds)) {
+        val name = e.href.trimEnd('/').substringAfterLast('/')
+        val day = histDayOf(name) ?: continue
+        if (cutoffMs > 0 && day + 24L * 60 * 60 * 1000 <= cutoffMs) continue // whole day before the cutoff
+        if (e.isCollection) {
+            for (f in dav.list(e.href, creds)) if (!f.isCollection && f.href.endsWith(".bin")) out += f.href
+        } else if (e.href.endsWith(".bin")) {
+            out += e.href
+        }
+    }
+    return out
+}

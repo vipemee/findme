@@ -236,8 +236,13 @@ class LocationForegroundService : Service() {
                 SecureStore.saveMovementClass(this, machine.state.label, machine.candidate?.label, machine.candidateSinceMs)
                 SecureStore.saveLastVehicleSpeedAtMs(this, machine.lastVehicleSpeedAtMs)
                 // A2-3: continuous GNSS while in a vehicle (setting), off otherwise.
+                // F3-2: duty-cycled (relaxed when speed and heading are steady, closed after a still minute).
                 if (machine.state == MovementState.VEHICLE && SecureStore.loadVehicleContinuousGps(this)) {
-                    ContinuousGnss.start(this, SecureStore.loadVehicleGpsIntervalMs(this), SecureStore.loadVehicleGpsMinDistanceM(this))
+                    ContinuousGnss.noteCycleFix(lastSpeed)
+                    ContinuousGnss.ensure(
+                        this, SecureStore.loadVehicleGpsIntervalMs(this), SecureStore.loadVehicleGpsMinDistanceM(this),
+                        SecureStore.loadGnssDutyParams(this),
+                    )
                 } else {
                     ContinuousGnss.stop(this)
                 }

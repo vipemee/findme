@@ -27,13 +27,54 @@ object ContinuousGnss {
     private var latest: Location? = null
     private val received = ArrayList<Location>()
 
+    // F3-2 duty cycle state.
+    private val recent = ArrayList<GnssDutyCycle.Sample>()
+    private var duty = GnssDutyCycle.Params()
+    private var lastMovingAtMs = 0L
+    private var suspendedStationary = false
+
     @Synchronized
     fun isRunning(): Boolean = listener != null
+
+    /**
+     * F3-2: called by the vehicle cycle instead of [start]. Opens the request at [baseMs], relaxes it
+     * to the steady interval when speed and heading are steady, closes it after a stationary minute
+     * (then it stays closed until [noteCycleFix] sees movement), see [GnssDutyCycle].
+     */
+    @Synchronized
+    fun ensure(context: Context, baseMs: Long, minDistanceM: Float, dutyParams: GnssDutyCycle.Params, nowMs: Long = System.currentTimeMillis()) {
+        duty = dutyParams
+        if (suspendedStationary) return
+        if (listener == null) {
+            lastMovingAtMs = nowMs // the clock of the stationary rule starts when the request opens
+            recent.clear()
+            start(context, baseMs, minDistanceM)
+            return
+        }
+        if (GnssDutyCycle.shouldStopStationary(lastMovingAtMs, nowMs, dutyParams)) {
+            suspendedStationary = true
+            stop(context)
+            suspendedStationary = true // stop() clears the flag: set it again after closing
+            LogFile.log(TAG, "continuous GNSS closed: no movement for ${dutyParams.stationaryStopMs / 1000} s (re-opens on movement)")
+            return
+        }
+        val target = GnssDutyCycle.targetIntervalMs(recent, baseMs, dutyParams)
+        if (params?.first != target) start(context, target, minDistanceM)
+    }
+
+    /** F3-2: a fix from the regular cycle; re-opens the request closed by the stationary rule when it shows movement. */
+    @Synchronized
+    fun noteCycleFix(speedMps: Float?) {
+        if (suspendedStationary && GnssDutyCycle.movedAgain(speedMps, duty)) {
+            suspendedStationary = false
+            LogFile.log(TAG, "movement seen again: continuous GNSS may re-open")
+        }
+    }
 
     @Synchronized
     fun start(context: Context, intervalMs: Long, minDistanceM: Float) {
         if (listener != null && params == intervalMs to minDistanceM) return
-        stop(context)
+        stopListener(context)
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val l = LocationListener { loc -> onFix(loc) }
@@ -58,6 +99,8 @@ object ContinuousGnss {
 
     @Synchronized
     fun stop(context: Context) {
+        suspendedStationary = false
+        recent.clear()
         val l = listener ?: return
         runCatching { (context.getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(l) }
         listener = null
@@ -68,11 +111,23 @@ object ContinuousGnss {
         LogFile.log(TAG, "continuous GNSS off")
     }
 
+    /** Re-registration with another interval: the buffers and the on-time counter are kept. */
+    private fun stopListener(context: Context) {
+        val l = listener ?: return
+        runCatching { (context.getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(l) }
+        listener = null
+        params = null
+    }
+
     @Synchronized
     private fun onFix(loc: Location) {
         if (!loc.hasAccuracy()) return
         latest = loc
         received += loc
+        // F3-2: speed/heading history for the steady rule, and the last time something moved.
+        recent += GnssDutyCycle.Sample(if (loc.hasSpeed()) loc.speed else null, if (loc.hasBearing()) loc.bearing else null)
+        while (recent.size > 20) recent.removeAt(0)
+        if (loc.hasSpeed() && loc.speed >= duty.stationarySpeedMps) lastMovingAtMs = System.currentTimeMillis()
         // Bounded: a cycle drains them; if cycles stall, keep only the newest ones.
         while (received.size > 1000) received.removeAt(0)
     }
