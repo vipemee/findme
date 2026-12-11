@@ -14,6 +14,78 @@ How findings were verified:
 
 ---
 
+# PRIORITY 0 — Field feedback from 3 days of beta use (2026-12-11)
+
+**These items come BEFORE everything else in this file. Group management work is paused until they are done.**
+Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported `hopmap-backup-1797013716572.json` (3.8 MB). Analysis by the manager, 2026-12-11. Numbers below are from that file. Order of work: F1, F2, F3, F4, F5, F6 (decided by the owner: measure first, then data quality).
+
+## F1. Make the diagnostic log and the export usable, and measure the battery
+- **Goal:** the next export must let us prove where the battery goes and why the phone sleeps overnight. Today it cannot.
+- **Evidence:** the exported `diagnosticLog` (last 200,000 characters of `hopmap.log`) is ONE base64-looking line of about 199 KB plus 5 normal lines: a log call with no length limit (probably an exception message that embeds a payload) filled it. `SettingsActivity.kt` exports `takeLast(200_000)` characters; `LogFile.log` has no per-line cap.
+- **Tasks**
+  - [ ] F1-1. Cap every log line (for example 400 characters, with "…[+N chars]") in `LogFile.log`. Find which call wrote the 199 KB line (search for exception messages / response bodies being logged) and stop logging payloads.
+  - [ ] F1-2. Export the last N lines (for example 3,000) instead of the last N characters.
+  - [ ] F1-3. Add hourly counters written to the log and to the export: location cycles, GNSS-on minutes, uploads (HTTP requests by kind), alarm wake-ups, time per movement state. Goal: after one normal day we can say "X% of the energy went to GNSS, Y to uploads".
+  - [ ] F1-4. Measure on the dev phone with `adb shell dumpsys batterystats` and `dumpsys batterystats --checkin` over a day with a commute (the owner's pattern: about 3.6 h in vehicle state per day). Record the result in WHATSNEW.md or here.
+- **Done when:** an export contains a readable log with the counters, and we know the main consumer.
+
+## F2. False positions, duplicates and wrong movement state
+- **Goal:** the displayed trace never shows a position you did not visit; when the phone has no good fix, the trace shows a gap, not an invented point.
+- **Evidence (filtered trace, 1-based numbers as in the viewer)**
+  - Points 371 to 377 and 773 to 775 are `network` or `fused` fixes with accuracy exactly 50.0 m, never `gps`. In total 12 filtered points have accuracy exactly 50.0 m, all from network/fused.
+  - They are stale cached locations: 371 to 377 repeat the same spot for 25 minutes (11:32 to 11:56) while the user moved, then a 1,058 m jump to the next GPS fix. Points 773, 774, 775 are the SAME fix saved three times in the same second (06:54:53), 3,036 m after point 772 (68 km/h) and 13,447 m before point 776.
+  - The phone said "walking" while on a train at about 64 km/h, so it never entered vehicle mode; GPS had no fix in the train.
+  - `maxAccuracyM` is 100 m: a 50 m fix passes. Nothing checks speed jumps or duplicate timestamps.
+  - 53 filtered points are out of time order (6 to 223 s older than the previous one, 51 of them GPS in vehicle state): the display zigzags and numbering shifts.
+- **Tasks**
+  - [ ] F2-1. Never accept a `network` or `fused` (non-GPS) fix as a displayed point while the movement state is walking or vehicle, or when the previous accepted point was a GPS fix less than 10 minutes ago. Keep them in the raw trace only. Allowed when stopped and indoors (no GPS) with a fresh, non-repeated fix.
+  - [ ] F2-2. Reject a fix identical (same coordinates) to a previous non-GPS fix after more than 2 minutes ("stale cache"), and reject duplicates with the same timestamp (replace, never append).
+  - [ ] F2-3. Plausibility check against the last accepted point: implied speed above `maxSpeedMps` (now 40 m/s) is rejected; a non-GPS fix implying more than about 10 m/s while the state is not vehicle is rejected.
+  - [ ] F2-4. Fix the state machine so a train is recognised: when GPS speed is available use it; when GPS is lost right after a vehicle-speed fix, stay in vehicle for a short period instead of dropping to walking. Check why the state was "walking" at 06:54 on Dec 10 (log needed, see F1).
+  - [ ] F2-5. Insert points in time order (sort by timestamp on insert, or drop a fix older than the last accepted one by more than a few seconds).
+  - [ ] F2-6. Unit tests built from the exact cases above (use the point sequences 371 to 378 and 772 to 776 with coordinates replaced by synthetic ones).
+- **Done when:** replaying the owner's raw trace through the new filter removes points 371 to 377 and 773 to 775 and leaves the GPS points untouched.
+
+## F3. Battery: HopMap is 20 to 60% of the phone's daily consumption
+- **Goal:** bring HopMap under about 5% on a normal day, without losing the trace quality.
+- **Evidence and hypotheses (to confirm with F1)**
+  - Vehicle state lasted 216 minutes on Dec 11 with continuous GNSS, one point every 5 s (median), 2,336 vehicle steps in 3 days.
+  - 225 "recording gap" events in 24 h: planned cycles of 19 to 27 s actually took 49 to 131 s.
+  - Probable cause: every cycle also uploads (several HTTP requests to Murena: config, position, history, PROPFIND). Not confirmed.
+  - Nights are NOT the problem: only 3 measurements in 7 hours overnight.
+- **Tasks** (details depend on the F1 measurement)
+  - [ ] F3-1. Decouple recording from uploading in solo mode: record every 5 s if useful, upload at most every 3 to 5 minutes in batches (the existing fixed-schedule logic is the starting point, make it the default in solo mode). For a group that watches live, keep a shorter interval only while someone is watching or in vehicle state.
+  - [ ] F3-2. Review GNSS usage in vehicle state: duty-cycle or raise the interval (5 s to 10 s) when speed is steady; stop when stationary for a minute.
+  - [ ] F3-3. Check wake-ups: `setAlarmClock` every 90 to 180 s keeps the device awake and shows an alarm icon; replace it with an inexact or while-idle alarm where possible.
+  - [ ] F3-4. Re-measure with F1 counters and `dumpsys batterystats`; target recorded in WHATSNEW.md.
+- **Done when:** a day with the same commute shows HopMap well below the owner's current 20 to 60%.
+
+## F4. Trace weight: storage, display, export
+- **Goal:** the "My trace" screen opens quickly and the export is small, even after 30 days.
+- **Evidence:** 2,708 filtered + 4,764 raw rows in 3 days (about 316 bytes per point); projected for the 30-day retention: about 27,000 filtered and 48,000 raw points; export 3.8 MB for 3 days. A line simplification with 10 m tolerance keeps only 29% of the points (787 of 2,708), with 25 m only 16%. The raw trace also stores 854 coarse fixes of 1 km or worse.
+- **Tasks**
+  - [ ] F4-1. Measure the load time of the "My trace" screen with 30 days of data (generate synthetic data) and find the bottleneck (loading, parsing, drawing).
+  - [ ] F4-2. Simplify before display: draw a simplified line (about 10 m tolerance) and show details only when zoomed in; a point count limit per screen.
+  - [ ] F4-3. Thin the stored filtered trace in vehicle state (store a point when it changes direction by more than X degrees or moved more than about 25 m, not every 5 s).
+  - [ ] F4-4. Keep the raw trace for a few days only (default 3 to 7 days, setting) and do not store coarse fixes (accuracy above 100 m) in it, or only count them.
+  - [ ] F4-5. Make the export lighter: filtered trace simplified by default, raw trace opt-in with a size estimate, compact encoding (shorter keys, rounded coordinates).
+- **Done when:** with 30 days of synthetic data the trace screen opens in a time the owner finds fine (target: under 2 seconds) and the default export is under 1 MB for 3 days.
+
+## F5. Long gaps while stopped (point 752 came 440 minutes after point 751)
+- **Goal:** the owner can tell "phone sleeping because you were still" from "app stopped working".
+- **Evidence:** between 22:30 (Dec 9) and 05:49 (Dec 10) the raw trace has only 3 measurements (and 2 overnight on Dec 10 to 11), although the stopped setting is 15 to 30 minutes. Cause unknown: either the app deliberately sleeps when still (waiting for significant motion), or the OS delayed or dropped the alarms. The log needed to tell is lost (F1).
+- **Tasks**
+  - [ ] F5-1. After F1, find out which it is (log lines per night).
+  - [ ] F5-2. If deliberate: record a lightweight "still here" marker (no GPS, no new point) in the trace so the display shows "stayed at this place from 22:30 to 05:49" instead of a hole; show it in the trace screen.
+  - [ ] F5-3. If the OS is the cause: add a watchdog and tell the owner the battery-optimisation settings to change.
+  - [ ] F5-4. Reconcile the setting text "15 to 30 min when stopped" with what really happens.
+
+## F6. Brainstorm to settle (no code before the owner decides)
+- How Google Maps location sharing and Find My Device work, and what HopMap can copy without Google: sleep fully when still and wake on the significant-motion sensor (already used); reuse fixes other apps requested (partly done); record often but upload rarely; optional wake-up on demand through UnifiedPush (for example ntfy) when a group member opens the map; skip the crowd-sourced Bluetooth finding network.
+- Decision needed from the owner after F3: which of these to add, if any.
+
+---
+
 # PART A — FindMe Android app
 
 ## A0. P0 fixes — stability ("App not responding"), data loss
