@@ -337,6 +337,7 @@ class SyncReceiver : BroadcastReceiver() {
             // Same display policy as the foreground service: the displayed current position is
             // the fresh fix only if it passes PositionPolicy, else the previous point is kept
             // (re-stamped with the replaced fix's datetime).
+            var thinnedUpload: List<String>? = null // F4-3: points to queue instead of the fresh fix (vehicle state)
             val previous = SecureStore.loadOwnLastPosition(context)
             val current = if (verdict == io.github.vipemee.hopmap.location.PositionAcceptance.Verdict.ACCEPT) {
                 io.github.vipemee.hopmap.location.PositionPolicy.displayedCurrent(
@@ -347,14 +348,24 @@ class SyncReceiver : BroadcastReceiver() {
             }
             if (verdict == io.github.vipemee.hopmap.location.PositionAcceptance.Verdict.ACCEPT) {
                 SecureStore.saveOwnLastPosition(context, current)
+                val vehicleNow = machine.state == io.github.vipemee.hopmap.location.MovementState.VEHICLE
+                if (io.github.vipemee.hopmap.trace.TraceRecorder.thinningActive(context, vehicleNow)) thinnedUpload = emptyList()
                 if (current != previous) {
-                    SecureStore.saveOwnTracePoint(context, current, retention)
+                    // F4-3: thinned in vehicle state (the current position above stays current).
+                    val finals = io.github.vipemee.hopmap.trace.TraceRecorder.offer(context, current, vehicleNow)
+                    for (t in finals) SecureStore.saveOwnTracePoint(context, t, retention)
+                    if (thinnedUpload != null) thinnedUpload = finals
                 }
             } else {
                 SecureStore.saveOwnTracePoint(context, geojson, retention) // older GPS fix: trace only
             }
             if (defer) {
-                UploadPacer.defer(context, geojson)
+                val tu = thinnedUpload
+                if (tu != null) {
+                    for (t in tu) UploadPacer.defer(context, t)
+                } else {
+                    UploadPacer.defer(context, geojson)
+                }
                 LogFile.log(TAG, "daemon: position recorded (uploaded at the next fixed slot)")
                 return
             }

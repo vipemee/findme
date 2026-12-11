@@ -498,7 +498,18 @@ object SecureStore {
      * ones discarded by the display policy — for investigation/debugging.
      */
     fun saveOwnTracePointRaw(context: Context, geojson: String, retentionDays: Int = 0) {
-        try { store(context).appendTrace(io.github.vipemee.hopmap.store.TraceStore.KIND_RAW, geojson, retentionDays) }
+        try {
+            // F4-4: coarse measurements are counted, not stored; the raw trace is kept for a few days only.
+            val maxAcc = loadRawMaxAccuracyM(context)
+            if (maxAcc > 0f && io.github.vipemee.hopmap.trace.RawPolicy.isCoarse(geojson, maxAcc)) {
+                io.github.vipemee.hopmap.util.UsageStats.global.rawCoarseNotStored()
+                return
+            }
+            store(context).appendTrace(
+                io.github.vipemee.hopmap.store.TraceStore.KIND_RAW, geojson,
+                io.github.vipemee.hopmap.trace.RawPolicy.retentionDays(retentionDays, loadRawRetentionDays(context)),
+            )
+        }
         catch (e: Exception) { Log.e(TAG, "Failed to cache raw trace", e) }
     }
 
@@ -530,6 +541,20 @@ object SecureStore {
     /** Local FILTERED trace (GeoJSON JSONArray) — the one displayed on the map. */
     fun loadOwnTrace(context: Context): JSONArray =
         try { store(context).loadTrace(io.github.vipemee.hopmap.store.TraceStore.KIND_FILTERED) } catch (e: Exception) { JSONArray() }
+
+    /** F4-1: the filtered trace as stored JSON text per feature, in time order (no parse). */
+    fun loadOwnTraceRows(context: Context): List<String> =
+        try { store(context).loadTraceRows(io.github.vipemee.hopmap.store.TraceStore.KIND_FILTERED) } catch (e: Exception) { emptyList() }
+
+    /** F4-5: row count and a small sample of the newest rows of a trace kind (size estimate of the export). */
+    fun traceCountAndSample(context: Context, raw: Boolean, sampleSize: Int): Pair<Int, List<JSONObject>> =
+        try {
+            val kind = if (raw) io.github.vipemee.hopmap.store.TraceStore.KIND_RAW else io.github.vipemee.hopmap.store.TraceStore.KIND_FILTERED
+            val s = store(context)
+            Pair(s.countTrace(kind), s.sampleTrace(kind, sampleSize))
+        } catch (e: Exception) {
+            Pair(0, emptyList())
+        }
 
     /** Local RAW trace (GeoJSON JSONArray) — every measured point, unfiltered. */
     fun loadOwnTraceRaw(context: Context): JSONArray =
@@ -869,6 +894,7 @@ object SecureStore {
                 "out_of_order_tolerance_ms", "vehicle_hold_ms", "group_vehicle_upload_interval_ms", "night_after_ms", "night_interval_ms",
                 "purge_interval_ms", "viewer_base_interval_ms", "gnss_steady_interval_ms", "gnss_steady_window", "gnss_steady_band_mps",
                 "gnss_steady_bearing_deg", "gnss_stationary_speed_mps", "gnss_stationary_stop_ms",
+                "trace_thin_min_dist_m", "trace_thin_turn_deg", "trace_thin_min_segment_m", "trace_thin_max_hold_ms", "trace_simplify_m", "trace_max_points", "trace_detail_zoom", "trace_detail_max_points", "raw_retention_days", "raw_max_accuracy_m", "export_simplify_m", "export_keep_gap_ms",
                 "implied_good_acc_m", "implied_window", "implied_gap_ms", "implied_gap_max_ms", "implied_min_pairs",
             )) e.remove(k)
             e.commit()
@@ -1160,6 +1186,64 @@ object SecureStore {
     /** Time of the last fix at vehicle speed (persisted with the movement state; 0 = never). */
     fun loadLastVehicleSpeedAtMs(context: Context): Long = getLongPref(context, "last_vehicle_speed_at_ms", 0L)
     fun saveLastVehicleSpeedAtMs(context: Context, v: Long) = putLongPref(context, "last_vehicle_speed_at_ms", v)
+
+    // --- F4: trace weight (storage, display, export) ---
+
+    /** F4-3: in vehicle state a point is stored after this distance (m, default 25) since the last stored one; 0 = no thinning. */
+    fun saveTraceThinMinDistM(context: Context, v: Float) = putFloatPref(context, "trace_thin_min_dist_m", v)
+    fun loadTraceThinMinDistM(context: Context): Float = getFloatPref(context, "trace_thin_min_dist_m", 25f)
+
+    /** F4-3: change of direction (degrees, default 20) that stores the held-back point as a corner. */
+    fun saveTraceThinTurnDeg(context: Context, v: Float) = putFloatPref(context, "trace_thin_turn_deg", v)
+    fun loadTraceThinTurnDeg(context: Context): Float = getFloatPref(context, "trace_thin_turn_deg", 20f)
+
+    /** F4-3: shortest segment (m, default 3) on each side of a corner. */
+    fun saveTraceThinMinSegmentM(context: Context, v: Float) = putFloatPref(context, "trace_thin_min_segment_m", v)
+    fun loadTraceThinMinSegmentM(context: Context): Float = getFloatPref(context, "trace_thin_min_segment_m", 3f)
+
+    /** F4-3: a point is stored at least this often (ms, default 2 min) while thinning. */
+    fun saveTraceThinMaxHoldMs(context: Context, v: Long) = putLongPref(context, "trace_thin_max_hold_ms", v)
+    fun loadTraceThinMaxHoldMs(context: Context): Long = getLongPref(context, "trace_thin_max_hold_ms", 120_000L)
+
+    /** F4-3: persisted thinning state (JSON, see trace/TraceThinning). */
+    fun loadTraceThinState(context: Context): String? =
+        try { prefs(context).getString("trace_thin_state", null) } catch (e: Exception) { null }
+
+    fun saveTraceThinState(context: Context, json: String) {
+        try { prefs(context).edit().putString("trace_thin_state", json).apply() } catch (e: Exception) { Log.e(TAG, "Failed to store thinning state", e) }
+    }
+
+    /** F4-2: tolerance (m, default 10) of the simplified line drawn on the trace screen when zoomed out. */
+    fun saveTraceSimplifyM(context: Context, v: Float) = putFloatPref(context, "trace_simplify_m", v)
+    fun loadTraceSimplifyM(context: Context): Float = getFloatPref(context, "trace_simplify_m", 10f)
+
+    /** F4-2: most points of the simplified line (default 4000). */
+    fun saveTraceMaxPoints(context: Context, v: Int) = putLongPref(context, "trace_max_points", v.toLong())
+    fun loadTraceMaxPoints(context: Context): Int = getLongPref(context, "trace_max_points", 4000L).toInt()
+
+    /** F4-2: zoom level from which the detail line is shown (default 14). */
+    fun saveTraceDetailZoom(context: Context, v: Float) = putFloatPref(context, "trace_detail_zoom", v)
+    fun loadTraceDetailZoom(context: Context): Float = getFloatPref(context, "trace_detail_zoom", 14f)
+
+    /** F4-2: most points (the newest) of the detail line (default 8000). */
+    fun saveTraceDetailMaxPoints(context: Context, v: Int) = putLongPref(context, "trace_detail_max_points", v.toLong())
+    fun loadTraceDetailMaxPoints(context: Context): Int = getLongPref(context, "trace_detail_max_points", 8_000L).toInt()
+
+    /** F4-4: the RAW trace is kept this many days (default 7; 0 = as long as the trace retention). */
+    fun saveRawRetentionDays(context: Context, v: Int) = putLongPref(context, "raw_retention_days", v.toLong())
+    fun loadRawRetentionDays(context: Context): Int = getLongPref(context, "raw_retention_days", 7L).toInt()
+
+    /** F4-4: a measurement with a worse accuracy (m, default 100) is counted but not stored in the raw trace; 0 = store all. */
+    fun saveRawMaxAccuracyM(context: Context, v: Float) = putFloatPref(context, "raw_max_accuracy_m", v)
+    fun loadRawMaxAccuracyM(context: Context): Float = getFloatPref(context, "raw_max_accuracy_m", 100f)
+
+    /** F4-5: tolerance (m, default 10) used to simplify the filtered trace in the diagnostic export. */
+    fun saveExportSimplifyM(context: Context, v: Float) = putFloatPref(context, "export_simplify_m", v)
+    fun loadExportSimplifyM(context: Context): Float = getFloatPref(context, "export_simplify_m", 10f)
+
+    /** F4-5: in the export, both sides of a time gap longer than this (ms, default 10 min) are always kept. */
+    fun saveExportKeepGapMs(context: Context, v: Long) = putLongPref(context, "export_keep_gap_ms", v)
+    fun loadExportKeepGapMs(context: Context): Long = getLongPref(context, "export_keep_gap_ms", 600_000L)
 
     // --- F11: speed between successive good fixes (location/ImpliedSpeed) ---
 

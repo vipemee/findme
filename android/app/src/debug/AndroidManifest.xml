@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- DEBUG builds only (src/debug): benchmark helper for the trace screen (F4-1). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <application>
+        <receiver
+            android:name="io.github.vipemee.hopmap.debugbench.BenchReceiver"
+            android:exported="true" />
+        <service
+            android:name="io.github.vipemee.hopmap.debugbench.BenchService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+    </application>
+</manifest>

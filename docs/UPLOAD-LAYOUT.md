@@ -102,8 +102,11 @@ future viewer. The viewer MUST NOT assume the file names beyond "ends with .bin"
 - Written with a plain `PUT` (one writer per device folder), only when its timestamp is newer
   than the last published one (no rewrite of an unchanged position).
 - It carries no history. The history receives a point only when the point is FINAL; today no
-  thinning exists, so every accepted point is final; when F4-3 lands, the newest accepted point
-  is held back from the history until the next one decides whether it stays.
+  thinning exists, so every accepted point is final; since F4-3 (vehicle state only), the newest accepted
+  point is held back from the stored trace and from the upload queue until the next one decides whether it
+  stays (a corner, 25 m travelled, or 2 minutes elapsed); leaving the vehicle state releases it. The
+  current position (`pos.bin`) is never held back. The legacy unpaced upload path (setting off) still
+  publishes every accepted point immediately.
 
 ## 5. Viewer copy: base plus deltas (F9-4)
 

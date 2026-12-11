@@ -305,6 +305,7 @@ class SettingsActivity : AppCompatActivity() {
             R.string.export_cat_events to "events",
             R.string.export_cat_log to "log",
             R.string.export_cat_trace to "trace",
+            R.string.export_cat_trace_raw to "trace_raw",
         )
         val boxes = mutableListOf<android.widget.CheckBox>()
         val layout = android.widget.LinearLayout(this).apply {
@@ -313,12 +314,25 @@ class SettingsActivity : AppCompatActivity() {
         }
         for ((labelRes, key) in categories) {
             val cb = android.widget.CheckBox(this).apply {
-                text = getString(labelRes)
-                isChecked = key != "trace" // trace is opt-in (privacy)
+                // F4-5: the estimate is filled in once the counts are known (see below).
+                text = if (key.startsWith("trace")) getString(labelRes, "...") else getString(labelRes)
+                isChecked = !key.startsWith("trace") // trace is opt-in (privacy); the raw trace even more so
                 tag = key
             }
             boxes.add(cb)
             layout.addView(cb)
+        }
+        // F4-5: size estimates from the row counts and a small sample (no full load).
+        uiScope.launch(Dispatchers.IO) {
+            val est = io.github.vipemee.hopmap.trace.TraceExportEstimate.estimate(this@SettingsActivity)
+            withContext(Dispatchers.Main) {
+                for (cb in boxes) {
+                    when (cb.tag) {
+                        "trace" -> cb.text = getString(R.string.export_cat_trace, est.filteredLabel)
+                        "trace_raw" -> cb.text = getString(R.string.export_cat_trace_raw, est.rawLabel)
+                    }
+                }
+            }
         }
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.export_backup_title)
@@ -330,7 +344,7 @@ class SettingsActivity : AppCompatActivity() {
                 binding.tvStatus.text = getString(R.string.export_backup_in_progress)
                 uiScope.launch(Dispatchers.IO) {
                     val file = try {
-                        writeBackupFile(buildDiagnosticReport(selected))
+                        writeBackupFile(buildDiagnosticReport(selected), selected)
                     } catch (e: Exception) {
                         LogFile.log(TAG, "backup build error: ${e.message}")
                         null
@@ -345,7 +359,7 @@ class SettingsActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun buildDiagnosticReport(selected: Set<String>): String {
+    private fun buildDiagnosticReport(selected: Set<String>): JSONObject {
         val pm = packageManager
         val pi = try { pm.getPackageInfo(packageName, 0) } catch (e: Exception) { null }
         val versionName = pi?.versionName ?: "?"
@@ -441,18 +455,34 @@ class SettingsActivity : AppCompatActivity() {
                 // F1-3: counters of the current (not yet logged) hour; earlier hours are log lines.
                 put("usageCountersCurrentHour", io.github.vipemee.hopmap.util.UsageStats.global.snapshotJson())
             }
-            if ("trace" in selected) {
-                // Opt-in only: the actual positions (filtered trace + raw measurements).
-                put("traceFiltered", SecureStore.loadOwnTrace(this@SettingsActivity))
-                put("traceRaw", SecureStore.loadOwnTraceRaw(this@SettingsActivity))
-            }
-        }.toString(2)
+            // F4-5: the traces are NOT part of this object: they are streamed compactly by writeBackupFile.
+            put("traceFormat", JSONObject()
+                .put("filteredSimplified", "trace" in selected && SecureStore.loadExportSimplifyM(this@SettingsActivity) > 0f)
+                .put("simplifyToleranceM", SecureStore.loadExportSimplifyM(this@SettingsActivity).toDouble())
+                .put("coordinateDecimals", 6)
+                .put("rawIncluded", "trace_raw" in selected))
+        }
     }
 
     /** Writes the report to the cache and opens the system share sheet (LocalSend, mail, …). */
-    private fun writeBackupFile(report: String): java.io.File {
+    private fun writeBackupFile(report: JSONObject, selected: Set<String>): java.io.File {
         val dir = java.io.File(cacheDir, "exports").apply { mkdirs() }
-        return java.io.File(dir, "hopmap-backup-${System.currentTimeMillis()}.json").also { it.writeText(report) }
+        val file = java.io.File(dir, "hopmap-backup-${System.currentTimeMillis()}.json")
+        // F4-5: filtered trace simplified by default, raw trace only when asked, compact features, same keys.
+        val arrays = ArrayList<Pair<String, List<JSONObject>>>()
+        if ("trace" in selected) {
+            val all = SecureStore.loadOwnTrace(this)
+            val list = (0 until all.length()).mapNotNull { all.optJSONObject(it) }
+            arrays.add("traceFiltered" to io.github.vipemee.hopmap.trace.TraceExport.thinFiltered(
+                list, SecureStore.loadExportSimplifyM(this).toDouble(), SecureStore.loadExportKeepGapMs(this),
+            ))
+        }
+        if ("trace_raw" in selected) {
+            val all = SecureStore.loadOwnTraceRaw(this)
+            arrays.add("traceRaw" to (0 until all.length()).mapNotNull { all.optJSONObject(it) })
+        }
+        file.bufferedWriter(Charsets.UTF_8).use { io.github.vipemee.hopmap.trace.TraceExport.writeReport(it, report, arrays) }
+        return file
     }
 
     private fun shareBackup(f: java.io.File) {
@@ -740,6 +770,42 @@ class SettingsActivity : AppCompatActivity() {
         }
         numRow(R.string.set_vehicle_hold, SecureStore.loadVehicleHoldMs(this) / 60_000.0) {
             SecureStore.saveVehicleHoldMs(this, (it * 60_000).toLong())
+        }
+        numRow(R.string.set_thin_dist, SecureStore.loadTraceThinMinDistM(this).toDouble()) {
+            SecureStore.saveTraceThinMinDistM(this, it.toFloat())
+        }
+        numRow(R.string.set_thin_turn, SecureStore.loadTraceThinTurnDeg(this).toDouble()) {
+            SecureStore.saveTraceThinTurnDeg(this, it.toFloat())
+        }
+        numRow(R.string.set_thin_segment, SecureStore.loadTraceThinMinSegmentM(this).toDouble()) {
+            SecureStore.saveTraceThinMinSegmentM(this, it.toFloat())
+        }
+        numRow(R.string.set_thin_hold, SecureStore.loadTraceThinMaxHoldMs(this) / 1000.0) {
+            SecureStore.saveTraceThinMaxHoldMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_trace_simplify, SecureStore.loadTraceSimplifyM(this).toDouble()) {
+            SecureStore.saveTraceSimplifyM(this, it.toFloat())
+        }
+        numRow(R.string.set_trace_max_points, SecureStore.loadTraceMaxPoints(this).toDouble()) {
+            SecureStore.saveTraceMaxPoints(this, it.toInt())
+        }
+        numRow(R.string.set_trace_detail_zoom, SecureStore.loadTraceDetailZoom(this).toDouble()) {
+            SecureStore.saveTraceDetailZoom(this, it.toFloat())
+        }
+        numRow(R.string.set_trace_detail_max, SecureStore.loadTraceDetailMaxPoints(this).toDouble()) {
+            SecureStore.saveTraceDetailMaxPoints(this, it.toInt())
+        }
+        numRow(R.string.set_raw_retention, SecureStore.loadRawRetentionDays(this).toDouble()) {
+            SecureStore.saveRawRetentionDays(this, it.toInt())
+        }
+        numRow(R.string.set_raw_max_acc, SecureStore.loadRawMaxAccuracyM(this).toDouble()) {
+            SecureStore.saveRawMaxAccuracyM(this, it.toFloat())
+        }
+        numRow(R.string.set_export_simplify, SecureStore.loadExportSimplifyM(this).toDouble()) {
+            SecureStore.saveExportSimplifyM(this, it.toFloat())
+        }
+        numRow(R.string.set_export_keep_gap, SecureStore.loadExportKeepGapMs(this) / 60_000.0) {
+            SecureStore.saveExportKeepGapMs(this, (it * 60_000).toLong())
         }
         numRow(R.string.set_implied_acc, SecureStore.loadImpliedGoodAccM(this).toDouble()) {
             SecureStore.saveImpliedGoodAccM(this, it.toFloat())

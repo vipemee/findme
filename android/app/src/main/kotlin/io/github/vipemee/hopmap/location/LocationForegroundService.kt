@@ -175,6 +175,7 @@ class LocationForegroundService : Service() {
             SyncScheduler.checkRecordingGap(this, cycleStartTs)
             var geojson: String? = null
             var accepted = false
+            var thinnedUpload: List<String>? = null // F4-3: points to queue instead of the fresh fix (vehicle state)
             var machine = MovementStateMachine()
             try {
                 val retention = SecureStore.loadUserRetentionDays(this)
@@ -260,8 +261,11 @@ class LocationForegroundService : Service() {
                     val v = PositionGate.check(this, g, MovementState.VEHICLE.label)
                     SecureStore.saveOwnTracePointRaw(this, PositionGate.markRaw(g, v), retention)
                     if (v.accepted && f.accuracy < SecureStore.loadGoodAccuracyM(this)) {
-                        SecureStore.saveOwnTracePoint(this, g, retention)
-                        if (io.github.vipemee.hopmap.sync.UploadPacer.enabled(this)) io.github.vipemee.hopmap.sync.UploadPacer.defer(this, g)
+                        // F4-3: thinned in vehicle state; only final points reach the trace and the upload queue.
+                        for (t in io.github.vipemee.hopmap.trace.TraceRecorder.offer(this, g, vehicle = true)) {
+                            SecureStore.saveOwnTracePoint(this, t, retention)
+                            if (io.github.vipemee.hopmap.sync.UploadPacer.enabled(this)) io.github.vipemee.hopmap.sync.UploadPacer.defer(this, t)
+                        }
                     }
                 }
                 if (machine.state != prevState) {
@@ -295,8 +299,13 @@ class LocationForegroundService : Service() {
                     // Murena (when present) is only a backup of this local trace.
                     SecureStore.saveOwnLastPosition(this, current)
                     // FILTERED trace: only when the point becomes the displayed current position.
+                    val vehicleNow = machine.state == MovementState.VEHICLE
+                    if (io.github.vipemee.hopmap.trace.TraceRecorder.thinningActive(this, vehicleNow)) thinnedUpload = emptyList()
                     if (current != previous) {
-                        SecureStore.saveOwnTracePoint(this, current, retention)
+                        // F4-3: thinned in vehicle state (the current position above stays current).
+                        val finals = io.github.vipemee.hopmap.trace.TraceRecorder.offer(this, current, vehicleNow)
+                        for (t in finals) SecureStore.saveOwnTracePoint(this, t, retention)
+                        if (thinnedUpload != null) thinnedUpload = finals
                     }
                 } else if (verdict.accepted) {
                     SecureStore.saveOwnTracePoint(this, geojson, retention) // older GPS fix: trace only, sorted by time on load
@@ -312,7 +321,12 @@ class LocationForegroundService : Service() {
                 } else if (io.github.vipemee.hopmap.sync.UploadPacer.enabled(this)) {
                     // A1-12 fixed schedule: no network in the movement-paced cycle; the point
                     // waits for the next upload slot (run by the sync alarm).
-                    io.github.vipemee.hopmap.sync.UploadPacer.defer(this, geojson)
+                    val tu = thinnedUpload
+                    if (tu != null) {
+                        for (t in tu) io.github.vipemee.hopmap.sync.UploadPacer.defer(this, t)
+                    } else {
+                        io.github.vipemee.hopmap.sync.UploadPacer.defer(this, geojson)
+                    }
                     LogFile.log(TAG, "cycle OK (recorded; uploaded at the next fixed slot)")
                 } else {
                 if (session != null) {

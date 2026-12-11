@@ -80,11 +80,11 @@ Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported
 - **Goal:** the "My trace" screen opens quickly and the export is small, even after 30 days.
 - **Evidence:** 2,708 filtered + 4,764 raw rows in 3 days (about 316 bytes per point); projected for the 30-day retention: about 27,000 filtered and 48,000 raw points; export 3.8 MB for 3 days. A line simplification with 10 m tolerance keeps only 29% of the points (787 of 2,708), with 25 m only 16%. The raw trace also stores 854 coarse fixes of 1 km or worse.
 - **Tasks**
-  - [ ] F4-1. Measure the load time of the "My trace" screen with 30 days of data (generate synthetic data) and find the bottleneck (loading, parsing, drawing).
-  - [ ] F4-2. Simplify before display: draw a simplified line (about 10 m tolerance) and show details only when zoomed in; a point count limit per screen.
-  - [ ] F4-3. Thin the stored filtered trace in vehicle state (store a point when it changes direction by more than X degrees or moved more than about 25 m, not every 5 s).
-  - [ ] F4-4. Keep the raw trace for a few days only (default 3 to 7 days, setting) and do not store coarse fixes (accuracy above 100 m) in it, or only count them.
-  - [ ] F4-5. Make the export lighter: filtered trace simplified by default, raw trace opt-in with a size estimate, compact encoding (shorter keys, rounded coordinates).
+  - [x] (f11-f4, dev16; measured 246 s before, 1.8 s cold after, see WHATSNEW) F4-1. Measure the load time of the "My trace" screen with 30 days of data (generate synthetic data) and find the bottleneck (loading, parsing, drawing).
+  - [x] (dev16) F4-2. Simplify before display: draw a simplified line (about 10 m tolerance) and show details only when zoomed in; a point count limit per screen.
+  - [x] (dev16; paced uploads and the local trace; the unpaced legacy path still uploads every point) F4-3. Thin the stored filtered trace in vehicle state (store a point when it changes direction by more than X degrees or moved more than about 25 m, not every 5 s).
+  - [x] (dev16) F4-4. Keep the raw trace for a few days only (default 3 to 7 days, setting) and do not store coarse fixes (accuracy above 100 m) in it, or only count them.
+  - [x] (dev16; keys unchanged, see WHATSNEW) F4-5. Make the export lighter: filtered trace simplified by default, raw trace opt-in with a size estimate, compact encoding (shorter keys, rounded coordinates).
 - **Done when:** with 30 days of synthetic data the trace screen opens in a time the owner finds fine (target: under 2 seconds) and the default export is under 1 MB for 3 days.
 
 ## F5. Long gaps while stopped (point 752 came 440 minutes after point 751)
@@ -160,7 +160,7 @@ Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported
   - [x] (phone side, behind setting hist_layout, default 1) F9-2. Incremental history: replace the rewritten day file by small per-batch files (migration: keep reading old day files; viewer and group readers must read both: mirror in the viewer workplan, V-F8). Fix A0-9 at the same time (only a real 404 means "empty", use `If-Match`).
   - [x] F9-3. Upload the filtered trace only. Remove `raw` from every file that leaves the phone (`publishSealedTraceAs`, the account backup `keystore.sealed`, group history). The raw trace stays in the local database and in the opt-in diagnostic export. Add a test that no uploaded envelope contains a `raw` key or non-GPS coarse fixes.
   - [x] (phone side, behind setting viewer_delta_enabled, default OFF) F9-4. Viewer copy: stop re-uploading the whole 30-day trace every hour. Options to evaluate: upload only the new filtered points since the last re-seal as small delta files, or re-seal at most daily, with the filtered trace simplified (see F4). Agree the new file layout with the viewer (V-F8).
-  - [ ] (PARTIAL: the pos.bin rule is in force; the held-back tail waits for F4-3 thinning, which does not exist yet) F9-5. Thinned tail rule (with F4-3): the current position file (`pos.bin`) always carries the latest definitive position; the history only receives points that are final (not a pending point that thinning may still drop).
+  - [x] (f11-f4: the held-back tail now exists with F4-3, paced path) F9-5. Thinned tail rule (with F4-3): the current position file (`pos.bin`) always carries the latest definitive position; the history only receives points that are final (not a pending point that thinning may still drop).
   - [x] (setting, default OFF, PENDING owner decision q1) F9-6. Night mode: after about an hour without movement, lengthen the check interval (default 15 minutes, setting); document honestly in the UI what delay to expect. Decide with the owner after the F1 and F5 measurements.
   - [x] F9-7. Counters (F1): bytes uploaded per day, requests per upload, uploads per day, by kind (position, history, viewer copy, check). Target to confirm with the owner: well under 5 MB a day of upload traffic for a normal day.
 - **Agent plan (branch f9-f3, started 2026-12-11), one commit per group, in this order:**

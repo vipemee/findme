@@ -62,6 +62,18 @@
     <string name="set_implied_gap">A pause between two good fixes counts as a gap above (s)</string>
     <string name="set_implied_gap_max">Do not classify a gap longer than (min)</string>
     <string name="set_implied_pairs">Fix pairs needed before the speed between fixes is trusted</string>
+    <string name="set_thin_dist">Vehicle trace: store a point after this distance (m, 0 = every point)</string>
+    <string name="set_thin_turn">Vehicle trace: store a corner when the direction changes by more than (degrees)</string>
+    <string name="set_thin_segment">Vehicle trace: shortest segment around a corner (m)</string>
+    <string name="set_thin_hold">Vehicle trace: store at least one point every (s)</string>
+    <string name="set_trace_simplify">Trace screen: simplify the line to (m)</string>
+    <string name="set_trace_max_points">Trace screen: most points in the simplified line</string>
+    <string name="set_trace_detail_zoom">Trace screen: show every point from zoom level</string>
+    <string name="set_trace_detail_max">Trace screen: most points in the detailed line</string>
+    <string name="set_raw_retention">Keep the raw measurements for (days, 0 = like the trace)</string>
+    <string name="set_raw_max_acc">Do not store raw measurements worse than (m, 0 = store all)</string>
+    <string name="set_export_simplify">Export: simplify the filtered trace to (m, 0 = all points)</string>
+    <string name="set_export_keep_gap">Export: always keep the points around a pause longer than (min)</string>
     <string name="map_refreshing">Refreshing...</string>
     <string name="map_no_precise_position">No precise position yet, last known: %1$s</string>
     <string name="map_no_precise_position_none">No precise position yet.</string>
@@ -120,7 +132,8 @@
     <string name="export_cat_settings">App settings: retention, refresh intervals, recording state</string>
     <string name="export_cat_events">Events with date/time: recording on/off, manual refreshes</string>
     <string name="export_cat_log">Diagnostic log (app activity, no positions)</string>
-    <string name="export_cat_trace">Trace: my positions (filtered + raw) — sensitive</string>
+    <string name="export_cat_trace_raw">Raw measurements, every fix (adds about %1$s) - sensitive</string>
+    <string name="export_cat_trace">Trace: my positions, simplified (about %1$s) — sensitive</string>
     <string name="export_backup_share">Share</string>
     <string name="export_backup_done">Backup exported: %1$s</string>
     <string name="pair_confirm_msg">A desktop app will get read access to your location trace. Continue only if YOU just started pairing on YOUR own computer.</string>

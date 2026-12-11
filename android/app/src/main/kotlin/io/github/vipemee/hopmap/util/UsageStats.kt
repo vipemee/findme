@@ -21,6 +21,8 @@ class UsageStats(
     private var gnssWindowMs = 0L
     private var gnssContinuousSinceMs = 0L // 0 = off
     private var alarmWakes = 0
+    private var rawCoarseNotStored = 0 // F4-4: coarse measurements counted but not stored in the raw trace
+    private var thinnedOut = 0 // F4-3: vehicle points dropped by the thinning
     private val http = LinkedHashMap<String, LongArray>() // kind -> [count, bytesOut, bytesIn]
     private val stateMs = LinkedHashMap<String, Long>()
     private var currentState: String? = null
@@ -59,6 +61,18 @@ class UsageStats(
     @Synchronized fun alarmWake() {
         maybeFlush() // the closing window is written first: this event belongs to the new one
         alarmWakes++
+    }
+
+    /** F4-4: a coarse measurement was not stored in the raw trace. */
+    @Synchronized fun rawCoarseNotStored() {
+        maybeFlush()
+        rawCoarseNotStored++
+    }
+
+    /** F4-3: [n] vehicle points were dropped by the thinning (not stored, not queued). */
+    @Synchronized fun thinnedOut(n: Int) {
+        maybeFlush()
+        thinnedOut += n
     }
 
     @Synchronized fun httpRequest(kind: String, bytesOut: Long, bytesIn: Long) {
@@ -141,6 +155,8 @@ class UsageStats(
         gnssWindowMs = 0L
         if (gnssContinuousSinceMs != 0L) gnssContinuousSinceMs = now
         alarmWakes = 0
+        rawCoarseNotStored = 0
+        thinnedOut = 0
         http.clear()
         stateMs.clear()
         if (currentState != null) stateSinceMs = now
@@ -156,6 +172,8 @@ class UsageStats(
         if (cyclesBySource.isNotEmpty()) sb.append(cyclesBySource.entries.joinToString(prefix = " (", postfix = ")", separator = " ") { "${it.key}=${it.value}" })
         sb.append(" gnss_on_min=").append(fmt1(gnssTotalMs(now) / 60_000.0))
         sb.append(" alarm_wakes=$alarmWakes")
+        if (rawCoarseNotStored > 0) sb.append(" raw_coarse_not_stored=$rawCoarseNotStored")
+        if (thinnedOut > 0) sb.append(" vehicle_points_thinned=$thinnedOut")
         var n = 0L; var out = 0L; var inn = 0L
         for (a in http.values) { n += a[0]; out += a[1]; inn += a[2] }
         sb.append(" http=$n out=${out}B in=${inn}B")
@@ -173,6 +191,8 @@ class UsageStats(
             put("locationCycles", cycles)
             put("gnssOnMinutes", gnssTotalMs(now) / 60_000.0)
             put("alarmWakes", alarmWakes)
+            put("rawCoarseNotStored", rawCoarseNotStored)
+            put("vehiclePointsThinned", thinnedOut)
             put("http", JSONObject().also { h ->
                 for ((k, a) in http) h.put(k, JSONObject().put("count", a[0]).put("bytesOut", a[1]).put("bytesIn", a[2]))
             })

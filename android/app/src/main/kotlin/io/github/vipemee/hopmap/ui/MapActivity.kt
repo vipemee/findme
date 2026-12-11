@@ -74,6 +74,8 @@ class MapActivity : AppCompatActivity() {
         private const val SRC_TRACE_LINK = "trace-link"
         private const val LYR_TRACE_HEAT = "trace-heat-line"
         private const val LYR_TRACE_LINK = "trace-link-line"
+        private const val SRC_TRACE_DETAIL = "trace-detail"
+        private const val LYR_TRACE_DETAIL = "trace-detail-line"
 
         /** Passed by HomeActivity after a Murena sign-in: starts solo recording. */
         const val EXTRA_AUTO_START_SOLO = "auto_start_solo"
@@ -914,7 +916,7 @@ class MapActivity : AppCompatActivity() {
     private var traceMode = false
     /** Cached sharing state (loaded on IO in onCreate) so the UI thread never reads SecureStore. */
     private var sharingActive = false
-    private var tracePoints: JSONArray = JSONArray()
+    private var traceData: io.github.vipemee.hopmap.trace.TraceData = io.github.vipemee.hopmap.trace.TraceData.EMPTY
     private var seekListenerRegistered = false
     private var highlightMarker: Marker? = null
     private var highlightPolygon: Polygon? = null // accuracy circle of the highlighted trace point
@@ -1016,8 +1018,16 @@ class MapActivity : AppCompatActivity() {
         // store (works without any Murena account); then refresh from the network if any.
         // All of it off the main thread: decrypting + parsing the 30-day trace is heavy.
         uiScope.launch(Dispatchers.IO) {
-            val cached = SecureStore.loadOwnTrace(this@MapActivity)
-            if (cached.length() > 0) redrawTrace(cached)
+            val bench = io.github.vipemee.hopmap.trace.TraceBench.useBench // F4-1: debug builds only
+            val tOpen = System.currentTimeMillis()
+            // F4-1: the rows as stored JSON text (no org.json parse of the whole trace).
+            val cached = io.github.vipemee.hopmap.trace.TraceData(
+                if (bench) io.github.vipemee.hopmap.store.TraceStore.bench(this@MapActivity).loadTraceRows(io.github.vipemee.hopmap.store.TraceStore.KIND_FILTERED)
+                else SecureStore.loadOwnTraceRows(this@MapActivity),
+            )
+            val tLoaded = System.currentTimeMillis()
+            if (cached.size > 0) redrawTrace(cached, tOpen, tLoaded)
+            if (bench) return@launch // synthetic data: never merged with or uploaded to the account
             val account = SecureStore.loadAccount(this@MapActivity) ?: return@launch // local-only: cache already shown
             try {
                 val base = dav.findAccountBase(
@@ -1029,7 +1039,7 @@ class MapActivity : AppCompatActivity() {
                 // identical in solo mode and in group mode (revised ADR 15).
                 val trace = solo.readTrace(this@MapActivity, SecureStore.loadUserRetentionDays(this@MapActivity))
                 // redrawTrace skips the render if the user switched back to live meanwhile.
-                redrawTrace(trace)
+                redrawTrace(io.github.vipemee.hopmap.trace.TraceData.of(trace))
                 withContext(Dispatchers.Main) {
                     if (!traceMode) return@withContext
                     Toast.makeText(this@MapActivity, getString(R.string.trace_points, trace.length()), Toast.LENGTH_SHORT).show()
@@ -1064,37 +1074,40 @@ class MapActivity : AppCompatActivity() {
      * of overlapping segments (~500 m cells), normalized by the max, on a
      * viridis scale (colorblind-safe).
      */
-    /** Heatmap geometry, computed OFF the main thread ([computeHeatmap]), rendered by [renderHeatmap]. */
-    private class HeatmapGeometry(
-        /** GeoJSON FeatureCollection of the density segments (property "a" = opacity 0..1). */
-        val segmentsJson: String,
-        /** GeoJSON LineString linking all points (empty collection if < 2 points). */
-        val linkJson: String,
-        val cLat: Double,
-        val cLon: Double,
-        val latHalf: Double,
-        val lonHalf: Double,
-        val firstPoint: LatLng,
-    )
-
     /**
      * Loads + parses + geometry on background dispatchers, then renders on main: the trace
      * poll, the refresh and the trace button all go through here (decrypting/parsing a 30-day
      * trace and building thousands of segments on the UI thread caused ANRs).
      */
-    private suspend fun redrawTrace(points: JSONArray? = null) {
-        val pts = points ?: withContext(Dispatchers.IO) { SecureStore.loadOwnTrace(this@MapActivity) }
+    private suspend fun redrawTrace(points: io.github.vipemee.hopmap.trace.TraceData? = null, tOpen: Long = 0L, tLoaded: Long = 0L) {
+        val pts = points ?: withContext(Dispatchers.IO) { io.github.vipemee.hopmap.trace.TraceData(SecureStore.loadOwnTraceRows(this@MapActivity)) }
         val minWidthM = withContext(Dispatchers.IO) { SecureStore.loadTraceMinWidthM(this@MapActivity) }
+        val tGeo0 = System.currentTimeMillis()
         val geom = withContext(Dispatchers.Default) { computeHeatmap(pts, minWidthM) }
+        val tGeo1 = System.currentTimeMillis()
         withContext(Dispatchers.Main) {
             if (!traceMode) return@withContext
-            tracePoints = pts
+            traceData = pts
+            val tR0 = System.currentTimeMillis()
             renderHeatmap(geom)
             setupTraceTimeline(pts)
+            val tR1 = System.currentTimeMillis()
+            // F4-1: where the time goes (counts and milliseconds only).
+            if (tOpen > 0L) {
+                LogFile.log(TAG, "trace screen: points=${pts.size} line=${geom?.lineCount} segments=${geom?.segmentCount} load=${tLoaded - tOpen} ms geometry=${tGeo1 - tGeo0} ms render(main)=${tR1 - tR0} ms total=${tR1 - tOpen} ms")
+                // Time until the map has drawn the new sources (first idle after the render).
+                val idle = object : org.maplibre.android.maps.MapView.OnDidBecomeIdleListener {
+                    override fun onDidBecomeIdle() {
+                        mapView.removeOnDidBecomeIdleListener(this)
+                        LogFile.log(TAG, "trace screen: map idle after ${System.currentTimeMillis() - tOpen} ms from the tap")
+                    }
+                }
+                mapView.addOnDidBecomeIdleListener(idle)
+            }
         }
     }
 
-    private fun renderHeatmap(geom: HeatmapGeometry?) {
+    private fun renderHeatmap(geom: io.github.vipemee.hopmap.trace.TraceGeometry.Result?) {
         val m = map ?: return
         clearPointLayers()
         highlightMarker?.let { m.removeMarker(it) }
@@ -1109,6 +1122,10 @@ class MapActivity : AppCompatActivity() {
             ?: org.maplibre.android.style.sources.GeoJsonSource(SRC_TRACE_HEAT).also { style.addSource(it) }
         val link = style.getSourceAs<org.maplibre.android.style.sources.GeoJsonSource>(SRC_TRACE_LINK)
             ?: org.maplibre.android.style.sources.GeoJsonSource(SRC_TRACE_LINK).also { style.addSource(it) }
+        val detail = style.getSourceAs<org.maplibre.android.style.sources.GeoJsonSource>(SRC_TRACE_DETAIL)
+            ?: org.maplibre.android.style.sources.GeoJsonSource(SRC_TRACE_DETAIL).also { style.addSource(it) }
+        // F4-2: the simplified line when zoomed out, every point (the newest ones) from the detail zoom on.
+        val detailZoom = SecureStore.loadTraceDetailZoom(this)
         if (style.getLayer(LYR_TRACE_LINK) == null) {
             style.addLayer(
                 org.maplibre.android.style.layers.LineLayer(LYR_TRACE_LINK, SRC_TRACE_LINK).withProperties(
@@ -1118,6 +1135,17 @@ class MapActivity : AppCompatActivity() {
                 )
             )
         }
+        if (style.getLayer(LYR_TRACE_DETAIL) == null) {
+            style.addLayer(
+                org.maplibre.android.style.layers.LineLayer(LYR_TRACE_DETAIL, SRC_TRACE_DETAIL).withProperties(
+                    org.maplibre.android.style.layers.PropertyFactory.lineColor("#2962FF"),
+                    org.maplibre.android.style.layers.PropertyFactory.lineOpacity(0.5f),
+                    org.maplibre.android.style.layers.PropertyFactory.lineWidth(4f),
+                )
+            )
+        }
+        style.getLayerAs<org.maplibre.android.style.layers.LineLayer>(LYR_TRACE_LINK)?.setMaxZoom(detailZoom)
+        style.getLayerAs<org.maplibre.android.style.layers.LineLayer>(LYR_TRACE_DETAIL)?.setMinZoom(detailZoom)
         if (style.getLayer(LYR_TRACE_HEAT) == null) {
             style.addLayer(
                 org.maplibre.android.style.layers.LineLayer(LYR_TRACE_HEAT, SRC_TRACE_HEAT).withProperties(
@@ -1130,14 +1158,15 @@ class MapActivity : AppCompatActivity() {
             )
         }
         heat.setGeoJson(geom.segmentsJson)
-        link.setGeoJson(geom.linkJson)
+        link.setGeoJson(geom.lineJson)
+        detail.setGeoJson(geom.detailJson)
         val b = org.maplibre.android.geometry.LatLngBounds.Builder()
             .include(LatLng(geom.cLat - geom.latHalf, geom.cLon - geom.lonHalf))
             .include(LatLng(geom.cLat + geom.latHalf, geom.cLon + geom.lonHalf))
         try {
             m.moveCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 60))
         } catch (e: Exception) {
-            m.moveCamera(CameraUpdateFactory.newLatLngZoom(geom.firstPoint, 13.0))
+            m.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(geom.firstLat, geom.firstLon), 13.0))
         }
     }
 
@@ -1147,127 +1176,30 @@ class MapActivity : AppCompatActivity() {
         val empty = """{"type":"FeatureCollection","features":[]}"""
         style.getSourceAs<org.maplibre.android.style.sources.GeoJsonSource>(SRC_TRACE_HEAT)?.setGeoJson(empty)
         style.getSourceAs<org.maplibre.android.style.sources.GeoJsonSource>(SRC_TRACE_LINK)?.setGeoJson(empty)
+        style.getSourceAs<org.maplibre.android.style.sources.GeoJsonSource>(SRC_TRACE_DETAIL)?.setGeoJson(empty)
     }
 
-    /** Pure geometry (no map, no UI): safe on Dispatchers.Default. Null when there is nothing to draw. */
-    private fun computeHeatmap(points: JSONArray, minWidthM: Float): HeatmapGeometry? {
-        if (points.length() == 0) return null
-
-        // Points sorted by timestamp: (position, accuracy_m).
-        val pts = mutableListOf<Pair<LatLng, Double>>()
-        for (i in 0 until points.length()) {
-            val f = points.optJSONObject(i) ?: continue
-            if (f.isNull("geometry")) continue // trace event (wake-up, movement change…), not a position
-            val c = f.getJSONObject("geometry").getJSONArray("coordinates")
-            val acc = f.optJSONObject("properties")?.optDouble("accuracy_m", Double.NaN)
-                ?.takeIf { !it.isNaN() } ?: 50.0
-            pts.add(Pair(LatLng(c.getDouble(1), c.getDouble(0)), acc))
-        }
-        if (pts.isEmpty()) return null
-
-        // Static filter: cluster of adjacent points within the accuracy circle -> first + last.
-        val filtered = mutableListOf<Pair<LatLng, Double>>()
-        var first = pts[0]
-        var last = pts[0]
-        for (i in 1 until pts.size) {
-            val p = pts[i]
-            val acc = maxOf(first.second, p.second, 20.0)
-            if (distanceM(first.first, p.first) <= acc) {
-                last = p
-            } else {
-                filtered.add(first)
-                if (last !== first) filtered.add(last)
-                first = p
-                last = p
-            }
-        }
-        filtered.add(first)
-        if (last !== first) filtered.add(last)
-
-        // Segment density per cell (~500 m).
-        val cell = 0.005
-        val cellCount = HashMap<String, Int>()
-        val segCells = mutableListOf<List<String>>()
-        for (i in 0 until filtered.size - 1) {
-            val cells = rasterizeSegment(filtered[i].first, filtered[i + 1].first, cell)
-            segCells.add(cells)
-            for (c in cells) cellCount[c] = (cellCount[c] ?: 0) + 1
-        }
-        val maxCount = cellCount.values.maxOrNull()?.coerceAtLeast(1) ?: 1
-
-        // Segments semi-transparent: fixed blue hue, opacity = segment density / global max —
-        // almost opaque at max, the map stays visible underneath.
-        fun coord(p: LatLng) = "[${p.longitude},${p.latitude}]"
-        val seg = StringBuilder("""{"type":"FeatureCollection","features":[""")
-        for (i in 0 until segCells.size) {
-            val segMax = segCells[i].maxOfOrNull { cellCount[it] ?: 0 } ?: 0
-            val t = segMax.toDouble() / maxCount
-            val a = (50 + 205 * t).coerceIn(50.0, 255.0) / 255.0 // 50 semi-transparent -> 255 opaque
-            if (i > 0) seg.append(',')
-            seg.append("""{"type":"Feature","properties":{"a":""").append(a)
-                .append("""},"geometry":{"type":"LineString","coordinates":[""")
-                .append(coord(filtered[i].first)).append(',').append(coord(filtered[i + 1].first)).append("]}}")
-        }
-        seg.append("]}")
-        // Thin line linking ALL points (links always visible under the heatmap).
-        val linkJson = if (pts.size > 1) {
-            """{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[""" +
-                pts.joinToString(",") { coord(it.first) } + "]}}"
-        } else {
-            """{"type":"FeatureCollection","features":[]}"""
-        }
-
-        // Zoom to see the WHOLE trace at once, with margin — and capped: if all
-        // points are very close, we guarantee at least ~300 m of visible width.
-        val minLat = pts.minOf { it.first.latitude }
-        val maxLat = pts.maxOf { it.first.latitude }
-        val minLon = pts.minOf { it.first.longitude }
-        val maxLon = pts.maxOf { it.first.longitude }
-        val cLat = (minLat + maxLat) / 2
-        val cLon = (minLon + maxLon) / 2
-        // Minimum visible width in trace mode (user setting): avoids excessive zoom when points are close.
-        val minSpanDeg = minWidthM.toDouble() / 111320.0
-        val latHalf = maxOf((maxLat - minLat) / 2, minSpanDeg / 2)
-        val lonHalf = maxOf((maxLon - minLon) / 2, minSpanDeg / 2 / Math.cos(Math.toRadians(cLat)).coerceAtLeast(0.01))
-        return HeatmapGeometry(seg.toString(), linkJson, cLat, cLon, latHalf, lonHalf, filtered[0].first)
-    }
-
-    /** Haversine distance in meters. */
-    private fun distanceM(a: LatLng, b: LatLng): Double {
-        val r = 6371000.0
-        val dLat = Math.toRadians(b.latitude - a.latitude)
-        val dLon = Math.toRadians(b.longitude - a.longitude)
-        val h = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-            Math.cos(Math.toRadians(a.latitude)) * Math.cos(Math.toRadians(b.latitude)) *
-            Math.sin(dLon / 2) * Math.sin(dLon / 2)
-        return 2 * r * Math.asin(Math.sqrt(h))
-    }
-
-    /** Cells (~cell degrees) crossed by segment [a]-[b]. */
-    private fun rasterizeSegment(a: LatLng, b: LatLng, cell: Double): List<String> {
-        val out = LinkedHashSet<String>()
-        val d = distanceM(a, b)
-        val steps = maxOf(1, (d / (cell * 111000.0) * 2).toInt())
-        for (s in 0..steps) {
-            val t = s.toDouble() / steps
-            val lat = a.latitude + (b.latitude - a.latitude) * t
-            val lon = a.longitude + (b.longitude - a.longitude) * t
-            out.add("${(lat / cell).toInt()}_${(lon / cell).toInt()}")
-        }
-        return out.toList()
-    }
-
-
+    /** Pure geometry (no map, no UI, F4-2): safe on Dispatchers.Default. Null when there is nothing to draw. */
+    private fun computeHeatmap(points: io.github.vipemee.hopmap.trace.TraceData, minWidthM: Float): io.github.vipemee.hopmap.trace.TraceGeometry.Result? =
+        io.github.vipemee.hopmap.trace.TraceGeometry.compute(
+            points,
+            io.github.vipemee.hopmap.trace.TraceGeometry.Params(
+                toleranceM = SecureStore.loadTraceSimplifyM(this).toDouble(),
+                maxPoints = SecureStore.loadTraceMaxPoints(this),
+                detailMaxPoints = SecureStore.loadTraceDetailMaxPoints(this),
+                minWidthM = minWidthM.toDouble(),
+            ),
+        )
 
     /** Timeline: a SeekBar sweeps the trace; the nearest position is highlighted. */
-    private fun setupTraceTimeline(points: JSONArray) {
+    private fun setupTraceTimeline(points: io.github.vipemee.hopmap.trace.TraceData) {
         // The timeline belongs to trace mode only — never leave it visible in live mode.
-        if (!traceMode || points.length() == 0) {
+        if (!traceMode || points.size == 0) {
             binding.llTracePanel.visibility = android.view.View.GONE
             return
         }
         binding.llTracePanel.visibility = android.view.View.VISIBLE
-        binding.seekTrace.max = points.length() - 1
+        binding.seekTrace.max = points.size - 1
         if (!seekListenerRegistered) {
             seekListenerRegistered = true
             binding.seekTrace.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
@@ -1279,8 +1211,8 @@ class MapActivity : AppCompatActivity() {
                 override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
             })
         }
-        binding.seekTrace.progress = points.length() - 1
-        highlightTracePoint(points.length() - 1)
+        binding.seekTrace.progress = points.size - 1
+        highlightTracePoint(points.size - 1)
     }
 
     /**
@@ -1289,9 +1221,9 @@ class MapActivity : AppCompatActivity() {
      * information as a live-mode point.
      */
     private fun highlightTracePoint(index: Int) {
-        if (index < 0 || index >= tracePoints.length()) return
+        if (index < 0 || index >= traceData.size) return
         val m = map ?: return
-        val f = tracePoints.optJSONObject(index) ?: return
+        val f = traceData.feature(index) ?: return
         if (f.isNull("geometry")) return // trace event, not a position
         val c = f.getJSONObject("geometry").getJSONArray("coordinates")
         val ll = LatLng(c.getDouble(1), c.getDouble(0))
