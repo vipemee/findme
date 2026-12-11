@@ -84,6 +84,22 @@ Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported
 - How Google Maps location sharing and Find My Device work, and what HopMap can copy without Google: sleep fully when still and wake on the significant-motion sensor (already used); reuse fixes other apps requested (partly done); record often but upload rarely; optional wake-up on demand through UnifiedPush (for example ntfy) when a group member opens the map; skip the crowd-sourced Bluetooth finding network.
 - Decision needed from the owner after F3: which of these to add, if any.
 
+### F6 design decision (owner, 2026-12-11): "watch request" on Murena only, no extra server, no Google
+- **Goal:** high-frequency updates for a group member only while someone is watching, with no battery cost otherwise, using nothing but the Murena Workspace storage (WebDAV, Nextcloud 33).
+- **Why not a real push:** a push needs a server that can wake a sleeping phone. Google has one (FCM), we have none. Murena Workspace gives files only; Nextcloud's own push (`notify_push`) is probably not installed on murena.io (an unauthenticated probe: `/push/*` answers 404 like any missing page; not proof). The owner's OVH free hosting (100M, PHP only, scripts cut off after 120 to 165 s, no SSH on the free offer) cannot run ntfy, which is a standalone server program. microG's push path needs a proprietary library: excluded.
+- **Design**
+  1. A member who opens the map (phone or desktop viewer) writes a tiny encrypted "watch request" file in the shared folder, valid for about 10 minutes (a lease with an expiry time inside the encrypted content).
+  2. The watched phone looks for the request during its normal wake-ups with a conditional request (ETag / If-None-Match: a few hundred bytes, no body when nothing changed).
+  3. On an active request the phone switches to "watched" mode: a position about every 15 to 30 s until the lease expires or is renewed, then returns to the battery-saving schedule.
+  4. Latency of the FIRST answer = time to the phone's next check: about 1 to 2 min while moving, about 5 to 15 min while still (the dial between battery and speed), immediate if the app is already open. Nothing in this design can make the first answer instant.
+- **Tasks**
+  - [ ] F6-1. Specify the request file (name, location in the group/solo folder layout, encryption with the existing keys, lease and expiry, who may write it, protection against replay and against a non-member writing a request) in the shared contract; mirror in the viewer workplan (V-F7).
+  - [ ] F6-2. Phone: conditional check of the request file inside the existing wake-ups (no new alarm). Count the cost in the F1 counters (requests per hour, bytes).
+  - [ ] F6-3. Phone: "watched" mode with its own interval and a hard time limit; show it to the owner ("Someone is watching: updating every 20 s until 14:35") and add a switch to refuse watch requests.
+  - [ ] F6-4. Tests: expired lease, replayed old request, request from a non-member, no request (no extra traffic), lease renewal, battery counters in watched and unwatched mode.
+  - [ ] F6-5. Only after F1 and F3 give battery numbers: decide the check interval while stopped (5 to 15 min) with the owner.
+  - [ ] F6-6. Optional, LATER, only if an instant first answer is wanted: UnifiedPush with ntfy as distributor (the app talks to a distributor app on the phone, ntfy is the default one and is on F-Droid). The ntfy server needs a small virtual server or the public ntfy.sh (a third party would see which topic is pinged and when, not the content). Before any work: verify the licences of the UnifiedPush connector library and ntfy, and check whether /e/OS ships a distributor. Not planned now.
+
 ## F7. Murena sign-in window: layout and buttons (owner feedback, 2026-12-11)
 - **Goal:** the sign-in window looks clean and finished: nothing cut off, nothing covering the Murena page, and every button does something useful.
 - **What the owner sees (Fairphone 6, Android 16)**
