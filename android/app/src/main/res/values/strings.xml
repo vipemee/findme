@@ -50,6 +50,16 @@
     <string name="set_fused_interval">Update interval while waiting for a fix (s)</string>
     <string name="set_max_accuracy">Max accepted accuracy (m)</string>
     <string name="set_max_speed">Max plausible speed (m/s)</string>
+    <string name="set_non_gps_max_speed">Max speed implied by a non-GPS fix (m/s)</string>
+    <string name="set_gps_guard">Refuse non-GPS fixes this long after a GPS fix (min)</string>
+    <string name="set_stale_repeat">Non-GPS fix repeating the same place is stale after (min)</string>
+    <string name="set_duplicate_window">Same place within this time is a duplicate (s)</string>
+    <string name="set_duplicate_dist">Same place distance (m)</string>
+    <string name="set_out_of_order">Out-of-order tolerance (s)</string>
+    <string name="set_vehicle_hold">Keep vehicle state after GPS is lost for (min)</string>
+    <string name="map_refreshing">Refreshing...</string>
+    <string name="map_no_precise_position">No precise position yet, last known: %1$s</string>
+    <string name="map_no_precise_position_none">No precise position yet.</string>
     <string name="set_vehicle_speed">Vehicle speed threshold (m/s)</string>
     <string name="set_walking_speed">Walking speed threshold (m/s)</string>
     <string name="set_still_threshold">Motion threshold (m/s²)</string>

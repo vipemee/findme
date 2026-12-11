@@ -18,6 +18,21 @@ class TraceStoreTest {
         assertEquals(-1L, TraceStore.dayOf(-1L)) // floor, not truncation
     }
 
+    private fun pt(ts: String?, id: Int) =
+        JSONObject().put("id", id).put("properties", JSONObject().apply { if (ts != null) put("timestamp", ts) })
+
+    @Test
+    fun `F2-5 points are returned in time order, ties and untimed points keep their place`() {
+        val list = listOf(
+            pt("2026-12-10T06:00:10.000Z", 1),
+            pt("2026-12-10T06:00:00.000Z", 2), // drained late
+            pt(null, 3), // no timestamp: follows the point before it
+            pt("2026-12-10T06:00:10.000Z", 4),
+            pt("2026-12-10T06:00:20.000Z", 5),
+        )
+        assertEquals(listOf(2, 3, 1, 4, 5), TraceStore.sortedByTime(list).map { it.getInt("id") })
+    }
+
     @Test
     fun `unparsable or missing timestamps give null`() {
         assertNull(TraceStore.parseTs(""))

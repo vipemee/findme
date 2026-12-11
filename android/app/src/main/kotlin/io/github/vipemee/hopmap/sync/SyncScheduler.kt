@@ -284,6 +284,7 @@ class SyncReceiver : BroadcastReceiver() {
                 state = io.github.vipemee.hopmap.location.MovementState.fromLabel(SecureStore.loadMovementClass(context)),
                 candidate = SecureStore.loadMovementCandidate(context)?.let { io.github.vipemee.hopmap.location.MovementState.fromLabel(it) },
                 candidateSinceMs = SecureStore.loadMovementCandidateSince(context),
+                lastVehicleSpeedAtMs = SecureStore.loadLastVehicleSpeedAtMs(context),
             )
             // Age of the fix carrying the speed (a last-known fallback can be minutes old).
             val speedAgeMs = if (loc.hasSpeed()) (System.currentTimeMillis() - loc.time).coerceAtLeast(0L) else Long.MAX_VALUE
@@ -299,8 +300,10 @@ class SyncReceiver : BroadcastReceiver() {
                 upgradeConfirmMs = SecureStore.loadMovementUpgradeConfirmMs(context),
                 downgradeAfterMs = SecureStore.loadMovementDowngradeAfterMs(context),
                 stepsDelta = stepsDelta,
+                vehicleHoldMs = SecureStore.loadVehicleHoldMs(context),
             )
             SecureStore.saveMovementClass(context, machine.state.label, machine.candidate?.label, machine.candidateSinceMs)
+            SecureStore.saveLastVehicleSpeedAtMs(context, machine.lastVehicleSpeedAtMs)
             if (machine.state != prevState) {
                 val detail = "${prevState.label}->${machine.state.label}"
                 LogFile.log(TAG, "daemon movement state change: $detail")
@@ -313,18 +316,33 @@ class SyncReceiver : BroadcastReceiver() {
                 movement = machine.state.label,
                 steps = stepsDelta,
             )
+            // F2 + F8: shared acceptance rule. A rejected fix stays in the RAW trace only (with
+            // the reason): no displayed position, no filtered point, no upload, no queue.
+            val verdict = io.github.vipemee.hopmap.location.PositionGate.check(context, geojson)
             // RAW trace always gets the fresh fix.
-            SecureStore.saveOwnTracePointRaw(context, geojson, retention)
+            SecureStore.saveOwnTracePointRaw(context, io.github.vipemee.hopmap.location.PositionGate.markRaw(geojson, verdict), retention)
+            if (!verdict.accepted) {
+                LogFile.log(TAG, "daemon: fix not accepted (${verdict.name}), raw trace only")
+                return
+            }
             // Same display policy as the foreground service: the displayed current position is
             // the fresh fix only if it passes PositionPolicy, else the previous point is kept
             // (re-stamped with the replaced fix's datetime).
             val previous = SecureStore.loadOwnLastPosition(context)
-            val current = io.github.vipemee.hopmap.location.PositionPolicy.displayedCurrent(
-                context, previous, geojson, moving = SecureStore.loadLastMoving(context),
-            )
-            SecureStore.saveOwnLastPosition(context, current)
-            if (current != previous) {
-                SecureStore.saveOwnTracePoint(context, current, retention)
+            val current = if (verdict == io.github.vipemee.hopmap.location.PositionAcceptance.Verdict.ACCEPT) {
+                io.github.vipemee.hopmap.location.PositionPolicy.displayedCurrent(
+                    context, previous, geojson, moving = SecureStore.loadLastMoving(context),
+                )
+            } else {
+                previous ?: geojson
+            }
+            if (verdict == io.github.vipemee.hopmap.location.PositionAcceptance.Verdict.ACCEPT) {
+                SecureStore.saveOwnLastPosition(context, current)
+                if (current != previous) {
+                    SecureStore.saveOwnTracePoint(context, current, retention)
+                }
+            } else {
+                SecureStore.saveOwnTracePoint(context, geojson, retention) // older GPS fix: trace only
             }
             if (defer) {
                 UploadPacer.defer(context, geojson)

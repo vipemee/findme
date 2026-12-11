@@ -65,6 +65,20 @@ class TraceStore private constructor(context: Context) :
 
         fun timestampOf(feature: JSONObject): String =
             feature.optJSONObject("properties")?.optString("timestamp", "") ?: ""
+
+        /**
+         * F2-5: points in TIME order (stable). A point whose timestamp is missing or unparsable
+         * keeps its place (it inherits the time of the point before it). Points inserted late
+         * (drained continuous fixes, flushed queue) no longer zigzag the displayed trace.
+         */
+        fun sortedByTime(points: List<JSONObject>): List<JSONObject> {
+            var key = Long.MIN_VALUE
+            val keyed = points.map { f ->
+                parseTs(timestampOf(f))?.let { key = it }
+                key to f
+            }
+            return keyed.sortedBy { it.first }.map { it.second } // sortedBy is stable
+        }
     }
 
     // ------------------------------------------------------------------ schema
@@ -180,11 +194,13 @@ class TraceStore private constructor(context: Context) :
         for (id in stale) db.delete("trace", "id = ?", arrayOf(id.toString()))
     }
 
-    /** The trace [kind] in insertion order (GeoJSON features). */
+    /** The trace [kind] in TIME order (GeoJSON features; insertion order breaks ties, see [sortedByTime]). */
     fun loadTrace(kind: Int): JSONArray {
-        val out = JSONArray()
+        val list = mutableListOf<JSONObject>()
         readableDatabase.query("trace", arrayOf("data"), "kind = ?", arrayOf(kind.toString()), null, null, "id")
-            .use { c -> while (c.moveToNext()) decrypt(c.getBlob(0))?.let { runCatching { out.put(JSONObject(it)) } } }
+            .use { c -> while (c.moveToNext()) decrypt(c.getBlob(0))?.let { runCatching { list.add(JSONObject(it)) } } }
+        val out = JSONArray()
+        for (f in sortedByTime(list)) out.put(f)
         return out
     }
 

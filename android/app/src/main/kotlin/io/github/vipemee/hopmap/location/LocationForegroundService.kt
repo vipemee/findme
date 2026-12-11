@@ -174,6 +174,7 @@ class LocationForegroundService : Service() {
             SecureStore.saveLastCycleTs(this, cycleStartTs)
             SyncScheduler.checkRecordingGap(this, cycleStartTs)
             var geojson: String? = null
+            var accepted = false
             var machine = MovementStateMachine()
             try {
                 val retention = SecureStore.loadUserRetentionDays(this)
@@ -209,6 +210,7 @@ class LocationForegroundService : Service() {
                     state = MovementState.fromLabel(SecureStore.loadMovementClass(this)),
                     candidate = SecureStore.loadMovementCandidate(this)?.let { MovementState.fromLabel(it) },
                     candidateSinceMs = SecureStore.loadMovementCandidateSince(this),
+                    lastVehicleSpeedAtMs = SecureStore.loadLastVehicleSpeedAtMs(this),
                 )
                 // Age of the speed = age of the fix that carries it (the stored "last speed at"
                 // was just rewritten by saveMovementState above, so it was always ~0).
@@ -229,8 +231,10 @@ class LocationForegroundService : Service() {
                     upgradeConfirmMs = SecureStore.loadMovementUpgradeConfirmMs(this),
                     downgradeAfterMs = SecureStore.loadMovementDowngradeAfterMs(this),
                     stepsDelta = stepsDelta,
+                    vehicleHoldMs = SecureStore.loadVehicleHoldMs(this),
                 )
                 SecureStore.saveMovementClass(this, machine.state.label, machine.candidate?.label, machine.candidateSinceMs)
+                SecureStore.saveLastVehicleSpeedAtMs(this, machine.lastVehicleSpeedAtMs)
                 // A2-3: continuous GNSS while in a vehicle (setting), off otherwise.
                 if (machine.state == MovementState.VEHICLE && SecureStore.loadVehicleContinuousGps(this)) {
                     ContinuousGnss.start(this, SecureStore.loadVehicleGpsIntervalMs(this), SecureStore.loadVehicleGpsMinDistanceM(this))
@@ -241,9 +245,13 @@ class LocationForegroundService : Service() {
                 // drive is dense (raw always; filtered when accurate enough).
                 for (f in ContinuousGnss.drainBefore(loc.time)) {
                     val g = LocationProvider.stampGeoJson(LocationProvider.buildGeoJson(f), SecureStore.loadLastIntervalMs(this), movement = MovementState.VEHICLE.label)
-                    SecureStore.saveOwnTracePointRaw(this, g, retention)
-                    if (f.accuracy < SecureStore.loadGoodAccuracyM(this)) SecureStore.saveOwnTracePoint(this, g, retention)
-                    if (io.github.vipemee.hopmap.sync.UploadPacer.enabled(this)) io.github.vipemee.hopmap.sync.UploadPacer.defer(this, g)
+                    // F2: same acceptance rule as every other point (raw keeps it either way).
+                    val v = PositionGate.check(this, g, MovementState.VEHICLE.label)
+                    SecureStore.saveOwnTracePointRaw(this, PositionGate.markRaw(g, v), retention)
+                    if (v.accepted && f.accuracy < SecureStore.loadGoodAccuracyM(this)) {
+                        SecureStore.saveOwnTracePoint(this, g, retention)
+                        if (io.github.vipemee.hopmap.sync.UploadPacer.enabled(this)) io.github.vipemee.hopmap.sync.UploadPacer.defer(this, g)
+                    }
                 }
                 if (machine.state != prevState) {
                     val detail = "${prevState.label}->${machine.state.label}"
@@ -259,15 +267,28 @@ class LocationForegroundService : Service() {
                 val previous = SecureStore.loadOwnLastPosition(this)
                 // If the previous point is kept (reused), it is stamped with the replaced
                 // (fresh) fix's datetime so the live display and the trace show it.
-                val current = PositionPolicy.displayedCurrent(this, previous, geojson, moving = detector?.moving ?: true)
-                // LOCAL STORAGE IS ALWAYS WRITTEN (local-first): works with no account at all;
-                // Murena (when present) is only a backup of this local trace.
-                SecureStore.saveOwnLastPosition(this, current)
+                // F2 + F8: the shared acceptance rule first. A rejected fix (coarse, non-GPS while
+                // moving or just after GPS, stale repeat, duplicate, impossible jump) stays in the
+                // RAW trace only: no displayed position, no filtered point, no upload, no queue.
+                val verdict = PositionGate.check(this, geojson)
+                accepted = verdict.accepted
+                val current = if (verdict == io.github.vipemee.hopmap.location.PositionAcceptance.Verdict.ACCEPT) {
+                    PositionPolicy.displayedCurrent(this, previous, geojson, moving = detector?.moving ?: true)
+                } else {
+                    previous ?: geojson
+                }
                 // RAW trace: every measurement, unfiltered (for investigation) — always the fresh fix.
-                SecureStore.saveOwnTracePointRaw(this, geojson, retention)
-                // FILTERED trace: only when the point becomes the displayed current position.
-                if (current != previous) {
-                    SecureStore.saveOwnTracePoint(this, current, retention)
+                SecureStore.saveOwnTracePointRaw(this, PositionGate.markRaw(geojson, verdict), retention)
+                if (verdict == io.github.vipemee.hopmap.location.PositionAcceptance.Verdict.ACCEPT) {
+                    // LOCAL STORAGE IS ALWAYS WRITTEN (local-first): works with no account at all;
+                    // Murena (when present) is only a backup of this local trace.
+                    SecureStore.saveOwnLastPosition(this, current)
+                    // FILTERED trace: only when the point becomes the displayed current position.
+                    if (current != previous) {
+                        SecureStore.saveOwnTracePoint(this, current, retention)
+                    }
+                } else if (verdict.accepted) {
+                    SecureStore.saveOwnTracePoint(this, geojson, retention) // older GPS fix: trace only, sorted by time on load
                 }
                 // Revised ADR 15: EVERY position is first recorded in the account's PRIVATE folder
                 // (HopMap/solo/) + the systematic local cache — this is the personal trace,
@@ -275,7 +296,9 @@ class LocationForegroundService : Service() {
                 // Shared group folder FIRST: the latest position is pushed there at every
                 // cycle (i.e. at the user-defined frequency) so group members see it in
                 // near real time. Only the latest position goes to the shared folder.
-                if (io.github.vipemee.hopmap.sync.UploadPacer.enabled(this)) {
+                if (!accepted) {
+                    LogFile.log(TAG, "cycle OK (fix not accepted: kept in the raw trace only, nothing recorded or uploaded)")
+                } else if (io.github.vipemee.hopmap.sync.UploadPacer.enabled(this)) {
                     // A1-12 fixed schedule: no network in the movement-paced cycle; the point
                     // waits for the next upload slot (run by the sync alarm).
                     io.github.vipemee.hopmap.sync.UploadPacer.defer(this, geojson)
@@ -319,10 +342,10 @@ class LocationForegroundService : Service() {
                 LogFile.log(TAG, "cycle error (position queued): ${e.message}")
                 // No second getFreshLocation here (it cost another 15 s of GPS): if the fix
                 // itself failed there is nothing to queue, the next cycle retries.
-                if (geojson != null) {
+                if (geojson != null && accepted) {
                     PositionOutbox.enqueue(this, geojson)
                 } else {
-                    LogFile.log(TAG, "cannot queue: no position available")
+                    LogFile.log(TAG, "nothing to queue (no accepted position this cycle)")
                 }
             }
             // Re-arm the wake-up alarm at every cycle: even if it was lost (Doze, kill),

@@ -816,6 +816,8 @@ object SecureStore {
                 "pad_bucket_trace", "passive_max_accuracy_m", "passive_max_age_ms", KEY_SPEED_MAX_AGE_MS,
                 KEY_STILL_AFTER_MS, KEY_STILL_THRESHOLD_MPS2, KEY_TRACE_MIN_WIDTH_M, "vehicle_gps_interval_ms",
                 "vehicle_gps_min_distance_m", KEY_VEHICLE_SPEED_MPS, KEY_WALKING_SPEED_MPS, "next_upload_slot_ts",
+                "non_gps_max_speed_mps", "gps_guard_ms", "stale_repeat_ms", "duplicate_window_ms", "duplicate_dist_m",
+                "out_of_order_tolerance_ms", "vehicle_hold_ms",
             )) e.remove(k)
             e.commit()
         } catch (ex: Exception) {
@@ -1047,6 +1049,48 @@ object SecureStore {
     /** How long a lower movement state must be observed before switching down (slow downgrade). */
     fun saveMovementDowngradeAfterMs(context: Context, v: Long) = putLongPref(context, KEY_DOWNGRADE_AFTER_MS, v)
     fun loadMovementDowngradeAfterMs(context: Context): Long = getLongPref(context, KEY_DOWNGRADE_AFTER_MS, 300_000L)
+
+    // --- F2 / F8: acceptance rule settings (location/PositionAcceptance) ---
+
+    /** A non-GPS fix implying more than this speed (m/s) is rejected when the state is not vehicle. */
+    fun saveNonGpsMaxSpeedMps(context: Context, v: Float) = putFloatPref(context, "non_gps_max_speed_mps", v)
+    fun loadNonGpsMaxSpeedMps(context: Context): Float = getFloatPref(context, "non_gps_max_speed_mps", 10f)
+
+    /** A non-GPS fix is refused when a GPS fix was seen less than this long before (ms, default 10 min). */
+    fun saveGpsGuardMs(context: Context, v: Long) = putLongPref(context, "gps_guard_ms", v)
+    fun loadGpsGuardMs(context: Context): Long = getLongPref(context, "gps_guard_ms", 600_000L)
+
+    /** A non-GPS fix repeating earlier coordinates after this long (ms, default 2 min) is a stale cache. */
+    fun saveStaleRepeatMs(context: Context, v: Long) = putLongPref(context, "stale_repeat_ms", v)
+    fun loadStaleRepeatMs(context: Context): Long = getLongPref(context, "stale_repeat_ms", 120_000L)
+
+    /** Two fixes at the same place closer in time than this (ms, default 2 s) are duplicates. */
+    fun saveDuplicateWindowMs(context: Context, v: Long) = putLongPref(context, "duplicate_window_ms", v)
+    fun loadDuplicateWindowMs(context: Context): Long = getLongPref(context, "duplicate_window_ms", 2_000L)
+
+    /** "Same place" distance (m, default 1) for duplicates and repeated coordinates. */
+    fun saveDuplicateDistM(context: Context, v: Float) = putFloatPref(context, "duplicate_dist_m", v)
+    fun loadDuplicateDistM(context: Context): Float = getFloatPref(context, "duplicate_dist_m", 1f)
+
+    /** A non-GPS fix older than the last accepted one by more than this (ms, default 5 s) is out of order. */
+    fun saveOutOfOrderToleranceMs(context: Context, v: Long) = putLongPref(context, "out_of_order_tolerance_ms", v)
+    fun loadOutOfOrderToleranceMs(context: Context): Long = getLongPref(context, "out_of_order_tolerance_ms", 5_000L)
+
+    /** After the last vehicle-speed fix, a missing GPS speed keeps the vehicle state this long (ms, default 15 min). */
+    fun saveVehicleHoldMs(context: Context, v: Long) = putLongPref(context, "vehicle_hold_ms", v)
+    fun loadVehicleHoldMs(context: Context): Long = getLongPref(context, "vehicle_hold_ms", 900_000L)
+
+    /** Time of the last fix at vehicle speed (persisted with the movement state; 0 = never). */
+    fun loadLastVehicleSpeedAtMs(context: Context): Long = getLongPref(context, "last_vehicle_speed_at_ms", 0L)
+    fun saveLastVehicleSpeedAtMs(context: Context, v: Long) = putLongPref(context, "last_vehicle_speed_at_ms", v)
+
+    /** Persisted state of the acceptance rule (JSON), see location/PositionGate. */
+    fun loadAcceptanceState(context: Context): String? =
+        try { prefs(context).getString("acceptance_state", null) } catch (e: Exception) { null }
+
+    fun saveAcceptanceState(context: Context, json: String) {
+        try { prefs(context).edit().putString("acceptance_state", json).apply() } catch (e: Exception) { Log.e(TAG, "Failed to store acceptance state", e) }
+    }
 
     /** GPS speed older than this is ignored by the movement state machine. */
     fun saveSpeedMaxAgeMs(context: Context, v: Long) = putLongPref(context, KEY_SPEED_MAX_AGE_MS, v)

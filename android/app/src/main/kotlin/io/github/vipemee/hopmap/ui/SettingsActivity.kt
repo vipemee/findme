@@ -668,6 +668,27 @@ class SettingsActivity : AppCompatActivity() {
         numRow(R.string.set_max_speed, SecureStore.loadMaxSpeedMps(this).toDouble()) {
             SecureStore.saveMaxSpeedMps(this, it.toFloat())
         }
+        numRow(R.string.set_non_gps_max_speed, SecureStore.loadNonGpsMaxSpeedMps(this).toDouble()) {
+            SecureStore.saveNonGpsMaxSpeedMps(this, it.toFloat())
+        }
+        numRow(R.string.set_gps_guard, SecureStore.loadGpsGuardMs(this) / 60_000.0) {
+            SecureStore.saveGpsGuardMs(this, (it * 60_000).toLong())
+        }
+        numRow(R.string.set_stale_repeat, SecureStore.loadStaleRepeatMs(this) / 60_000.0) {
+            SecureStore.saveStaleRepeatMs(this, (it * 60_000).toLong())
+        }
+        numRow(R.string.set_duplicate_window, SecureStore.loadDuplicateWindowMs(this) / 1000.0) {
+            SecureStore.saveDuplicateWindowMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_duplicate_dist, SecureStore.loadDuplicateDistM(this).toDouble()) {
+            SecureStore.saveDuplicateDistM(this, it.toFloat())
+        }
+        numRow(R.string.set_out_of_order, SecureStore.loadOutOfOrderToleranceMs(this) / 1000.0) {
+            SecureStore.saveOutOfOrderToleranceMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_vehicle_hold, SecureStore.loadVehicleHoldMs(this) / 60_000.0) {
+            SecureStore.saveVehicleHoldMs(this, (it * 60_000).toLong())
+        }
         numRow(R.string.set_vehicle_speed, SecureStore.loadVehicleSpeedMps(this).toDouble()) {
             SecureStore.saveVehicleSpeedMps(this, it.toFloat())
         }

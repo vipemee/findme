@@ -39,6 +39,8 @@ class MovementStateMachine(
     var state: MovementState = MovementState.WALKING,
     var candidate: MovementState? = null,
     var candidateSinceMs: Long = 0L,
+    /** F2-4: time of the last fresh fix whose speed was at vehicle level (0 = never). */
+    var lastVehicleSpeedAtMs: Long = 0L,
 ) {
 
     /**
@@ -62,9 +64,17 @@ class MovementStateMachine(
         upgradeConfirmMs: Long,
         downgradeAfterMs: Long,
         stepsDelta: Long? = null,
+        vehicleHoldMs: Long = 0L,
     ): MovementState {
         val speed = if (speedMps != null && speedMps >= 0f && speedAgeMs <= speedMaxAgeMs) speedMps else null
+        if (speed != null && speed >= vehicleSpeedMps) lastVehicleSpeedAtMs = nowMs
+        // F2-4: GPS lost right after vehicle-speed fixes (train, tunnel): a missing speed is
+        // "unknown", not "slow". Keep the vehicle evidence for vehicleHoldMs; otherwise the
+        // accelerometer says "walking" and resets the pending upgrade at every cycle.
+        val vehicleHeld = speed == null && vehicleHoldMs > 0 && lastVehicleSpeedAtMs > 0 &&
+            nowMs - lastVehicleSpeedAtMs in 0..vehicleHoldMs
         val cand = when {
+            vehicleHeld -> MovementState.VEHICLE
             speed != null && speed >= vehicleSpeedMps -> MovementState.VEHICLE
             speed != null && speed >= walkingSpeedMps -> MovementState.WALKING
             // Fresh GPS speed below the walking threshold = not moving over ground;
