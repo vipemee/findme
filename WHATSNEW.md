@@ -2,7 +2,12 @@
 
 Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
 
-## Unreleased (0.1.0-beta29-dev9)
+## Unreleased (0.1.0-beta29-dev10)
+
+### F9 + F3 (branch f9-f3)
+
+- **Uploads are separate from recording and run on a schedule (F9-1).** The phone records as before but contacts Murena once per slot (default 5 minutes, setting 1 to 30), and only when something is new (queued filtered points, a newer position, a desktop-copy step due); an unchanged position is no longer re-uploaded. The slot also carries a no-op hook for the future watch-request check (F6). A group in vehicle state uses a shorter slot (default 60 s, setting). The retention purge runs every 6 hours instead of at every upload. Night mode (after 60 minutes still, slots of 15 minutes) exists as a setting, OFF by default, pending the owner decision. Turning the schedule off restores the old per-recording upload.
+- **Spec for the new upload layout** in `docs/UPLOAD-LAYOUT.md` (small per-batch history files, base plus delta desktop copy, pos.bin rule), shared with the desktop viewer.
 
 ### Fixes
 

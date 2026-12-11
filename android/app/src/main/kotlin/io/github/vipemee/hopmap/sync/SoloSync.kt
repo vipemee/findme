@@ -227,11 +227,17 @@ class SoloSync private constructor(
             for ((day, blobs) in byDay) {
                 appendHistPoints(dav, "$root/hist/$day.bin", creds, blobs, TAG, SecureStore.loadHistAppendMaxAttempts(context))
             }
+            // F9-1 + F9-5: pos.bin = the latest definitive position, written only when it is newer than
+            // the last published one (an unchanged position is not re-uploaded).
             if (current != null) {
-                val blob = engine.encryptApplicationMessage(io.github.vipemee.hopmap.util.Padding.padJson(current, bucket).toByteArray(Charsets.UTF_8))
-                dav.put("$root/pos.bin", blob, creds)
                 val tsMs = io.github.vipemee.hopmap.location.PositionPolicy.timestampMs(current)
-                if (tsMs > SecureStore.loadLastPublishedTs(context)) SecureStore.saveLastPublishedTs(context, tsMs)
+                if (UploadSchedule.positionIsNewer(tsMs, SecureStore.loadLastPublishedTs(context))) {
+                    val blob = engine.encryptApplicationMessage(io.github.vipemee.hopmap.util.Padding.padJson(current, bucket).toByteArray(Charsets.UTF_8))
+                    dav.put("$root/pos.bin", blob, creds)
+                    SecureStore.saveLastPublishedTs(context, tsMs)
+                } else {
+                    LogFile.log(TAG, "pos.bin not re-published: point not newer than the last published one")
+                }
             }
             LogFile.log(TAG, "solo slot published (${pending.size} queued point(s))")
         } finally {

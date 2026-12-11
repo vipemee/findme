@@ -314,10 +314,15 @@ object Pairing {
      * Called from the sync cycles: re-seals keystore.sealed.viewer when paired and the last
      * re-seal is older than the user setting, so the desktop app stays current (spec §9).
      */
+    /** Is a viewer-copy step due? (paired and the re-seal interval elapsed). */
+    fun viewerCopyDue(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean =
+        SecureStore.loadViewerPassphrase(context) != null &&
+            nowMs - SecureStore.loadViewerResealedAt(context) >= SecureStore.loadViewerResealIntervalMs(context)
+
     fun resealViewerIfDue(context: Context, solo: SoloSync) {
         val passphrase = SecureStore.loadViewerPassphrase(context) ?: return
         val now = System.currentTimeMillis()
-        if (now - SecureStore.loadViewerResealedAt(context) < SecureStore.loadViewerResealIntervalMs(context)) return
+        if (!viewerCopyDue(context, now)) return
         runCatching {
             solo.publishSealedTraceAs(context, passphrase, VIEWER_SEALED_NAME)
             SecureStore.saveViewerResealedAt(context, now)

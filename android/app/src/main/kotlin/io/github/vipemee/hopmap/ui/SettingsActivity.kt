@@ -591,6 +591,28 @@ class SettingsActivity : AppCompatActivity() {
             text = getString(R.string.set_fixed_upload_help)
             textSize = 12f
         })
+        // F9-6: night mode (PENDING the owner's decision, off by default).
+        container.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = getString(R.string.set_night_mode)
+            textSize = 14f
+            isChecked = SecureStore.loadNightModeEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, on ->
+                uiScope.launch(Dispatchers.IO) { SecureStore.saveNightModeEnabled(this@SettingsActivity, on) }
+            }
+        })
+        container.addView(android.widget.TextView(this).apply {
+            text = getString(R.string.set_night_mode_help)
+            textSize = 12f
+        })
+        // F9-4: desktop copy as base + small deltas (off until the desktop app reads them).
+        container.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = getString(R.string.set_viewer_delta)
+            textSize = 14f
+            isChecked = SecureStore.loadViewerDeltaEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, on ->
+                uiScope.launch(Dispatchers.IO) { SecureStore.saveViewerDeltaEnabled(this@SettingsActivity, on) }
+            }
+        })
         container.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
             text = getString(R.string.set_vehicle_continuous)
             textSize = 14f
@@ -618,7 +640,19 @@ class SettingsActivity : AppCompatActivity() {
         numRow(R.string.set_fixed_upload_interval, SecureStore.loadFixedUploadIntervalMs(this) / 60_000.0) {
             SecureStore.saveFixedUploadIntervalMs(this, (it * 60_000).toLong())
         }
-        numRow(R.string.set_pad_position, SecureStore.loadPadBucketPosition(this).toDouble()) {
+        numRow(R.string.set_group_vehicle_upload_interval, SecureStore.loadGroupVehicleUploadIntervalMs(this) / 1000.0) {
+            SecureStore.saveGroupVehicleUploadIntervalMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_night_after, SecureStore.loadNightAfterMs(this) / 60_000.0) {
+            SecureStore.saveNightAfterMs(this, (it * 60_000).toLong())
+        }
+        numRow(R.string.set_night_interval, SecureStore.loadNightIntervalMs(this) / 60_000.0) {
+            SecureStore.saveNightIntervalMs(this, (it * 60_000).toLong())
+        }
+        numRow(R.string.set_hist_layout, SecureStore.loadHistLayout(this).toDouble()) {
+            SecureStore.saveHistLayout(this, it.toInt())
+        }
+        numRow(R.string.set_pad_position,SecureStore.loadPadBucketPosition(this).toDouble()) {
             SecureStore.savePadBucketPosition(this, it.toInt())
         }
         numRow(R.string.set_pad_trace, SecureStore.loadPadBucketTrace(this).toDouble()) {

@@ -24,6 +24,13 @@ class UsageStats(
     private val http = LinkedHashMap<String, LongArray>() // kind -> [count, bytesOut, bytesIn]
     private val stateMs = LinkedHashMap<String, Long>()
     private var currentState: String? = null
+    // F9-7: per-day upload counters by kind (own window of dayIntervalMs, separate from the hourly one).
+    @Volatile var dayIntervalMs: Long = 86_400_000L
+    private var dayStartMs = nowMs()
+    private val dayUploads = LinkedHashMap<String, LongArray>() // kind -> [requests, bytes out]
+    private var dayChecks = 0L
+    private var dayChecksBytes = 0L
+    private var daySlotsWithUpload = 0
     private var stateSinceMs = 0L
 
     /** One location acquisition. [source] = "continuous", "borrowed" or "fresh". */
@@ -60,6 +67,47 @@ class UsageStats(
         a[0]++
         a[1] += bytesOut.coerceAtLeast(0L)
         a[2] += bytesIn.coerceAtLeast(0L)
+        // F9-7: uploads of the day by kind (successful or not, the bytes left the phone).
+        if (kind.startsWith("PUT:")) {
+            val u = dayUploads.getOrPut(uploadKind(kind)) { LongArray(2) }
+            u[0]++
+            u[1] += bytesOut.coerceAtLeast(0L)
+        }
+    }
+
+    /** F9-7: a slot that really uploaded something (counted once per slot, not per request). */
+    @Synchronized fun uploadSlot() {
+        maybeFlush()
+        daySlotsWithUpload++
+    }
+
+    /** F9-7: one conditional check request (the F6 watch request). */
+    @Synchronized fun check(bytesOut: Long, bytesIn: Long) {
+        maybeFlush()
+        dayChecks++
+        dayChecksBytes += bytesOut.coerceAtLeast(0L) + bytesIn.coerceAtLeast(0L)
+    }
+
+    private fun uploadKind(httpKind: String): String = when (httpKind.substringAfter(':').substringBefore('(')) {
+        "pos" -> "position"
+        "hist" -> "history"
+        "viewer" -> "viewer_copy"
+        else -> "other"
+    }
+
+    private fun flushDay(now: Long) {
+        var n = 0L; var bytes = 0L
+        for (u in dayUploads.values) { n += u[0]; bytes += u[1] }
+        val sb = StringBuilder("daily upload counters over ${(now - dayStartMs) / 3_600_000} h: ")
+        sb.append("uploads=$n slots_with_upload=$daySlotsWithUpload bytes_out=${bytes}B")
+        if (dayUploads.isNotEmpty()) sb.append(dayUploads.entries.joinToString(prefix = " [", postfix = "]", separator = " ") { "${it.key}:${it.value[0]}/${it.value[1]}B" })
+        sb.append(" checks=$dayChecks check_bytes=${dayChecksBytes}B")
+        sink(sb.toString())
+        dayStartMs = now
+        dayUploads.clear()
+        dayChecks = 0L
+        dayChecksBytes = 0L
+        daySlotsWithUpload = 0
     }
 
     /** The movement state was (re)written; time is attributed to the previous state. */
@@ -79,6 +127,7 @@ class UsageStats(
 
     private fun maybeFlush() {
         val now = nowMs()
+        if (now - dayStartMs >= dayIntervalMs) flushDay(now)
         if (now - windowStartMs >= intervalMs) flush(now)
     }
 
@@ -128,6 +177,13 @@ class UsageStats(
                 for ((k, a) in http) h.put(k, JSONObject().put("count", a[0]).put("bytesOut", a[1]).put("bytesIn", a[2]))
             })
             put("stateMinutes", JSONObject().also { s -> for ((k, v) in stateMs) s.put(k, v / 60_000.0) })
+            put("uploadsToday", JSONObject().also { d ->
+                d.put("windowHours", (now - dayStartMs) / 3_600_000)
+                d.put("slotsWithUpload", daySlotsWithUpload)
+                d.put("checks", dayChecks)
+                d.put("checkBytes", dayChecksBytes)
+                for ((k, u) in dayUploads) d.put(k, JSONObject().put("requests", u[0]).put("bytesOut", u[1]))
+            })
         }
     }
 
@@ -143,7 +199,7 @@ class UsageStats(
             val cat = when {
                 "/ocs/" in p -> "ocs"
                 "/login/" in p || "/index.php" in p -> "login"
-                "keystore.sealed" in p -> "viewer"
+                "keystore.sealed" in p || "viewer-delta" in p -> "viewer"
                 "/pos" in p -> "pos"
                 "/hist" in p -> "hist"
                 "/mls" in p -> "mls"

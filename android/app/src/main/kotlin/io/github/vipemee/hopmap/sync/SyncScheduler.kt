@@ -447,7 +447,8 @@ object SyncScheduler {
         }
         val hbDue = if (hbActive) SecureStore.loadNextHbDueTs(context) else Long.MAX_VALUE
         // A1-12: also wake for the next fixed upload slot.
-        val slotDue = if (paced) UploadPacer.nextSlot(context, now) else Long.MAX_VALUE
+        // F9-1: only when there is somewhere to upload to (an account or a group).
+        val slotDue = if (paced && UploadPacer.hasUploadTarget(context)) UploadPacer.nextSlot(context, now) else Long.MAX_VALUE
         val firstTrigger = minOf(SecureStore.loadNextFixDueTs(context), hbDue, slotDue).coerceAtLeast(now + 1000L)
         // setAlarmClock: fires even in Doze (unlike setAndAllowWhileIdle, which deep-Doze can
         // defer by tens of minutes — that caused long recording gaps). One-shot: rescheduled
