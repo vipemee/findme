@@ -2,12 +2,13 @@
 
 Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
 
-## Unreleased (0.1.0-beta29-dev8)
+## Unreleased (0.1.0-beta29-dev9)
 
 ### Fixes
 
 - **The diagnostic log can no longer be flooded by one huge line (F1-1).** Every log line is capped (400 characters by default, then "[+N chars]"); exception messages that embed a whole payload (a JSON parse error on a downloaded file wrote a 199 KB line) are shortened to the exception class and 120 characters.
 - **The log export holds the last 3000 lines (F1-2)** across the rotated and the current log, instead of the last 200,000 characters.- **"Unpair" confirmation now mentions Murena Versions too**, not only the Trash, and says how to remove both.
+- **Murena sign-in window (F7).** The header can no longer be drawn over the Murena page: the layout is now an XML layout that respects the status bar, navigation bar, camera cutout and keyboard; long texts wrap instead of being cut. The "Open in browser" button is removed (the external browser breaks the sign-in with "state token does not match"). "Cancel" is at the top left, and Back does the same. The "Page from: <host>" line stays.
 - **"Unpair" confirmation now mentions Murena Versions too**, not only the Trash, and says how to remove both.
 
 ### Improvements

@@ -1,19 +1,16 @@
 package io.github.vipemee.hopmap.auth
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
-import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -96,66 +93,47 @@ class LoginFlowActivity : AppCompatActivity() {
         pollToken = intent.getStringExtra(EXTRA_POLL_TOKEN)
         signupMode = intent.getBooleanExtra(EXTRA_SIGNUP_MODE, false)
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        root.setPadding(pad, pad, pad, pad)
-
-        val title = TextView(this).apply {
-            text = if (signupMode) {
-                "Create your account on $server, then come back here"
-            } else {
-                "Approve the sign-in on $server"
-            }
-            textSize = 16f
-            setPadding(0, 0, 0, pad / 2)
+        setContentView(io.github.vipemee.hopmap.R.layout.activity_login_flow)
+        // F7: system-bar insets. Whether or not the window is drawn edge to edge (Android 15+ on
+        // a Fairphone 6 drew the header over the page), the header, the page and the status line
+        // are pushed inside the status bar, the navigation bar, the cutout and the keyboard.
+        val root = findViewById<android.view.View>(io.github.vipemee.hopmap.R.id.loginRoot)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime(),
+            )
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
         }
-        root.addView(title)
 
-        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val btnCancel = Button(this).apply {
-            text = "Cancel"
-            setOnClickListener {
-                cancelled = true
-                setResult(RESULT_CANCELED)
-                finish()
-            }
-        }
-        buttons.addView(btnCancel)
+        val title = findViewById<TextView>(io.github.vipemee.hopmap.R.id.tvTitle)
+        title.text = getString(
+            if (signupMode) io.github.vipemee.hopmap.R.string.login_title_signup else io.github.vipemee.hopmap.R.string.login_title_signin,
+            serverHost.ifEmpty { server },
+        )
+
+        // Cancel: top-left, stops the polling and returns to the Account screen. Nothing is stored
+        // before the server confirms the approval, so a cancel never leaves a half-finished sign-in.
+        findViewById<Button>(io.github.vipemee.hopmap.R.id.btnCancel).setOnClickListener { cancelSignIn() }
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = cancelSignIn()
+        })
+        // The old "Open in browser" button was removed (F7-3): the external browser breaks this very
+        // flow ("state token does not match", see the class comment) and it lets the sign-in page
+        // leave the host allow-list below.
         if (signupMode) {
-            val btnContinue = Button(this).apply {
-                text = "Account created → sign in"
+            findViewById<Button>(io.github.vipemee.hopmap.R.id.btnContinue).apply {
+                visibility = android.view.View.VISIBLE
                 setOnClickListener { startLoginFlowFromSignup() }
             }
-            buttons.addView(btnContinue)
         }
-        if (!signupMode) {
-            val btnExternal = Button(this).apply {
-                text = "Open in browser"
-                setOnClickListener {
-                    try {
-                        val i = Intent(Intent.ACTION_VIEW, Uri.parse(loginUrl))
-                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        startActivity(i)
-                        tvStatus.text = "If the browser shows «state token does not match», come back here and use the WebView (fresh session)."
-                    } catch (e: ActivityNotFoundException) {
-                        Toast.makeText(this@LoginFlowActivity, "No browser available", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-            buttons.addView(btnExternal)
-        }
-        root.addView(buttons)
 
         // A1-13: always show which site the page comes from (the WebView has no URL bar).
-        val tvHost = TextView(this).apply {
-            text = getString(io.github.vipemee.hopmap.R.string.login_page_host, serverHost)
-            textSize = 13f
-            setPadding(0, pad / 4, 0, pad / 4)
-        }
-        root.addView(tvHost)
+        val tvHost = findViewById<TextView>(io.github.vipemee.hopmap.R.id.tvHost)
+        tvHost.text = getString(io.github.vipemee.hopmap.R.string.login_page_host, serverHost)
         val extraHosts = SecureStore.loadLoginExtraHosts(this)
 
-        val wv = WebView(this)
+        val wv = findViewById<WebView>(io.github.vipemee.hopmap.R.id.webView)
         val s = wv.settings
         s.javaScriptEnabled = true // the Murena login page is a Vue app
         s.domStorageEnabled = true
@@ -193,22 +171,21 @@ class LoginFlowActivity : AppCompatActivity() {
             }
         }
         webView = wv
-        root.addView(wv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        tvStatus = TextView(this).apply {
-            text = if (signupMode) {
-                "Create your account (Murena Workspace offer), then click «Account created → sign in»."
-            } else {
-                "Sign in to your Murena account, then approve access…"
-            }
-            setPadding(0, pad / 2, 0, 0)
-        }
-        root.addView(tvStatus)
-
-        setContentView(root)
+        tvStatus = findViewById(io.github.vipemee.hopmap.R.id.tvStatus)
+        tvStatus.setText(
+            if (signupMode) io.github.vipemee.hopmap.R.string.login_status_signup else io.github.vipemee.hopmap.R.string.login_status_signin,
+        )
 
         wv.loadUrl(if (signupMode) MurenaClient.signupUrl(serverUrl) else loginUrl)
         if (!signupMode) startPolling()
+    }
+
+    /** Cancel button and Back: stops the poll, discards the WebView session and returns to the caller. */
+    private fun cancelSignIn() {
+        cancelled = true
+        setResult(RESULT_CANCELED)
+        finish()
     }
 
     /** Sign-up mode: starts Login Flow v2 after account creation. */
@@ -225,9 +202,9 @@ class LoginFlowActivity : AppCompatActivity() {
                     startPolling()
                 }
             } catch (e: Exception) {
-                LogFile.log(TAG, "signup -> login flow error: ${e.message}")
+                LogFile.log(TAG, "signup -> login flow error: ${LogFile.brief(e)}")
                 withContext(Dispatchers.Main) {
-                    tvStatus.text = "Error: ${e.message}"
+                    tvStatus.text = "Error: ${LogFile.brief(e)}"
                 }
             }
         }
@@ -252,7 +229,7 @@ class LoginFlowActivity : AppCompatActivity() {
                 } catch (e: MurenaClient.LoginPendingException) {
                     // 404: not approved yet, keep polling.
                 } catch (e: Exception) {
-                    LogFile.log(TAG, "poll -> error: ${e.message}")
+                    LogFile.log(TAG, "poll -> error: ${LogFile.brief(e)}")
                 }
             }
             val result = creds
@@ -277,7 +254,7 @@ class LoginFlowActivity : AppCompatActivity() {
                             "cancel and restart: the WebView starts from a fresh session.",
                         Toast.LENGTH_LONG,
                     ).show()
-                    tvStatus.text = "Validation failed or aborted. Cancel and restart the sign-in."
+                    tvStatus.setText(io.github.vipemee.hopmap.R.string.login_status_failed)
                     setResult(RESULT_CANCELED)
                     finish()
                 }

@@ -203,6 +203,14 @@
     <string name="invite_dialog_details">Invited by: %1$s\nGroup: %2$s\nServer: %3$s\n\nJoining does not share your position yet: you will be asked.</string>
     <string name="invite_unknown">(not given)</string>
     <string name="login_page_host">Page from: %1$s</string>
+    <string name="login_cancel">Cancel</string>
+    <string name="login_title_signin">Approve the sign-in on %1$s</string>
+    <string name="login_title_signup">Create your account on %1$s, then come back here</string>
+    <string name="login_signup_done">Account created, continue to sign in</string>
+    <string name="login_status_signin">Sign in to your Murena account, then approve access.</string>
+    <string name="login_status_signup">Create your account, then tap the button above.</string>
+    <string name="login_status_preparing">Preparing secure sign-in...</string>
+    <string name="login_status_failed">Sign-in not completed. Cancel and start again.</string>
     <string name="map_last_fix">position measured %1$s</string>
     <string name="set_vehicle_continuous">Keep the GPS on while in a vehicle (denser track, faster fixes)</string>
     <string name="set_vehicle_gps_interval">Vehicle GPS interval (seconds)</string>
