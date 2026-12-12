@@ -152,7 +152,7 @@ class GroupSync(
         if (!SecureStore.isGroupSharingEnabled(context, session.groupId)) return
         PublishSerializer.lock.lock()
         try {
-            val stamped = stampLoginHash(current)
+            val stamped = StatusPublisher.stampStatus(context, stampLoginHash(current)) // F10: optional hopmap_status property
             val blob = engine.encryptApplicationMessage(
                 io.github.vipemee.hopmap.util.Padding.padJson(stamped, SecureStore.loadPadBucketPosition(context)).toByteArray(Charsets.UTF_8),
             )
@@ -162,6 +162,39 @@ class GroupSync(
         } finally {
             PublishSerializer.lock.unlock()
         }
+    }
+
+    /** F6: looks for watch requests of other members in `watch/` (docs/WATCH-REQUEST.md section 3). */
+    fun checkWatch(
+        context: Context, engine: MlsEngine, nowMs: Long, p: WatchRequest.Params, s: WatchRequest.State,
+        etags: MutableMap<String, String>,
+    ): WatchChecker.Result {
+        if (!SecureStore.isGroupSharingEnabled(context, session.groupId)) return WatchChecker.Result(s, "sharing_off", false)
+        return WatchChecker.checkGroup(dav, creds, session.webdavBase, engine, session.memberId, nowMs, p, s, etags)
+    }
+
+    /**
+     * F6: this member asks the others for fast updates: one MLS message in `watch/<me>.bin`, renewed by the
+     * caller about every 4 minutes while the map is open. Best effort, never throws.
+     */
+    fun requestWatch(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean = try {
+        val last = SecureStore.loadWatchRequestLastTs(context)
+        if (nowMs - last < SecureStore.loadWatchRequestRenewMs(context)) false else {
+            val issued = maxOf(nowMs, last + 1)
+            val body = WatchRequest.build(
+                java.util.UUID.randomUUID().toString().replace("-", ""), issued,
+                issued + SecureStore.loadWatchRequestLeaseMs(context), "member",
+            )
+            val blob = engine.encryptApplicationMessage(body.toByteArray(Charsets.UTF_8))
+            dav.mkcol("${session.webdavBase}/${WatchChecker.GROUP_FOLDER}", creds)
+            dav.put("${session.webdavBase}/${WatchChecker.GROUP_FOLDER}/${session.memberId}.bin", blob, creds)
+            SecureStore.saveWatchRequestLastTs(context, issued)
+            LogFile.log(TAG, "watch request written")
+            true
+        }
+    } catch (e: Exception) {
+        LogFile.log(TAG, "watch request failed: ${LogFile.brief(e)}")
+        false
     }
 
     /** Adds the publisher's sha256(login) as a private property, so one user's several devices dedupe to one dot. */

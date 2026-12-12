@@ -63,14 +63,14 @@ object UploadSchedule {
 }
 
 /**
- * Hook for the conditional "watch request" check (F6) that rides on every slot. Today a no-op: it sends
+ * Hook for the conditional "watch request" check (F6) that rides on every slot. F6 implements it in WatchChecker (was a no-op): it sends
  * nothing and costs nothing. F6 replaces [impl] with a real If-None-Match request (and counts it with
  * UsageStats.check).
  */
 object WatchCheck {
     fun interface Impl { fun check(context: android.content.Context) }
 
-    @Volatile var impl: Impl = Impl { }
+    @Volatile var impl: Impl = Impl { WatchChecker.run(it, force = true) }
 
     fun run(context: android.content.Context) = impl.check(context)
 }

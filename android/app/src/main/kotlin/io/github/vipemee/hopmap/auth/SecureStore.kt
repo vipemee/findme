@@ -866,7 +866,87 @@ object SecureStore {
     fun saveLastCycleTs(context: Context, ts: Long) = putLongPref(context, KEY_LAST_CYCLE_TS, ts)
     fun loadLastCycleTs(context: Context): Long = getLongPref(context, KEY_LAST_CYCLE_TS, 0L)
 
+    // ---- F6: watch request (docs/WATCH-REQUEST.md); every number is a setting ----------------
+
+    /** Accept watch requests (default on; the owner can refuse them). */
+    fun loadWatchEnabled(context: Context): Boolean = getBoolPref(context, "watch_enabled", true)
+    fun saveWatchEnabled(context: Context, on: Boolean) {
+        try { prefs(context).edit().putBoolean("watch_enabled", on).apply() } catch (e: Exception) { Log.e(TAG, "watch enabled", e) }
+    }
+    fun loadWatchClockSkewMs(context: Context): Long = getLongPref(context, "watch_clock_skew_ms", 5 * 60_000L)
+    fun loadWatchLeaseMaxMs(context: Context): Long = getLongPref(context, "watch_lease_max_ms", 10 * 60_000L)
+    fun saveWatchLeaseMaxMs(context: Context, ms: Long) = putLongPref(context, "watch_lease_max_ms", ms)
+    fun loadWatchBudgetPerHourMs(context: Context): Long = getLongPref(context, "watch_budget_per_hour_ms", 30 * 60_000L)
+    fun saveWatchBudgetPerHourMs(context: Context, ms: Long) = putLongPref(context, "watch_budget_per_hour_ms", ms)
+    /** While watched: how often the request file is looked at (default 60 s), and the pace of fresh fixes (default 20 s). */
+    fun loadWatchCheckMs(context: Context): Long = getLongPref(context, "watch_check_ms", 60_000L)
+    fun saveWatchCheckMs(context: Context, ms: Long) = putLongPref(context, "watch_check_ms", ms)
+    fun loadWatchFixIntervalMs(context: Context): Long = getLongPref(context, "watch_fix_interval_ms", 20_000L).coerceAtLeast(5_000L)
+    fun saveWatchFixIntervalMs(context: Context, ms: Long) = putLongPref(context, "watch_fix_interval_ms", ms)
+    /** The persisted lease state (JSON of WatchRequest.State) and when the request file was last looked at. */
+    fun loadWatchStateJson(context: Context): String? = try { prefs(context).getString("watch_state", null) } catch (e: Exception) { null }
+    fun saveWatchStateJson(context: Context, json: String) {
+        try { prefs(context).edit().putString("watch_state", json).apply() } catch (e: Exception) { Log.e(TAG, "watch state", e) }
+    }
+    fun loadWatchLastCheckTs(context: Context): Long = getLongPref(context, "watch_last_check_ts", 0L)
+    fun saveWatchLastCheckTs(context: Context, ts: Long) = putLongPref(context, "watch_last_check_ts", ts)
+    /** Set when a lease was just granted: the receiver then takes a fix at once. Read and cleared by [takeWatchJustGranted]. */
+    fun saveWatchJustGranted(context: Context, on: Boolean) {
+        try { prefs(context).edit().putBoolean("watch_just_granted", on).apply() } catch (e: Exception) { Log.e(TAG, "watch granted", e) }
+    }
+    fun takeWatchJustGranted(context: Context): Boolean = try {
+        val v = prefs(context).getBoolean("watch_just_granted", false)
+        if (v) prefs(context).edit().putBoolean("watch_just_granted", false).apply()
+        v
+    } catch (e: Exception) { false }
+    /** Time of the last fresh position sent as a watch answer (so each fix is sent once). */
+    fun loadWatchLastAnswerFixTs(context: Context): Long = getLongPref(context, "watch_last_answer_fix_ts", 0L)
+    fun saveWatchLastAnswerFixTs(context: Context, ts: Long) = putLongPref(context, "watch_last_answer_fix_ts", ts)
+
+    // ---- F10: status report (docs/STATUS-REPORT.md) -----------------------------------------
+
+    /** While still: how often the status is renewed when nothing changed (default 30 min). */
+    fun loadStatusHeartbeatMs(context: Context): Long = getLongPref(context, "status_heartbeat_ms", 30 * 60_000L)
+    fun saveStatusHeartbeatMs(context: Context, ms: Long) = putLongPref(context, "status_heartbeat_ms", ms)
+    fun loadStatusSlackPercent(context: Context): Int = getLongPref(context, "status_slack_percent", 75L).toInt()
+    fun loadStatusMinSlackMs(context: Context): Long = getLongPref(context, "status_min_slack_ms", 120_000L)
+    /** Share the battery level in the status (default OFF). */
+    fun loadStatusBattery(context: Context): Boolean = getBoolPref(context, "status_battery", false)
+    fun saveStatusBattery(context: Context, on: Boolean) {
+        try { prefs(context).edit().putBoolean("status_battery", on).apply() } catch (e: Exception) { Log.e(TAG, "status battery", e) }
+    }
+    fun loadStatusBatteryLowPct(context: Context): Int = getLongPref(context, "battery_low_pct", 5L).toInt()
+    /** The last status written (JSON, without padding) and its sequence number. */
+    fun loadLastStatusJson(context: Context): String? = try { prefs(context).getString("last_status_json", null) } catch (e: Exception) { null }
+    fun saveLastStatusJson(context: Context, json: String) {
+        try { prefs(context).edit().putString("last_status_json", json).apply() } catch (e: Exception) { Log.e(TAG, "status", e) }
+    }
+    fun loadStatusSeq(context: Context): Long = getLongPref(context, "status_seq", 0L)
+    fun saveStatusSeq(context: Context, v: Long) = putLongPref(context, "status_seq", v)
+    /** A pending last-gasp reason (battery_low, shutdown, location_off, permission_revoked) and an offline start (ms, 0 = online). */
+    fun loadGasp(context: Context): String? = try { prefs(context).getString("status_gasp", null) } catch (e: Exception) { null }
+    fun saveGasp(context: Context, v: String?) {
+        try { prefs(context).edit().apply { if (v == null) remove("status_gasp") else putString("status_gasp", v) }.apply() } catch (e: Exception) { Log.e(TAG, "gasp", e) }
+    }
+    fun loadOfflineSince(context: Context): Long = getLongPref(context, "offline_since", 0L)
+    fun saveOfflineSince(context: Context, ts: Long) = putLongPref(context, "offline_since", ts)
+    /** When the current reason started (so "since" survives restarts). */
+    fun loadReasonSince(context: Context): Long = getLongPref(context, "status_reason_since", 0L)
+    fun saveReasonSince(context: Context, ts: Long) = putLongPref(context, "status_reason_since", ts)
+    fun loadReasonCode(context: Context): String = try { prefs(context).getString("status_reason_code", "none") ?: "none" } catch (e: Exception) { "none" }
+    fun saveReasonCode(context: Context, v: String) {
+        try { prefs(context).edit().putString("status_reason_code", v).apply() } catch (e: Exception) { Log.e(TAG, "reason", e) }
+    }
+    /** Group mode: when this phone last wrote its watch request, and how often it renews it (default 4 min). */
+    fun loadWatchRequestRenewMs(context: Context): Long = getLongPref(context, "watch_request_renew_ms", 4 * 60_000L)
+    fun loadWatchRequestLeaseMs(context: Context): Long = getLongPref(context, "watch_request_lease_ms", 10 * 60_000L)
+    fun loadWatchRequestLastTs(context: Context): Long = getLongPref(context, "watch_request_last_ts", 0L)
+    fun saveWatchRequestLastTs(context: Context, ts: Long) = putLongPref(context, "watch_request_last_ts", ts)
+
     // ---- F5: long gaps while stopped -------------------------------------------------------
+
+    /** The foreground loop waits in slices of this length (default 60 s) and re-reads the stored due time. */
+    fun loadServiceSliceMs(context: Context): Long = getLongPref(context, "service_slice_ms", 60_000L).coerceAtLeast(5_000L)
 
     /** F5-3: the sync alarm runs the cycle itself when the foreground service is overdue by more than this (default 120 s). */
     fun loadServiceOverdueGraceMs(context: Context): Long = getLongPref(context, "service_overdue_grace_ms", 120_000L)

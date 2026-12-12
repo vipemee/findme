@@ -55,6 +55,7 @@ class FakeDav(val base: String = "https://dav.test/remote.php/dav/files/u/HopMap
             val forced = forceGet(p)
             when {
                 forced != null -> resp(req, forced)
+                files.containsKey(p) && req.header("If-None-Match") != null && req.header("If-None-Match") == etags[p] -> resp(req, 304, ByteArray(0), etags[p])
                 files.containsKey(p) -> resp(req, 200, files[p]!!, etags[p])
                 else -> resp(req, 404)
             }

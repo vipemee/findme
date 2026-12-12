@@ -337,6 +337,42 @@ class WebDavClient(private val http: OkHttpClient = defaultHttp()) {
         }
     }
 
+    /** Result of [getIfNoneMatch]. */
+    sealed class Conditional {
+        /** 304: the file is unchanged since the ETag we sent (no body). */
+        object NotModified : Conditional()
+        /** 404: there is no such file. */
+        object Missing : Conditional()
+        /** 200: the file, with its ETag (null if the server sent none). */
+        class Body(val data: ByteArray, val etag: String?) : Conditional()
+    }
+
+    /**
+     * F6: cheap conditional GET for a small file that usually has not changed: with [etag] the server
+     * answers 304 without a body. A server that ignores the header simply answers 200. 404 is a normal
+     * answer (no request), every other status is an error.
+     */
+    @Throws(IOException::class)
+    fun getIfNoneMatch(fileUrl: String, creds: DavCredentials, etag: String?): Conditional {
+        guardPath(fileUrl)
+        val b = Request.Builder().url(fileUrl).get()
+            .header("Authorization", creds.authHeader)
+            .header("User-Agent", USER_AGENT)
+        if (!etag.isNullOrEmpty()) b.header("If-None-Match", if (etag.startsWith("\"") || etag.startsWith("W/")) etag else "\"$etag\"")
+        http.newCall(b.build()).execute().use { resp ->
+            val data = resp.body?.bytes() ?: ByteArray(0)
+            val code = resp.code
+            LogFile.log(TAG, "GET(cond) $fileUrl -> $code (${data.size} bytes)")
+            if (code == 401 || code == 403) throw AuthException("HTTP $code: WebDAV credentials rejected.")
+            return when (code) {
+                304 -> Conditional.NotModified
+                404 -> Conditional.Missing
+                200 -> Conditional.Body(data, resp.header("ETag"))
+                else -> throw IOException("GET HTTP $code")
+            }
+        }
+    }
+
     /**
      * Conditional PUT: [ifMatch] = the ETag read before (update only if unchanged), or null to
      * create only if ABSENT (If-None-Match: *). 412 → [PreconditionFailedException].

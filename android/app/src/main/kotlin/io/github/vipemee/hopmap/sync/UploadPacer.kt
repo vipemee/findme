@@ -90,6 +90,7 @@ object UploadPacer {
         try {
             // F6 hook: the conditional watch-request check (If-None-Match) rides here. Nothing yet.
             WatchCheck.run(context)
+            StatusPublisher.publishSolo(context) // F10: only when changed or the promise runs out
             val session = SecureStore.loadGroupSession(context)
             val account = SecureStore.loadAccount(context)
             val current = SecureStore.loadOwnLastPosition(context)
@@ -127,6 +128,7 @@ object UploadPacer {
                         solo.publishSlot(context, batch.map { it.second }, current)
                         batch.forEach { SecureStore.removePendingPosition(context, it.first) }
                         SecureStore.saveLastSoloUploadTs(context, now)
+                        StatusPublisher.noteNetwork(context, true)
                         if (doPurge) solo.purgeRetention(SecureStore.loadUserRetentionDays(context))
                         io.github.vipemee.hopmap.pairing.Pairing.resealViewerIfDue(context, solo)
                         io.github.vipemee.hopmap.util.UsageStats.global.uploadSlot()
@@ -134,6 +136,7 @@ object UploadPacer {
                     }
                 } catch (e: Exception) {
                     LogFile.log(TAG, "solo slot error (queue kept): ${LogFile.brief(e)}")
+                    if (e is java.net.UnknownHostException || e is java.net.SocketTimeoutException || e is java.net.ConnectException) StatusPublisher.noteNetwork(context, false)
                 }
             }
             LogFile.log(TAG, "upload slot done (uploaded=$uploaded, next slot in ${intervalMs(context, now) / 1000} s)")

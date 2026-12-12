@@ -69,9 +69,9 @@ class SyncReceiver : BroadcastReceiver() {
                 val action = CycleDecision.decide(
                     serviceRunning = io.github.vipemee.hopmap.location.LocationForegroundService.running,
                     paced = UploadPacer.enabled(appContext),
-                    fixDueBeforeMs = fixDueBefore,
+                    fixDueBeforeMs = if (SecureStore.takeWatchJustGranted(appContext)) minOf(fixDueBefore, SecureStore.loadNextFixDueTs(appContext)) else fixDueBefore, // F6: a lease just granted by the slot wants a fix now
                     nowMs = receivedAt,
-                    graceMs = SecureStore.loadServiceOverdueGraceMs(appContext),
+                    graceMs = WatchMode.overdueGraceMs(appContext),
                 )
                 if (action == CycleDecision.Action.LEAVE_TO_SERVICE) {
                     LogFile.log(TAG, "alarm: foreground service running, cycle left to it")
@@ -87,7 +87,7 @@ class SyncReceiver : BroadcastReceiver() {
                 // Dedupe double delivery: the setAlarmClock and the setAndAllowWhileIdle
                 // fallback can both fire — a second cycle right after the first is skipped.
                 val sinceLast = now - SecureStore.loadLastCycleTs(appContext)
-                if (sinceLast in 1 until SecureStore.loadMotionCycleMinIntervalMs(appContext)) {
+                if (sinceLast in 1 until WatchMode.dedupeMs(appContext)) {
                     LogFile.log(TAG, "duplicate alarm delivery skipped (${sinceLast / 1000} s since last cycle)")
                 } else if (Heartbeat.isDue(appContext, now)) {
                     // Stopped motion: refresh the shared position's datetime WITHOUT a GPS
@@ -106,7 +106,7 @@ class SyncReceiver : BroadcastReceiver() {
                     SecureStore.saveLastCycleTs(appContext, now)
                     publishCurrentIfSharing(appContext, null, null, defer = true)
                     val state = io.github.vipemee.hopmap.location.MovementState.fromLabel(SecureStore.loadMovementClass(appContext))
-                    val interval = io.github.vipemee.hopmap.location.AdaptiveInterval.next(appContext, state, SecureStore.loadIntervalPresets(appContext))
+                    val interval = io.github.vipemee.hopmap.location.AdaptiveInterval.next(appContext, state, SecureStore.loadIntervalPresets(appContext)).let { WatchMode.capInterval(appContext, it) }
                     SecureStore.saveLastIntervalMs(appContext, interval)
                     SecureStore.saveNextFixDueTs(appContext, now + interval)
                     CycleNotes.noteQuiet(appContext, state)
@@ -115,9 +115,11 @@ class SyncReceiver : BroadcastReceiver() {
                     val state =io.github.vipemee.hopmap.location.MovementState.fromLabel(SecureStore.loadMovementClass(appContext))
                     SecureStore.saveNextFixDueTs(
                         appContext,
-                        now + io.github.vipemee.hopmap.location.AdaptiveInterval.next(appContext, state, SecureStore.loadIntervalPresets(appContext)),
+                        now + io.github.vipemee.hopmap.location.AdaptiveInterval.next(appContext, state, SecureStore.loadIntervalPresets(appContext)).let { WatchMode.capInterval(appContext, it) },
                     )
                 }
+                // F6: while a watch lease is active, answer with the fresh fix (and look for a renewal).
+                StatusPublisher.answerIfWatched(appContext)
             } catch (e: Exception) {
                 LogFile.log(TAG, "SyncReceiver cycle error: ${LogFile.brief(e)}")
             }
@@ -483,7 +485,7 @@ object SyncScheduler {
             fixDue = now + interval
             SecureStore.saveNextFixDueTs(context, fixDue)
         }
-        val fixTrigger = if (fixDue > now) fixDue else now + SecureStore.loadOverdueRetryMs(context)
+        val fixTrigger = if (fixDue > now) fixDue else now + WatchMode.retryMs(context, now)
         val paced = UploadPacer.enabled(context)
         val hbActive = state == io.github.vipemee.hopmap.location.MovementState.STOPPED && !paced
         if (hbActive && SecureStore.loadNextHbDueTs(context) <= now) {

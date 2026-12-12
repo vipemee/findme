@@ -316,6 +316,14 @@
     <string name="live_position">Live position (refresh + focus)</string>
     <string name="location_off_msg">Location is off on this phone — enable it in system settings to get a fresh position.</string>
     <string name="trace_time_at">%1$s</string>
+    <string name="set_watch_enabled">Accept watch requests (someone opening your position can ask for fast updates for a few minutes)</string>
+    <string name="set_watch_lease">Longest watch lease (minutes)</string>
+    <string name="set_watch_budget">Most watched time per hour (minutes)</string>
+    <string name="set_watch_fix">Position every (seconds) while watched</string>
+    <string name="set_watch_check">Look for a renewed request every (seconds) while watched</string>
+    <string name="set_status_heartbeat">Status renewal while still (minutes)</string>
+    <string name="set_status_battery">Share the battery level in the status (default off)</string>
+    <string name="watch_banner">Someone is watching: updating every %1$d s until %2$s</string>
     <string name="trace_stay">Stayed here from %1$s to %2$s</string>
     <string name="trace_gap_reason">Before this point: %1$s</string>
     <string name="gap_reason_process_restarted">the app had been stopped by the system or by you, then restarted</string>

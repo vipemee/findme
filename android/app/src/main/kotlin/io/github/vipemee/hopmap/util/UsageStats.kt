@@ -106,6 +106,8 @@ class UsageStats(
         "pos" -> "position"
         "hist" -> "history"
         "viewer" -> "viewer_copy"
+        "status" -> "status"
+        "watch" -> "watch"
         else -> "other"
     }
 
@@ -220,6 +222,8 @@ class UsageStats(
                 "/ocs/" in p -> "ocs"
                 "/login/" in p || "/index.php" in p -> "login"
                 "keystore.sealed" in p || "viewer-delta" in p -> "viewer"
+                "watch.req" in p || "/watch/" in p -> "watch"
+                "status.sealed" in p -> "status"
                 "/pos" in p -> "pos"
                 "/hist" in p -> "hist"
                 "/mls" in p -> "mls"

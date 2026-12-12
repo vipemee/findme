@@ -643,6 +643,19 @@ class SettingsActivity : AppCompatActivity() {
                 uiScope.launch(Dispatchers.IO) { SecureStore.saveViewerDeltaEnabled(this@SettingsActivity, on) }
             }
         })
+        // F6: refuse watch requests; F10: battery in the status (off by default).
+        container.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = getString(R.string.set_watch_enabled)
+            textSize = 14f
+            isChecked = SecureStore.loadWatchEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, on -> uiScope.launch(Dispatchers.IO) { SecureStore.saveWatchEnabled(this@SettingsActivity, on) } }
+        })
+        container.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = getString(R.string.set_status_battery)
+            textSize = 14f
+            isChecked = SecureStore.loadStatusBattery(this@SettingsActivity)
+            setOnCheckedChangeListener { _, on -> uiScope.launch(Dispatchers.IO) { SecureStore.saveStatusBattery(this@SettingsActivity, on) } }
+        })
         // F5-5: exact wake-ups while stopped (default off): the cheapest fix if sleep mode delays the checks.
         container.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
             text = getString(R.string.set_stopped_alarm_clock)
@@ -703,7 +716,22 @@ class SettingsActivity : AppCompatActivity() {
         numRow(R.string.set_group_vehicle_upload_interval, SecureStore.loadGroupVehicleUploadIntervalMs(this) / 1000.0) {
             SecureStore.saveGroupVehicleUploadIntervalMs(this, (it * 1000).toLong())
         }
-        numRow(R.string.set_night_after, SecureStore.loadNightAfterMs(this) / 60_000.0) {
+        numRow(R.string.set_watch_lease, SecureStore.loadWatchLeaseMaxMs(this) / 60_000.0) {
+            SecureStore.saveWatchLeaseMaxMs(this, (it * 60_000).toLong())
+        }
+        numRow(R.string.set_watch_budget, SecureStore.loadWatchBudgetPerHourMs(this) / 60_000.0) {
+            SecureStore.saveWatchBudgetPerHourMs(this, (it * 60_000).toLong())
+        }
+        numRow(R.string.set_watch_fix, SecureStore.loadWatchFixIntervalMs(this) / 1000.0) {
+            SecureStore.saveWatchFixIntervalMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_watch_check, SecureStore.loadWatchCheckMs(this) / 1000.0) {
+            SecureStore.saveWatchCheckMs(this, (it * 1000).toLong())
+        }
+        numRow(R.string.set_status_heartbeat, SecureStore.loadStatusHeartbeatMs(this) / 60_000.0) {
+            SecureStore.saveStatusHeartbeatMs(this, (it * 60_000).toLong())
+        }
+        numRow(R.string.set_night_after,SecureStore.loadNightAfterMs(this) / 60_000.0) {
             SecureStore.saveNightAfterMs(this, (it * 60_000).toLong())
         }
         numRow(R.string.set_night_interval, SecureStore.loadNightIntervalMs(this) / 60_000.0) {

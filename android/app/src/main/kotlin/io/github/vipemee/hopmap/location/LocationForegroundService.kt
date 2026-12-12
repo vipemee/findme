@@ -378,10 +378,11 @@ class LocationForegroundService : Service() {
             // Re-arm the wake-up alarm at every cycle: even if it was lost (Doze, kill),
             // the foreground loop keeps the daemon alive while the app process lives.
             // The alarm interval follows the same movement state as this loop.
-            SyncScheduler.enqueue(this)
-            val interval = AdaptiveInterval.next(this, machine.state, SecureStore.loadIntervalPresets(this))
+            io.github.vipemee.hopmap.sync.StatusPublisher.answerIfWatched(this) // F6: the watch answer, then re-arm
+            val interval = io.github.vipemee.hopmap.sync.WatchMode.capInterval(this, AdaptiveInterval.next(this, machine.state, SecureStore.loadIntervalPresets(this)))
             SecureStore.saveLastIntervalMs(this, interval)
             SecureStore.saveNextFixDueTs(this, System.currentTimeMillis() + interval)
+            SyncScheduler.enqueue(this) // after the due time is stored: the alarm is armed for it
             LogFile.log(TAG, "next cycle in ${interval / 1000} s (state=${machine.state.label})")
             io.github.vipemee.hopmap.sync.CycleNotes.noteQuiet(this, machine.state)
             // Sleep until the next cycle OR until the significant-motion trigger fires:
@@ -391,12 +392,13 @@ class LocationForegroundService : Service() {
             // in deep sleep, so it can last far longer than asked. The sync alarm (wall clock, wakes
             // the phone) now runs the cycle when this loop is overdue and stores the next due time:
             // after each wait the loop re-reads that time and waits for the rest instead of cycling again.
-            var wokeOnMotion = motionWatcher?.awaitTrigger(interval) == true
+            var wokeOnMotion = false // waits in slices against the STORED due time (the alarm or a watch lease may change it)
             while (!wokeOnMotion && coroutineContext.isActive) {
                 val remaining = SecureStore.loadNextFixDueTs(this) - System.currentTimeMillis()
                 if (remaining <= 1_000L) break
+                val slice = minOf(remaining, SecureStore.loadServiceSliceMs(this))
                 val w = motionWatcher
-                if (w == null) kotlinx.coroutines.delay(remaining) else wokeOnMotion = w.awaitTrigger(remaining)
+                if (w == null) kotlinx.coroutines.delay(slice) else wokeOnMotion = w.awaitTrigger(slice)
             }
             if (wokeOnMotion) {
                 SecureStore.logEvent(this, "significant_motion", "state=${machine.state.label}")

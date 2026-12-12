@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import io.github.vipemee.hopmap.auth.SecureStore
 import io.github.vipemee.hopmap.sync.SoloSync
+import io.github.vipemee.hopmap.sync.StatusPublisher
 import io.github.vipemee.hopmap.sync.ViewerCopyPlan
 import io.github.vipemee.hopmap.util.LogFile
 import io.github.vipemee.hopmap.webdav.DavCredentials
@@ -305,6 +306,7 @@ object Pairing {
             val base = dav.findAccountBase(account.server, creds)
             val solo = SoloSync.prepare(context, dav, account, base, SecureStore.getOrCreateMemberId(context))
             solo.deleteFile(VIEWER_SEALED_NAME)
+            runCatching { StatusPublisher.deleteFiles(solo) } // F6/F10: no status or request for an unpaired viewer
         }
         SecureStore.clearViewerPassphrase(context)
         SecureStore.logEvent(context, "pairing_removed", "")

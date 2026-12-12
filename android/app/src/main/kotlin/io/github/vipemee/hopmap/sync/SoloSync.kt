@@ -502,6 +502,8 @@ class SoloSync private constructor(
         runCatching { dav.delete("$root/keystore.sealed", creds) }
         // The desktop app's copy is the same trace: it must go too.
         runCatching { dav.delete("$root/${io.github.vipemee.hopmap.pairing.Pairing.VIEWER_SEALED_NAME}", creds) }
+        runCatching { dav.delete("$root/status.sealed", creds) } // F10
+        runCatching { dav.delete("$root/watch.req", creds) } // F6
         for (e in dav.list("$root/hist", creds)) {
             if (!e.isCollection) runCatching { dav.delete(e.href, creds) }
         }
