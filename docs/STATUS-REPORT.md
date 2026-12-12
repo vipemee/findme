@@ -103,8 +103,8 @@ status with `v` above 1.
 When several apply, the phone reports the most informative one in this order: `last_gasp`, `permission_missing`,
 `location_off`, `recording_disabled`, `battery_saver`, `no_network`, `night_quiet`, `still`, `none`.
 
-Last-gasp and recovery: the phone writes a status with `reason = last_gasp` when it receives low battery
-(threshold setting `battery_low_pct`, default 5), shutdown, location switched off, or location permission
+Last-gasp and recovery: the phone writes a status with `reason = last_gasp` and `gasp` = `battery_low` or `shutdown` when it receives low battery
+(the system low-battery broadcast, about 15 percent on most phones; setting `battery_low_pct` is the level shown), shutdown (best effort, a second or two); location switched off and a revoked permission are NOT gasps: they are the reasons `location_off` and `permission_missing` of every later status. (Previously planned: gasp values `location_off`, `permission_revoked`; readers still accept them.) The old sentence continues: location permission
 revoked, as long as it can still reach Murena; after the problem ends it writes a normal status.
 "Offline" cannot be announced in advance: on reconnect the phone writes `no_network` with `reasonSince` set to
 the start, then a normal status.
@@ -127,6 +127,9 @@ formatted by the reader (for example `02:10`, `~15 min`). Keys are the names the
 | `status_battery_saver` | Battery saver is on since {since}: updates may be late. |
 | `status_no_network` | The phone had no network from {since}; positions are kept on the phone and sent when it reconnects. |
 | `status_last_gasp_battery_low` | Last message at {at}: battery low (about {pct} %). The phone may have switched off. |
+| `status_last_gasp_battery_low_nopct` | Last message at {at}: battery low. The phone may have switched off. (used when the status carries no battery level) |
+| `status_own_still` | Probably here, still since {since}; next check in about {minutes} min. (the phone's own screen only) |
+| `status_own_moving` | Moving; next position in about {seconds} s. (the phone's own screen only) |
 | `status_last_gasp_shutdown` | Last message at {at}: the phone was shutting down. |
 | `status_last_gasp_location_off` | Last message at {at}: location was switched off. |
 | `status_last_gasp_permission_revoked` | Last message at {at}: the location permission was revoked. |
@@ -152,7 +155,7 @@ Rules for the reader (MUST):
 
 The object of section 2 is the value of the optional property `hopmap_status` of the position GeoJSON feature
 properties, inside the MLS-encrypted `pos/<memberId>.bin`. `fix` is never present there (the position is the
-feature itself). `battery` follows the per-group switch. Old phones ignore the unknown property.
+feature itself). `battery` follows the phone-wide switch "Share the battery level in the status" (default off); a per-group switch is not implemented yet. Old phones ignore the unknown property.
 
 ## 7. Phone map screen
 
@@ -165,3 +168,16 @@ The phone shows the same sentence for its own state on the map screen (keys pref
 2. Compute the sentence with the rules of section 5 from the status and the age of the last news; keep the keys.
 3. Show the watch request state from `watch` (sent, waiting, answered, no answer, refused, rate limited).
 4. Old phones: fall back to "last seen".
+
+## 9. Privacy: what a reader learns (F10-5)
+
+The status is sealed like the other data; the server sees only that a small file changed, its size (padded to a
+multiple of 256 bytes) and the time. A reader (the paired viewer, or a group member) learns: whether the phone is
+still, walking or in a vehicle, since when it has been still, when it last measured, when it promises news, whether
+location, permission or recording are off, whether battery saver is on, that it lost the network and since when,
+and a last gasp (battery low, shutdown). It does NOT learn the battery level unless the owner switches on
+"Share the battery level in the status" (default off), and it never learns coordinates from the status, except the
+single `fix` of a watch answer, which only the requester who asked can read (solo: sealed with the viewer passphrase;
+group: it is the position the members already share). The owner can refuse watch requests and can stop sharing with a
+group, which removes the group position and its status. Nothing in the status is written when no viewer is paired and
+no group is joined.

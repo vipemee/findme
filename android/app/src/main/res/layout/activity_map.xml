@@ -25,6 +25,21 @@
         android:textSize="15sp"
         android:visibility="gone" />
 
+    <!-- F10: why the position is (not) updated, in plain words; F6: the watch banner. -->
+    <TextView
+        android:id="@+id/tvStatusLine"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginHorizontal="24dp"
+        android:layout_marginTop="56dp"
+        android:background="@drawable/status_chip_background"
+        android:gravity="center"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="6dp"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
     <!-- 3 status indicators at the top: location available, Murena account, shared group -->
     <LinearLayout
         android:id="@+id/llStatusIcons"

@@ -190,6 +190,19 @@ object StatusPublisher {
         }
     }
 
+    /** A change that must be announced at once (last gasp, location switch): solo status and, in a group, the position file. */
+    fun publishNow(context: Context) {
+        publishSolo(context, force = true)
+        val session = SecureStore.loadGroupSession(context) ?: return
+        val current = SecureStore.loadOwnLastPosition(context) ?: return
+        try {
+            val engine = io.github.vipemee.hopmap.mls.MlsEngines.forGroup(session.groupId)
+            GroupSync.forSession(WebDavClient(), engine, session, SecureStore.loadAccount(context)).publishSlot(context, current)
+        } catch (e: Exception) {
+            LogFile.log(TAG, "group status not sent: ${LogFile.brief(e)}")
+        }
+    }
+
     /** Deletes the status and the request files of this device (unpair, delete all my trace). Best effort. */
     fun deleteFiles(solo: SoloSync) {
         runCatching { solo.deleteFile(FILE) }

@@ -700,6 +700,19 @@ class MapActivity : AppCompatActivity() {
                 // whole poll interval before other members' positions are fetched.
                 if (!first) delay(SecureStore.loadMapPollMs(this@MapActivity))
                 first = false
+                // F6: a group member who looks at the map asks the others for fast updates (renewed
+                // about every 4 minutes); F10: the plain-words status of this phone.
+                SecureStore.loadGroupSession(this@MapActivity)?.let { s ->
+                    if (SecureStore.isGroupSharingEnabled(this@MapActivity, s.groupId)) {
+                        runCatching {
+                            io.github.vipemee.hopmap.sync.GroupSync.forSession(
+                                io.github.vipemee.hopmap.webdav.WebDavClient(),
+                                io.github.vipemee.hopmap.mls.MlsEngines.forGroup(s.groupId), s, SecureStore.loadAccount(this@MapActivity),
+                            ).requestWatch(this@MapActivity)
+                        }
+                    }
+                }
+                updateStatusLine()
                 // Network sync and local trace redraw are decoupled: a sync failure must NOT
                 // prevent the trace view from showing points recorded locally meanwhile.
                 try {
@@ -722,6 +735,45 @@ class MapActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    /** F10 + F6: the sentence about this phone ("Probably here, still since 02:10; next check in about 15 min") and the watch banner. */
+    private suspend fun updateStatusLine() {
+        try {
+            val now = System.currentTimeMillis()
+            val st = io.github.vipemee.hopmap.sync.StatusPublisher.build(this, now)
+            val sentence = io.github.vipemee.hopmap.sync.StatusSentence.compose(st, now, own = true, nextCheckMs = SecureStore.loadNextFixDueTs(this))
+            val lines = ArrayList<String>()
+            lines += renderSentence(sentence)
+            val ws = io.github.vipemee.hopmap.sync.WatchMode.state(this)
+            if (io.github.vipemee.hopmap.sync.WatchMode.active(this, now)) {
+                lines += getString(R.string.watch_banner, (SecureStore.loadWatchFixIntervalMs(this) / 1000).toInt(), formatClock(ws.leaseUntil))
+            }
+            withContext(Dispatchers.Main) {
+                binding.tvStatusLine.text = lines.joinToString("\n")
+                binding.tvStatusLine.visibility = if (traceMode) android.view.View.GONE else android.view.View.VISIBLE
+            }
+        } catch (e: Exception) {
+            LogFile.log(TAG, "status line: ${LogFile.brief(e)}")
+        }
+    }
+
+    private fun formatClock(ms: Long): String =
+        java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(ms))
+
+    private fun renderSentence(s: io.github.vipemee.hopmap.sync.StatusSentence.Sentence): String {
+        val id = resources.getIdentifier(s.key, "string", packageName)
+        if (id == 0) return ""
+        val args = s.args.map {
+            when (it) {
+                is io.github.vipemee.hopmap.sync.StatusSentence.Arg.Time -> formatClock(it.ms)
+                is io.github.vipemee.hopmap.sync.StatusSentence.Arg.Duration ->
+                    if (it.ms >= 60_000L) "${it.ms / 60_000L} min" else "${it.ms / 1000L} s"
+                is io.github.vipemee.hopmap.sync.StatusSentence.Arg.Num -> it.n.toInt()
+                is io.github.vipemee.hopmap.sync.StatusSentence.Arg.Text -> it.s
+            }
+        }
+        return getString(id, *args.toTypedArray())
     }
 
     override fun onPause() {

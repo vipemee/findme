@@ -72,6 +72,7 @@ class LocationForegroundService : Service() {
     private var sensorThread: android.os.HandlerThread? = null
     private var lastSpeed: Float? = null
     private var loopStarted = false
+    private var gaspReceiver: io.github.vipemee.hopmap.sync.GaspReceiver? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -126,6 +127,12 @@ class LocationForegroundService : Service() {
             detector = MovementDetector(this).also { it.start(android.os.Handler(t.looper)) }
             // Ultra-low-power wake-up on movement start (one-shot hardware trigger, re-armed).
             motionWatcher = SignificantMotionWatcher(this).also { it.start() }
+            // F10-3: last-gasp broadcasts (low battery, shutdown, location switch) while recording.
+            if (gaspReceiver == null) {
+                val r = io.github.vipemee.hopmap.sync.GaspReceiver()
+                androidx.core.content.ContextCompat.registerReceiver(this, r, io.github.vipemee.hopmap.sync.GaspReceiver.filter(), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+                gaspReceiver = r
+            }
         } catch (e: Exception) {
             LogFile.log(TAG, "sensor setup failed: ${e.message}")
         }
@@ -421,6 +428,8 @@ class LocationForegroundService : Service() {
         ContinuousGnss.stop(this)
         detector?.stop()
         motionWatcher?.stop()
+        gaspReceiver?.let { runCatching { unregisterReceiver(it) } }
+        gaspReceiver = null
         sensorThread?.quitSafely()
         sensorThread = null
         stopForeground(STOP_FOREGROUND_REMOVE)

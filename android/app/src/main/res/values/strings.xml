@@ -316,6 +316,25 @@
     <string name="live_position">Live position (refresh + focus)</string>
     <string name="location_off_msg">Location is off on this phone — enable it in system settings to get a fresh position.</string>
     <string name="trace_time_at">%1$s</string>
+    <!-- F10: sentences, PROPOSAL (owner decision q3 pending). Argument order is documented in StatusSentence.kt -->
+    <string name="status_still">Probably here: still since %1$s. Checked %2$s, next news expected by %3$s.</string>
+    <string name="status_night_quiet">Probably here: night mode, still since %1$s. Checked %2$s, next news expected by %3$s.</string>
+    <string name="status_moving">Moving, updated %1$s ago.</string>
+    <string name="status_overdue">No news since %1$s (expected every %2$s). Last known: %3$s. It may be in a tunnel or without network. Do not assume this is the current position.</string>
+    <string name="status_overdue_still">No news since %1$s (expected every %2$s). Last known: still at this place since %3$s.</string>
+    <string name="status_location_off">Location is switched off on this phone since %1$s.</string>
+    <string name="status_permission_missing">HopMap has no location permission on this phone since %1$s.</string>
+    <string name="status_recording_disabled">Recording is switched off on this phone since %1$s.</string>
+    <string name="status_battery_saver">Battery saver is on since %1$s: updates may be late.</string>
+    <string name="status_no_network">The phone had no network from %1$s; positions are kept on the phone and sent when it reconnects.</string>
+    <string name="status_last_gasp_battery_low">Last message at %1$s: battery low (about %2$d %%). The phone may have switched off.</string>
+    <string name="status_last_gasp_battery_low_nopct">Last message at %1$s: battery low. The phone may have switched off.</string>
+    <string name="status_last_gasp_shutdown">Last message at %1$s: the phone was shutting down.</string>
+    <string name="status_last_gasp_location_off">Last message at %1$s: location was switched off.</string>
+    <string name="status_last_gasp_permission_revoked">Last message at %1$s: the location permission was revoked.</string>
+    <string name="status_unknown_old_phone">Last seen %1$s. (This phone does not announce its status.)</string>
+    <string name="status_own_still">Probably here, still since %1$s; next check in about %2$d min.</string>
+    <string name="status_own_moving">Moving; next position in about %1$d s.</string>
     <string name="set_watch_enabled">Accept watch requests (someone opening your position can ask for fast updates for a few minutes)</string>
     <string name="set_watch_lease">Longest watch lease (minutes)</string>
     <string name="set_watch_budget">Most watched time per hour (minutes)</string>
