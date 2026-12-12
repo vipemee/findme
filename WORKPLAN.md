@@ -241,6 +241,67 @@ Source: the owner used beta29 for 3 days (Dec 9 to 11, Fairphone 6) and exported
 
 ---
 
+# PRIORITY 1 - Days, activities, parking, return route, statistics (agreed with the owner 2026-12-12)
+
+Rule for every item below: SIMPLE AND CLEAR UX. One level of information per screen, the next level only on tap; at most about 4 things visible at once; no new icon on the map except one "Car" button; no information shown without being asked for when it is not useful; plain words. Everything is computed on the phone from the filtered trace; nothing new leaves the phone except what the owner decides in D0.
+
+Owner decisions (2026-12-12): 1A three screens (Map, Days, Stats; detail on tap). 2A automatic guess of the activity plus one-tap correction. 3A return route sent to an installed navigation app (geo: / GPX share), no own screen. 4 yes: keep one small summary per day for years; speeds shown as percentiles, never the single maximum. 5A phone first, the viewer shows the same data. Suggested order: D0, D1, D2, D3, then D4 and D5, then D6 and D7, last D8.
+
+Facts the plan relies on (checked in the code 2026-12-12): states are only stopped / walking / vehicle (MovementStateMachine); the hardware step counter is already read at each cycle (stepsDelta) but no daily total is stored; the filtered trace holds timestamp, accuracy, provider, movement, speed, gap_movement; the detailed trace is kept about 30 days (F4), so long-term statistics need their own small daily summaries; F5 gives a reason for every gap; F11 gives the implied speed between good fixes.
+
+## D0. Contract and data model (first, shared with the viewer)
+- [ ] D0-1. Write docs/DAYS.md: the day summary (date in local time with the timezone offset, stays, trips, totals, steps), the trip record (start, end, mode_guess, mode_user, distance, moving duration, speed p5/p50/p95, mean moving speed, gap flag), the stay record (start, end, place index, no street address), the parking record, the statistics rules, and the upload file (sealed like the other data, for example days/<yyyy-mm>.sealed, one small file per month, updated at most once per upload slot when a day changed). Say what an old viewer or phone ignores.
+- [ ] D0-2. Privacy rules in the doc: the long-term daily summaries hold NO coordinates (durations, distances, speeds, steps, mode only); coordinates stay in the detailed trace (30 days) and in the parking record; stays are identified by a local place index, never an address. The owner decides in q7 whether summaries go to the viewer copy.
+- [ ] D0-3. Mirror the viewer work in hopmap-viewer/WORKPLAN.md (V-D1..V-D6, see that file).
+
+## D1. Days model on the phone (segmentation)
+- [ ] D1-1. Split the filtered trace of a day into STAYS (still period: reuse the still-period rule, F5/F10 still-since) and TRIPS (movement between stays); a gap with a gap_reason is kept inside the trip as a flagged gap, never silently merged; days are local calendar days (a stay or trip crossing midnight is cut at midnight in the display and kept whole in the summary).
+- [ ] D1-2. A new table for day summaries (encrypted like the trace, with the F4 data key), rebuilt for the last 2 days when the Days screen opens or after a day change, and finalised once per day; never rebuilt from thinned data in a way that changes totals of past days; kept without time limit (about 1 KB per day). Unit tests with synthetic days (home, commute by vehicle, walk, overnight gap, midnight crossing, a day with only two points).
+- [ ] D1-3. A setting "keep daily summaries" (default on), "Delete all my trace" also deletes them and the parking record, with the wording updated in the confirmation dialogs (s4 wording).
+
+## D2. Steps per day
+- [ ] D2-1. Store a daily step total from the hardware counter deltas; handle the counter resetting at reboot (never negative, never doubled); steps counted only while the app is allowed to read the counter; show nothing (not zero) when the counter is unavailable.
+- [ ] D2-2. Unit tests for reboot, missing sensor and midnight.
+
+## D3. Days screen (UX first, then code)
+- [ ] D3-1. Short UX spec in this file or docs/DAYS.md with a sketch of the three screens before coding, validated with the owner (wording, order, what is shown at each level).
+- [ ] D3-2. Days screen: one card per day that has data (days without data are not listed), newest first, one line each ("12.3 km - 2 h 10 in transit - 8,412 steps"); tap = the day timeline: rows for stays and trips ("Home 22:10-07:40", "Trip, vehicle, 25 min, 18 km", "Walk, 12 min"), flagged gaps in a muted row with the reason (F5); tap a row = that part on the map; tap a trip = actions "Export GPX", "Change activity". Day to day navigation by swipe or previous/next.
+- [ ] D3-3. Map screen unchanged except the single "Car" button (D5).
+- [ ] D3-4. Accessibility and size: large touch targets, readable on the Fairphone, works with the system font size, no new permission.
+
+## D4. GPX export
+- [ ] D4-1. Export a trip, a stay-to-stay range, or a whole day as GPX 1.1 through the system share sheet (no network): one track per trip (or per activity), one segment per continuous part, a flagged gap starts a new segment; time and elevation only if present; name = activity and date; filtered trace only (the raw trace is never exported to GPX); coordinates rounded like the diagnostic export.
+- [ ] D4-2. Tests: valid XML, segment splitting at gaps, time order, round trip through a GPX reader in a unit test.
+
+## D5. Where is my car
+- [ ] D5-1. When a vehicle trip ends and walking starts, store a parking record (time, position, accuracy, good fix only; F2 acceptance rule; walking must follow within a few minutes, otherwise it was a stop in traffic, not a parking). Keep only the latest one (setting: how many, default 1); it is deleted by "Delete all my trace".
+- [ ] D5-2. Map: one "Car" button; tap = centres on the parking position, shows "Parked at 08:42 - 350 m from you" and a button to open it in a navigation app (geo: link, same mechanism as D8). No notification, no extra GPS time. Allow marking the parking by hand (long press) for cases the detection misses.
+- [ ] D5-3. Tests with synthetic trips: parking after a drive, traffic stop (no parking), drive followed by a train gap, two parkings in a row.
+
+## D6. Activity guess and correction
+- [ ] D6-1. Guess per trip from speed percentiles, step rate and the movement states: walk, run, bike, vehicle; thresholds are Advanced settings with Reset; steps help: no steps at bike speed means bike or vehicle; run = high step rate at moderate speed. The guess is a label with a confidence; never claim more than known ("vehicle" stays one class by default).
+- [ ] D6-2. Correction: tap a trip, choose from a short list (walk, run, bike, car, train, bus, tram, other vehicle); stored as mode_user and used by every statistic and export; applying "always for this kind of trip" is out of scope for now; the original guess is kept.
+- [ ] D6-3. Tests: synthetic walk 1.4 m/s, jog, bike 5 m/s without steps, car with traffic jam, a train with a GPS gap (F11 gap_movement), a slow bike versus a fast walk.
+- [ ] D6-4. Replay on the owner's export LOCALLY (counts only, no coordinates in the repo): how many trips, how many guessed as which mode; measure how often the guess would need a correction.
+
+## D7. Statistics screen
+- [ ] D7-1. Stats screen: period selector (week, month, all time) and a small list per activity: time spent, distance, number of trips, mean speed while moving, typical speed (median) and fast speed (95th percentile, setting); plus a line for steps (daily mean and best day). Detail (the per-trip distribution) one tap deeper. Never display the single maximum speed; the slow figure is the 5th percentile of the moving speed, not zero.
+- [ ] D7-2. All numbers come from the day summaries (D1) so that all-time statistics survive the 30-day trace limit; a day summary stores per mode: seconds, metres, and the speed histogram (for example 1 km/h bins) so percentiles can be merged over many days exactly enough.
+- [ ] D7-3. Honest limits shown in the UI: "activity guessed" count, days with gaps; a day with a long gap shows its totals as "at least".
+- [ ] D7-4. Tests with synthetic months (percentile merge from histograms against the exact percentile of the raw points, tolerance written in the test).
+
+## D8. Petit Poucet: come back on my steps
+- [ ] D8-1. From a chosen trip, a day range, or "since the car" (parking record): reverse the stored trace, simplify it to a few waypoints (tolerance setting, default about 25 m, never more than about 20 waypoints), and send it to an installed navigation app through a standard geo: / GPX share intent (OsmAnd and Organic Maps open source; any other app that accepts it); if no app accepts it, fall back to sharing the GPX file; no own navigation screen, no map download, no Google service.
+- [ ] D8-2. Say plainly in the UI that a navigation app routes over roads or paths and may not follow the exact steps; the GPX track keeps the exact reversed line (apps that can follow a track will).
+- [ ] D8-3. Tests: reversal order, waypoint cap, geo: URI encoding, GPX fallback; check on the dev phone with whichever FOSS navigation app is installed (say which; ask the owner for a manual test if none).
+
+## Open decisions for the owner (checklist section 0)
+- q7. Do the daily summaries (statistics only, no coordinates) also go to the desktop viewer copy so the viewer shows the same Days and Stats screens? Proposed: yes, in a small sealed file per month (D0-1), off until the viewer reads it.
+- q8. Default for "keep daily summaries": on.
+- q9. Which navigation app does the owner use (OsmAnd, Organic Maps, other)?
+
+---
+
 # PART A — FindMe Android app
 
 ## A0. P0 fixes — stability ("App not responding"), data loss
