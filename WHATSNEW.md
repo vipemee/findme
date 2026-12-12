@@ -2,7 +2,7 @@
 
 Per-release novelties, by category. Newest first. (Markdown mirror of `WHATSNEW.html`)
 
-## Unreleased (0.1.0-beta29-dev19)
+## 0.1.0-beta30 (vs 0.1.0-beta29)
 
 ### F10 (branch f5-f6-f10): "probably here, still since ..."
 

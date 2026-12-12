@@ -17,6 +17,40 @@
 <h1>FindMe — What's new</h1>
 <p>Per-release novelties, by category. Newest first.</p>
 
+<h2>0.1.0-beta30 <span class="version">(vs 0.1.0-beta29)</span></h2>
+
+<div class="feature">
+<h3>New features</h3>
+<ul>
+  <li><b>Ask a phone for its position now (Murena only, no new server).</b> The paired desktop viewer, or a group member, writes a small sealed request; the phone sees it at its next 5-minute check and answers with a fresh accurate fix for up to 10 minutes. Switch "Accept watch requests" in Advanced (on by default), with a banner on the map while watched.</li>
+  <li><b>"Probably here, still since 02:10; next check in about 15 min".</b> The phone now says why it is quiet (still, night, location off, no network, battery saver, low battery, shutdown). Shown on the map screen and, sealed, to the desktop viewer. Battery level is shared only with a new switch (off by default). Wording is a proposal.</li>
+  <li><b>My trace shows why there is a gap:</b> "Stayed here from .. to ..", "Before this point: &lt;reason&gt;", and the movement during a gap (vehicle / walking).</li>
+</ul>
+</div>
+
+<div class="improvement">
+<h3>Improvements</h3>
+<ul>
+  <li><b>Battery:</b> uploads now run on their own schedule (every 5 minutes by default, 1 to 30), only when something is new, and independently of recording; only while walking or in a vehicle is the exact alarm used; GPS in a vehicle relaxes from 5 s to 10 s when speed is steady and stops after a minute without movement. Measure over a day to see the gain.</li>
+  <li><b>Only the cleaned trace leaves the phone.</b> The raw trace stays on the phone (and is kept 7 days, without coarse fixes). The desktop viewer needs its matching version.</li>
+  <li><b>Motion detection uses the speed between successive good fixes</b>, so a train ride with GPS lost is recognised as a vehicle, and a still phone with GPS jitter is not "walking". New Advanced settings.</li>
+  <li><b>The trace is light:</b> opening "My trace" with 30 days of data went from minutes to about 2 seconds (stored rows are protected by a data key wrapped by the Android Keystore, converted in the background), the line is simplified when zoomed out, points in a vehicle are thinned, and the diagnostic export is about 7 times smaller by default (raw is opt-in).</li>
+  <li><b>Murena sign-in window:</b> header above the page, logo fully visible, page fits the width, clear Cancel; "Open in browser" removed.</li>
+  <li><b>Diagnostic log:</b> lines are capped, the export keeps the last 3000 lines, plus hourly and daily usage counters (requests and bytes by kind).</li>
+  <li>A new, lighter upload layout and a viewer delta copy exist behind settings, off by default until the desktop viewer is updated everywhere.</li>
+</ul>
+</div>
+
+<div class="fix">
+<h3>Fixes</h3>
+<ul>
+  <li><b>False positions are no longer shown or saved:</b> coarse fixes (more than 100 m), stale or repeated network fixes (the "sharp 50 m" points), duplicates, impossible jumps and out-of-order points are kept only in the raw trace. One rule is shared by the map, the trace and the uploads.</li>
+  <li><b>No coarse circle during a refresh:</b> the map stays on the last definitive position until a precise fix arrives ("Refreshing..." and a message if none comes).</li>
+  <li><b>Long overnight gaps:</b> in the default paced mode the alarm never took a fix because it pushed the next-fix time forward before comparing it; fixed. New Advanced switch "Wake exactly while stopped" (off by default) if Doze still delays recording.</li>
+  <li><b>Train case:</b> the state stays "vehicle" for 15 minutes after the last vehicle-speed fix instead of falling back to "walking" when GPS is lost.</li>
+  <li>Trace rows are sorted by time; each append no longer scans the whole trace.</li>
+</ul>
+</div>
 <h2>0.1.0-beta29 <span class="version">(vs 0.1.0-beta28)</span></h2>
 
 <div class="fix">
